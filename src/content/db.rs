@@ -41,6 +41,7 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
 }
 
 const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, chapter_order";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.chapter_order";
 
 /// Valida las reglas de negocio previas a persistir.
 fn validate_new_post(input: &NewPost) -> AppResult<()> {
@@ -374,5 +375,116 @@ pub async fn reindex_all_posts(pool: &SqlitePool) -> AppResult<u64> {
             count += 1;
         }
     }
+
+    // Reconstruir el índice FTS5 desde la tabla de contenido (external-content).
+    // Cura cualquier desincronización previa (p. ej. entradas borradas a mano).
+    sqlx::query("INSERT INTO posts_fts(posts_fts) VALUES ('rebuild')")
+        .execute(pool)
+        .await
+        .map_err(AppError::Database)?;
+
     Ok(count)
+}
+
+/// Convierte texto libre en expresión MATCH segura de FTS5.
+///
+/// Cada término se entrecomilla (las `"` internas se duplican, escape FTS5) y
+/// se descartan los términos sin caracteres alfanuméricos (operadores sueltos
+/// como `*` o paréntesis). Devuelve `None` si no queda ningún término útil.
+/// Semántica de los términos múltiples: AND implícito (espacio).
+fn fts_match_query(input: &str) -> Option<String> {
+    let terms: Vec<String> = input
+        .split_whitespace()
+        .filter(|term| term.chars().any(char::is_alphanumeric))
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect();
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" "))
+    }
+}
+
+/// Busca posts por texto completo (FTS5 + BM25).
+///
+/// - Insensible a diacríticos gracias al tokenizador `unicode61 remove_diacritics 2`.
+/// - Ordena por relevancia BM25 (menor = más relevante, valor negativo de FTS5).
+pub async fn search_posts(
+    pool: &SqlitePool,
+    q: &super::models::SearchPostsQuery,
+) -> AppResult<(Vec<super::models::SearchHit>, i64)> {
+    let Some(query) = fts_match_query(&q.query) else {
+        return Err(AppError::Validation("q es requerido".to_string()));
+    };
+    let query = query.as_str();
+    let limit = if q.limit <= 0 { 20 } else { q.limit };
+    let offset = q.offset.max(0);
+
+    let count_row = sqlx::query(
+        "SELECT COUNT(*) as c \
+         FROM posts_fts \
+         JOIN posts p ON p.rowid = posts_fts.rowid \
+         WHERE posts_fts MATCH ?",
+    )
+    .bind(query)
+    .fetch_one(pool)
+    .await
+    .map_err(AppError::Database)?;
+    let total: i64 = count_row.try_get("c").unwrap_or(0);
+
+    let sql = format!(
+        "SELECT {POST_COLUMNS_P}, bm25(posts_fts) AS rank \
+         FROM posts_fts \
+         JOIN posts p ON p.rowid = posts_fts.rowid \
+         WHERE posts_fts MATCH ? \
+         ORDER BY bm25(posts_fts) \
+         LIMIT ? OFFSET ?"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(query)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let hits = rows
+        .iter()
+        .map(|row| super::models::SearchHit {
+            post: row_to_post(row),
+            rank: row.try_get::<f64, _>("rank").unwrap_or(0.0),
+        })
+        .collect();
+
+    Ok((hits, total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fts_match_query;
+
+    #[test]
+    fn fts_match_quotea_cada_termino() {
+        assert_eq!(
+            fts_match_query("canción rust").as_deref(),
+            Some("\"canción\" \"rust\"")
+        );
+    }
+
+    #[test]
+    fn fts_match_duplica_comillas_internas() {
+        assert_eq!(fts_match_query("a\"b").as_deref(), Some("\"a\"\"b\""));
+    }
+
+    #[test]
+    fn fts_match_descarta_terminos_sin_alfanumericos() {
+        assert_eq!(fts_match_query("rust * ( )").as_deref(), Some("\"rust\""));
+    }
+
+    #[test]
+    fn fts_match_vacio_o_solo_signos_es_none() {
+        assert_eq!(fts_match_query(""), None);
+        assert_eq!(fts_match_query("   "), None);
+        assert_eq!(fts_match_query("* ( )"), None);
+    }
 }

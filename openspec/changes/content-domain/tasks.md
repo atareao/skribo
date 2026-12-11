@@ -15,12 +15,12 @@
 - [ ] Escribir tests de integración para `skribo reindex`.
 
 ## Full-Text Search (full-text-search)
-- [ ] Implementar triggers de BD o lógica de aplicación para sincronizar `posts_fts` en CRUD.
-- [ ] Escribir tests de integración para verificar la sincronización (crear/actualizar/borrar -> FTS5).
-- [ ] Escribir tests de búsqueda para verificar ranking (BM25) e insensibilidad a diacríticos.
+- [x] Verificada sincronización `posts_fts` en CRUD vía triggers FTS5 de BD (`0001_init.sql`, external-content delete+insert); decisión justificada en `design.md` (sin migración 0002 redundante).
+- [x] Escribir tests de integración para verificar la sincronización (crear/actualizar/borrar -> FTS5).
+- [x] Escribir tests de búsqueda para verificar ranking (BM25) e insensibilidad a diacríticos.
 
 ## Integración y Verificación
-- [ ] Ejecutar `cargo fmt --check` y `cargo clippy -- -D warnings` en todos los módulos afectados.
+- [x] Ejecutar `cargo fmt --check` y `cargo clippy -- -D warnings` en todos los módulos afectados.
 - [ ] Ejecutar `npx tsc --noEmit` para verificar tipos TS.
-- [ ] Ejecutar `cargo test` y `npx vitest run` para asegurar 100% GREEN.
+- [x] Ejecutar `cargo test` y `npx vitest run` para asegurar 100% GREEN.
 - [ ] Ejecutar `openspec validate content-domain --strict` y confirmar validación limpia.

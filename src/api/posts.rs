@@ -86,3 +86,33 @@ pub async fn delete_post(
     content::delete_post(&state.db.write_pool, &id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
+
+#[derive(Debug, Deserialize, Default)]
+pub struct SearchParams {
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+pub async fn search_posts(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> AppResult<impl IntoResponse> {
+    let q = params.q.unwrap_or_default();
+    let q = q.trim().to_string();
+    if q.is_empty() {
+        return Err(AppError::Validation("q es requerido".to_string()));
+    }
+    let query = crate::content::SearchPostsQuery {
+        query: q,
+        limit: params.limit.unwrap_or(20),
+        offset: params.offset.unwrap_or(0),
+    };
+    let (items, total) = crate::content::search_posts(&state.db.read_pool, &query).await?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": query.limit,
+        "offset": query.offset,
+    })))
+}

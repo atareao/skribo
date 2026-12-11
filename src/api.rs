@@ -1093,6 +1093,7 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/settings/test/opengist", post(test_opengist))
         .route("/settings/test/umami", post(test_umami))
         .route("/settings/test/smtp", post(test_smtp))
+        .route("/search", get(crate::api::posts::search_posts))
         .route(
             "/posts",
             get(crate::api::posts::list_posts).post(crate::api::posts::create_post),

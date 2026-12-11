@@ -224,3 +224,19 @@ pub struct SoftwareMeta {
     #[serde(default)]
     pub architecture: Option<String>,
 }
+
+/// Filtros de búsqueda full-text.
+#[derive(Debug, Clone)]
+pub struct SearchPostsQuery {
+    pub query: String,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Resultado de búsqueda: post + puntuación BM25 (menor = más relevante).
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    #[serde(flatten)]
+    pub post: Post,
+    pub rank: f64,
+}
