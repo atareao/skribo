@@ -128,6 +128,11 @@ fn render_404(state: &Arc<AppState>, path: &str) -> Response {
     }
 }
 
+/// 404 pública renderizada (usada por el fallback del router público).
+pub fn render_public_404(state: &Arc<AppState>, path: &str) -> Response {
+    render_404(state, path)
+}
+
 fn error_response(state: &Arc<AppState>, path: &str, err: &crate::error::AppError) -> Response {
     tracing::warn!(error = %err, path, "public handler error");
     if matches!(err, crate::error::AppError::NotFound(_)) {

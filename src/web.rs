@@ -19,6 +19,7 @@ use crate::config::settings::SettingsStore;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
+use crate::public::sitemap::SitemapCache;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
 #[derive(RustEmbed)]
@@ -39,6 +40,9 @@ pub struct AppState {
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
     /// Motor MiniJinja público (autoescape HTML ON), construido una vez.
     pub ui: Arc<minijinja::Environment<'static>>,
+    /// Caché RAM del sitemap (índice + hijos). `None` = sucio/no construido.
+    /// Se sirve sin golpear BD cuando está poblada; se invalida en mutaciones de posts.
+    pub sitemap_cache: Arc<tokio::sync::RwLock<Option<SitemapCache>>>,
 }
 
 /// Crea el router principal
@@ -55,13 +59,30 @@ pub async fn create_router(
         setup_lock: Arc::new(Mutex::new(())),
         oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
         ui,
+        sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
     });
 
     // Rutas públicas (sin middleware de setup wizard/auth)
     let public_router =
         crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
             .route("/health", get(health))
+            .route("/sitemap.xml", get(crate::public::sitemap::sitemap_index))
+            .route(
+                "/sitemap/{file}",
+                get(crate::public::sitemap::sitemap_child),
+            )
+            .route("/robots.txt", get(crate::public::sitemap::robots_txt))
+            .route("/feed.xml", get(crate::public::sitemap::rss_feed))
+            .route("/atom.xml", get(crate::public::sitemap::atom_feed))
+            .route(
+                "/podcast/feed.xml",
+                get(crate::public::sitemap::podcast_feed),
+            )
             .nest("/api", crate::api::public_routes())
+            .fallback(crate::public::redirects::public_fallback)
+            .layer(middleware::from_fn(
+                crate::public::redirects::trailing_slash_middleware,
+            ))
             .with_state(state.clone());
 
     // Rutas admin con middleware de setup wizard
@@ -336,6 +357,7 @@ mod tests {
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             ui: Arc::new(crate::public::templates::build_environment().unwrap()),
+            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
         });
         (state, dir)
     }

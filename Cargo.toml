@@ -46,6 +46,7 @@ pretty_assertions = "1.4"
 wiremock = "0.5"
 axum-test = "21.1"
 httptest = "0.15"
+quick-xml = "0.36"
 
 [profile.release]
 lto = true
