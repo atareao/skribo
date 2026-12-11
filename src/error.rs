@@ -32,6 +32,9 @@ pub enum AppError {
     #[error("Validación fallida: {0}")]
     Validation(String),
 
+    #[error("Conflicto: {0}")]
+    Conflict(String),
+
     #[error("Error interno: {0}")]
     Internal(String),
 }
@@ -44,6 +47,7 @@ impl AppError {
             AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::Validation(_) => StatusCode::BAD_REQUEST,
+            AppError::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

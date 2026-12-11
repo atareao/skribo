@@ -1,0 +1,88 @@
+//! Handlers CRUD admin para posts.
+
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use std::sync::Arc;
+
+use crate::content::{self, ListPostsQuery, NewPost, PostStatus, PostType};
+use crate::error::{AppError, AppResult};
+use crate::web::AppState;
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ListParams {
+    pub post_type: Option<String>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+pub async fn list_posts(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> AppResult<impl IntoResponse> {
+    let post_type = match params.post_type.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostType>()
+                .map_err(|_| AppError::Validation(format!("post_type inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let status = match params.status.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostStatus>()
+                .map_err(|_| AppError::Validation(format!("status inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let q = ListPostsQuery {
+        post_type,
+        status,
+        limit: params.limit.unwrap_or(20),
+        offset: params.offset.unwrap_or(0),
+    };
+    let (items, total) = content::list_posts(&state.db.read_pool, &q).await?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": q.limit,
+        "offset": q.offset,
+    })))
+}
+
+pub async fn create_post(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<NewPost>,
+) -> AppResult<impl IntoResponse> {
+    let post = content::create_post(&state.db.write_pool, &payload).await?;
+    Ok((StatusCode::CREATED, Json(post)))
+}
+
+pub async fn get_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    let post = content::get_post_by_id(&state.db.read_pool, &id).await?;
+    Ok(Json(post))
+}
+
+pub async fn update_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<NewPost>,
+) -> AppResult<impl IntoResponse> {
+    let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
+    Ok(Json(post))
+}
+
+pub async fn delete_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    content::delete_post(&state.db.write_pool, &id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}

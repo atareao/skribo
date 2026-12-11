@@ -2,6 +2,7 @@
 
 mod api;
 mod config;
+mod content;
 mod db;
 mod error;
 mod integrations;
@@ -89,7 +90,11 @@ async fn main() -> Result<()> {
                 .await?;
         }
         Commands::Reindex => {
-            tracing::info!("Reindex no implementado aún");
+            let db = Database::new(&config.database_path).await?;
+            db.migrate().await?;
+            let count = content::db::reindex_all_posts(&db.write_pool).await?;
+            tracing::info!("Reindex completado: {} posts recompilados", count);
+            println!("Reindex completado: {} posts recompilados", count);
         }
         Commands::Backup { output } => {
             tracing::info!("Backup no implementado aún: {}", output);
