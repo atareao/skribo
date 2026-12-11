@@ -1,0 +1,23 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# Frontend
+/admin-ui/node_modules
+/admin-ui/dist
+/admin-ui/.vite
+
+# Entorno / datos locales
+.env
+.env.local
+/data
+*.db
+*.db-wal
+*.db-shm
+
+# Editores / SO
+.DS_Store
+.idea/
+.vscode/*.local
+*.swp
