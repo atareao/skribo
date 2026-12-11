@@ -1,9 +1,10 @@
 //! Endpoints de API (públicos y admin).
 
 use axum::{
-    extract::State,
-    http::StatusCode,
-    response::{IntoResponse, Json},
+    body::Body,
+    extract::{rejection::JsonRejection, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
@@ -122,6 +123,12 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             category: "general",
             is_secret: false,
             validator: Some(validate_url),
+        },
+        SettingMeta {
+            key: "general.author_name",
+            category: "general",
+            is_secret: false,
+            validator: None,
         },
         SettingMeta {
             key: "general.language",
@@ -443,6 +450,7 @@ fn extract_config_value(
         "general.site_title" => config.general.site_title.clone(),
         "general.site_description" => config.general.site_description.clone(),
         "general.site_url" => config.general.site_url.clone(),
+        "general.author_name" => config.general.author_name.clone(),
         "general.language" => config.general.language.clone(),
         "general.timezone" => config.general.timezone.clone(),
         "general.posts_per_page" => config.general.posts_per_page.to_string(),
@@ -795,6 +803,243 @@ async fn test_smtp(
         "Test SMTP: validación de formato OK, pero conexión real no implementada (TODO)"
             .to_string(),
     ))
+}
+
+/// Payload para POST /admin/setup (7 claves sin prefijo) - tipado con validación estricta
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupPayload {
+    site_url: String,
+    site_title: String,
+    author_name: String,
+    oidc_issuer: String,
+    oidc_client_id: String,
+    oidc_client_secret: String,
+    admin_email: String,
+}
+
+/// GET /admin/setup - Sirve la página del wizard si no completado, 404 si completado
+pub async fn get_admin_setup(State(state): State<Arc<AppState>>) -> AppResult<impl IntoResponse> {
+    let config = state.settings.get();
+    if config.auth.setup_completed {
+        return Err(crate::error::AppError::NotFound(
+            "Setup ya completado".to_string(),
+        ));
+    }
+    // Servir index.html embebido usando función compartida
+    Ok(crate::web::serve_embedded_index())
+}
+
+/// POST /admin/setup - Completa la configuración inicial
+///
+/// Devuelve 302 FOUND con header Location: /auth/oidc/login en éxito.
+/// El cliente SPA usa `fetch(..., {redirect: 'manual'})` y detecta éxito
+/// por `response.type === 'opaqueredirect'`.
+pub async fn post_admin_setup(
+    State(state): State<Arc<AppState>>,
+    // Extractor con rechazo manual para devolver 400 (no 422) en campos
+    // faltantes/desconocidos, preservando el contrato de la spec.
+    payload: Result<Json<SetupPayload>, JsonRejection>,
+) -> Result<Response, (StatusCode, Json<ApiResponse>)> {
+    // Manejar rechazo de JSON (campos desconocidos, JSON malformado, etc.) → 400
+    let Json(payload) = payload.map_err(|rejection| {
+        let msg = match rejection {
+            JsonRejection::MissingJsonContentType(_) => {
+                "Content-Type debe ser application/json".to_string()
+            }
+            JsonRejection::JsonDataError(e) => {
+                // Incluye campos desconocidos (deny_unknown_fields) y tipos inválidos
+                format!("JSON inválido: {}", e)
+            }
+            JsonRejection::JsonSyntaxError(e) => format!("Syntax error en JSON: {}", e),
+            JsonRejection::BytesRejection(e) => format!("Error leyendo body: {}", e),
+            _ => format!("Error de validación JSON: {}", rejection),
+        };
+        (StatusCode::BAD_REQUEST, Json(ApiResponse::error(msg)))
+    })?;
+
+    // Validar campos no vacíos (trim)
+    macro_rules! require_non_empty {
+        ($field:expr, $name:expr) => {
+            if $field.trim().is_empty() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ApiResponse::error(format!(
+                        "Campo requerido '{}' no puede estar vacío",
+                        $name
+                    ))),
+                ));
+            }
+        };
+    }
+
+    require_non_empty!(payload.site_url, "site_url");
+    require_non_empty!(payload.site_title, "site_title");
+    require_non_empty!(payload.author_name, "author_name");
+    require_non_empty!(payload.oidc_issuer, "oidc_issuer");
+    require_non_empty!(payload.oidc_client_id, "oidc_client_id");
+    require_non_empty!(payload.oidc_client_secret, "oidc_client_secret");
+    require_non_empty!(payload.admin_email, "admin_email");
+
+    // Validar URLs
+    if Url::parse(&payload.site_url).is_err() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::error(
+                "site_url debe ser una URL válida".to_string(),
+            )),
+        ));
+    }
+    if Url::parse(&payload.oidc_issuer).is_err() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::error(
+                "oidc_issuer debe ser una URL válida".to_string(),
+            )),
+        ));
+    }
+
+    // Validar email (básico)
+    if !payload.admin_email.contains('@')
+        || payload.admin_email.starts_with('@')
+        || payload.admin_email.ends_with('@')
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::error(
+                "admin_email debe ser un email válido".to_string(),
+            )),
+        ));
+    }
+
+    // Generar session_secret: 64 bytes de OsRng, base64 URL_SAFE_NO_PAD
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use rand::TryRngCore;
+    let mut session_secret_bytes = [0u8; 64];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut session_secret_bytes)
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiResponse::error(format!(
+                    "fallo generando session_secret: {}",
+                    e
+                ))),
+            )
+        })?;
+    let session_secret = URL_SAFE_NO_PAD.encode(session_secret_bytes);
+
+    // TOCTOU protection: serializar check+persist con mutex.
+    // Dentro del lock, re-leer setup_completed desde BD (no solo ArcSwap)
+    // porque otra request pudo completarlo entre el check inicial y el lock.
+    let _guard = state.setup_lock.lock().await;
+
+    // Re-verificar en BD (fuente de verdad) tras adquirir el lock
+    let setup_completed = state
+        .settings
+        .get_key("auth.setup_completed")
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiResponse::error(format!(
+                    "Error leyendo setup_completed: {}",
+                    e
+                ))),
+            )
+        })?
+        .and_then(|v| v.value)
+        .map(|v| v == "true")
+        .unwrap_or(false);
+
+    if setup_completed {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(ApiResponse::error("setup already completed".to_string())),
+        ));
+    }
+
+    // Persistir todo en UNA transacción via set_many
+    let settings_to_update = [
+        (
+            "general.site_url",
+            payload.site_url.as_str(),
+            false,
+            "general",
+            None::<&str>,
+        ),
+        (
+            "general.site_title",
+            payload.site_title.as_str(),
+            false,
+            "general",
+            None,
+        ),
+        (
+            "general.author_name",
+            payload.author_name.as_str(),
+            false,
+            "general",
+            None,
+        ),
+        (
+            "auth.oidc_issuer",
+            payload.oidc_issuer.as_str(),
+            false,
+            "auth",
+            None,
+        ),
+        (
+            "auth.oidc_client_id",
+            payload.oidc_client_id.as_str(),
+            false,
+            "auth",
+            None,
+        ),
+        (
+            "auth.oidc_client_secret",
+            payload.oidc_client_secret.as_str(),
+            true,
+            "auth",
+            None,
+        ),
+        (
+            "auth.admin_email",
+            payload.admin_email.as_str(),
+            false,
+            "auth",
+            None,
+        ),
+        (
+            "auth.session_secret",
+            session_secret.as_str(),
+            true,
+            "auth",
+            None,
+        ),
+        ("auth.setup_completed", "true", false, "auth", None),
+    ];
+
+    state
+        .settings
+        .set_many(&settings_to_update)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiResponse::error(format!(
+                    "Error persistiendo configuración: {}",
+                    e
+                ))),
+            )
+        })?;
+
+    // ÉXITO: 302 FOUND con Location header, body vacío
+    Ok(Response::builder()
+        .status(StatusCode::FOUND)
+        .header(header::LOCATION, "/auth/oidc/login")
+        .body(Body::empty())
+        .unwrap())
 }
 
 pub fn admin_routes() -> Router<Arc<AppState>> {

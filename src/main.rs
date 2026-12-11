@@ -106,7 +106,13 @@ async fn main() -> Result<()> {
             tracing::info!("Config check OK: {:?}", config);
         }
         Commands::ResetAuth => {
-            tracing::info!("Reset auth no implementado aún");
+            let db = Database::new(&config.database_path).await?;
+            db.migrate().await?;
+            let settings = SettingsStore::new(&db).await?;
+            settings
+                .delete_keys(&["auth.setup_completed", "auth.session_secret"])
+                .await?;
+            tracing::info!("Autenticación reseteada: setup_completed y session_secret eliminados");
         }
         Commands::McpStdio => {
             tracing::info!("MCP stdio no implementado aún");

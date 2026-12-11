@@ -3696,6 +3696,7 @@ dependencies = [
  "dashmap",
  "httptest",
  "lettre",
+ "mime_guess",
  "once_cell",
  "openidconnect",
  "parking_lot",

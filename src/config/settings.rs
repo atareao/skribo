@@ -77,6 +77,7 @@ pub struct GeneralSettings {
     pub site_title: String,
     pub site_description: String,
     pub site_url: String,
+    pub author_name: String,
     pub language: String,
     pub timezone: String,
     pub posts_per_page: u32,
@@ -89,6 +90,7 @@ impl Default for GeneralSettings {
             site_title: "Mi sitio Skribo".to_string(),
             site_description: "CMS monousuario en Rust".to_string(),
             site_url: "http://localhost:8080".to_string(),
+            author_name: "".to_string(),
             language: "es".to_string(),
             timezone: "UTC".to_string(),
             posts_per_page: 10,
@@ -103,6 +105,7 @@ impl std::fmt::Debug for GeneralSettings {
             .field("site_title", &self.site_title)
             .field("site_description", &self.site_description)
             .field("site_url", &self.site_url)
+            .field("author_name", &self.author_name)
             .field("language", &self.language)
             .field("timezone", &self.timezone)
             .field("posts_per_page", &self.posts_per_page)
@@ -384,9 +387,9 @@ pub struct SettingsStore {
     /// Configuración actual accesible atómicamente
     config: Arc<ArcSwap<RuntimeConfig>>,
     /// Pool de lectura para consultar settings
-    read_pool: ReadPool,
+    pub read_pool: ReadPool,
     /// Pool de escritura para persistir settings
-    write_pool: WritePool,
+    pub write_pool: WritePool,
 }
 
 impl SettingsStore {
@@ -558,6 +561,27 @@ impl SettingsStore {
         self.reload().await
     }
 
+    /// Elimina múltiples keys en una sola transacción y recarga config.
+    pub async fn delete_keys(&self, keys: &[&str]) -> AppResult<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+
+        let mut tx: Transaction<'_, Sqlite> = self.write_pool.begin().await?;
+
+        for key in keys {
+            sqlx::query("DELETE FROM settings WHERE key = ?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        tx.commit().await?;
+
+        // Recargar config UNA sola vez tras commit
+        self.reload().await
+    }
+
     /// Pobla un RuntimeConfig desde un mapa de settings crudos.
     /// Parseo único con avisos para valores inválidos (sin unwrap_or silencioso).
     fn populate_config(
@@ -614,6 +638,8 @@ impl SettingsStore {
             .unwrap_or_else(|| GeneralSettings::default().site_description);
         config.general.site_url =
             get_raw("general.site_url").unwrap_or_else(|| GeneralSettings::default().site_url);
+        config.general.author_name = get_raw("general.author_name")
+            .unwrap_or_else(|| GeneralSettings::default().author_name);
         config.general.language =
             get_raw("general.language").unwrap_or_else(|| GeneralSettings::default().language);
         config.general.timezone =

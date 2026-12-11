@@ -10,11 +10,11 @@
 
 ## 2. Setup Wizard (setup-wizard)
 
-- [ ] 2.1 Implementar middleware `setup_wizard_middleware` en `src/web/mod.rs`: intercepta `/admin*`, chequea `auth.setup_completed` en BD; si no existe y BD vacía → redirige a `/admin/setup`; si existe → pasa a auth OIDC; test: BD vacía redirige, BD configurada pasa
-- [ ] 2.2 Crear `GET /admin/setup` en `src/api/admin.rs`: sirve página HTML (o JSON para SPA) con formulario inicial; test: devuelve 200 solo si BD vacía sin setup_completed
-- [ ] 2.3 Crear `POST /admin/setup` en `src/api/admin.rs`: valida campos obligatorios, genera `session_secret` 64 bytes (`OsRng`), persiste todos los settings en categorías `general` y `auth`, escribe `auth.setup_completed=true`, redirige a `/auth/oidc/login`; test: wizard completa y redirige, settings persistidos con secretos
-- [ ] 2.4 Implementar `skribo reset-auth` en `src/main.rs`: borra `auth.setup_completed` y `session_secret` de `settings`; test: tras reset, siguiente acceso a `/admin` muestra wizard
-- [ ] 2.5 `admin-ui/src/pages/SetupWizard.tsx`: formulario React + Ant Design con validación en vivo (URL, email, campos requeridos), envío a `POST /admin/setup`, manejo errores, loading; test: build `npm run build` genera `dist/`
+- [x] 2.1 Implementar middleware `setup_wizard_middleware` en `src/web/mod.rs`: intercepta `/admin*`, chequea `auth.setup_completed` en BD; si no existe y BD vacía → redirige a `/admin/setup`; si existe → pasa a auth OIDC; test: BD vacía redirige, BD configurada pasa
+- [x] 2.2 Crear `GET /admin/setup` en `src/api/admin.rs`: sirve página HTML (o JSON para SPA) con formulario inicial; test: devuelve 200 solo si BD vacía sin setup_completed
+- [x] 2.3 Crear `POST /admin/setup` en `src/api/admin.rs`: valida campos obligatorios, genera `session_secret` 64 bytes (`OsRng`), persiste todos los settings en categorías `general` y `auth`, escribe `auth.setup_completed=true`, redirige a `/auth/oidc/login`; test: wizard completa y redirige, settings persistidos con secretos
+- [x] 2.4 Implementar `skribo reset-auth` en `src/main.rs`: borra `auth.setup_completed` y `session_secret` de `settings`; test: tras reset, siguiente acceso a `/admin` muestra wizard
+- [x] 2.5 `admin-ui/src/pages/SetupWizard.tsx`: formulario React + Ant Design con validación en vivo (URL, email, campos requeridos), envío a `POST /admin/setup`, manejo errores, loading; test: build `npm run build` genera `dist/`
 
 ## 3. Auth OIDC Pocket ID (oidc-auth)
 
