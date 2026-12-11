@@ -190,9 +190,10 @@ cargo fmt --check
 
 ## Follow-ups
 
-- **Grupo 2 (setup-wizard):** poblar `general`/`auth` en BD vacía y generar
-  `session_secret`; `skribo reset-auth` (borra `auth.setup_completed` +
-  `session_secret`, hoy stub con `info!` en `main.rs`).
+- **Grupo 2 (setup-wizard):** implementado (ver `docs/setup-wizard.md`); incluye
+  `skribo reset-auth`, que borra `auth.setup_completed` y `session_secret` y surte
+  efecto **en caliente** (rutas protegidas leen estado vivo de BD; fail-closed; sin
+  reiniciar).
 - **Grupo 3 (oidc-auth, tarea 3.7):** proteger `/api/admin/*` — hoy abierto.
 - **Test de conexión real** en los 6 endpoints `test/*` (TODOs con `warn!`).
 - **Recarga de `log_level`** en caliente vía `tracing_subscriber::reload::Handle`
