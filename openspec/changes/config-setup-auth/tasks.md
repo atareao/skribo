@@ -2,11 +2,11 @@
 
 ## 1. Config dinámica (dynamic-config)
 
-- [ ] 1.1 Crear `src/config/settings.rs` con `RuntimeConfig` (todos los settings tipados), `ArcSwap<RuntimeConfig>`, carga inicial desde `settings` table, y método `reload()` que recarga atómicamente; verificar con test unitario que `load()` devuelve config por defecto y `reload()` actualiza tras cambio en BD
-- [ ] 1.2 Implementar `GET /api/admin/settings` en `src/api/admin.rs`: devuelve todos los settings agrupados por `category`, secretos enmascarados (`{"has_value":true,"masked":"•••"}`); test: setting no secreto en claro, secreto enmascarado
-- [ ] 1.3 Implementar `PUT /api/admin/settings` en `src/api/admin.rs`: actualiza `settings` en transacción, si campo secreto viene igual a máscara conserva valor previo, llama `RuntimeConfig::reload()`; test: actualización se aplica sin reiniciar, secreto no se sobrescribe con máscara
-- [ ] 1.4 Añadir endpoints "Probar conexión" `POST /api/admin/settings/test/{category}` para `matrix`, `valet`, `mastodon`, `opengist`, `umami`, `smtp`; cada uno valida credenciales recibidas en body y devuelve éxito/fallo sin persistir; test unitario por categoría
-- [ ] 1.5 Documentar config dinámica en `docs/dynamic-config.md` (tabla settings, ArcSwap, API, secretos, categorías, test conexión) y verificar rutas/comandos
+- [x] 1.1 Crear `src/config/settings.rs` con `RuntimeConfig` (todos los settings tipados), `ArcSwap<RuntimeConfig>`, carga inicial desde `settings` table, y método `reload()` que recarga atómicamente; verificar con test unitario que `load()` devuelve config por defecto y `reload()` actualiza tras cambio en BD
+- [x] 1.2 Implementar `GET /api/admin/settings` en `src/api/admin.rs`: devuelve todos los settings agrupados por `category`, secretos enmascarados (`{"has_value":true,"masked":"•••"}`); test: setting no secreto en claro, secreto enmascarado
+- [x] 1.3 Implementar `PUT /api/admin/settings` en `src/api/admin.rs`: actualiza `settings` en transacción, si campo secreto viene igual a máscara conserva valor previo, llama `RuntimeConfig::reload()`; test: actualización se aplica sin reiniciar, secreto no se sobrescribe con máscara
+- [x] 1.4 Añadir endpoints "Probar conexión" `POST /api/admin/settings/test/{category}` para `matrix`, `valet`, `mastodon`, `opengist`, `umami`, `smtp`; cada uno valida credenciales recibidas en body y devuelve éxito/fallo sin persistir; test unitario por categoría
+- [x] 1.5 Documentar config dinámica en `docs/dynamic-config.md` (tabla settings, ArcSwap, API, secretos, categorías, test conexión) y verificar rutas/comandos
 
 ## 2. Setup Wizard (setup-wizard)
 
