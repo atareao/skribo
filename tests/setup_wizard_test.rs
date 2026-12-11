@@ -373,6 +373,122 @@ async fn test_post_admin_setup_valid_persists_all_settings() {
     assert_eq!(row.get::<String, _>("value"), "true");
 }
 
+/// Fix 4.5: el wizard debe persistir `auth.oidc_redirect_uri` derivado de
+/// `site_url`; sin él, `GET /auth/oidc/login` devuelve 500
+/// (`oidc_redirect_uri vacío`) tras completar el wizard.
+#[tokio::test]
+async fn test_post_admin_setup_persists_oidc_redirect_uri_derived_from_site_url() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "http://localhost:8799",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    let row = sqlx::query("SELECT value, category, is_secret FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_optional(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.as_ref().map(|r| r.get::<String, _>("value")),
+        Some("http://localhost:8799/auth/oidc/callback".to_string()),
+        "auth.oidc_redirect_uri debe persistirse derivado de site_url"
+    );
+    let row = row.expect("auth.oidc_redirect_uri debe existir tras el wizard");
+    assert_eq!(row.get::<String, _>("category"), "auth");
+    assert_eq!(row.get::<i64, _>("is_secret"), 0);
+}
+
+/// Fix 4.5: un `site_url` con barra final no debe duplicar la barra en el
+/// `redirect_uri` derivado.
+#[tokio::test]
+async fn test_post_admin_setup_normalizes_trailing_slash_in_redirect_uri() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "https://misitio.com/",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_optional(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.map(|r| r.get::<String, _>("value")),
+        Some("https://misitio.com/auth/oidc/callback".to_string()),
+        "la barra final de site_url debe normalizarse (sin doble barra)"
+    );
+}
+
+/// Fix 4.5.2: un `site_url` con espacios alrededor (y barra final) debe
+/// normalizarse una sola vez: `Url::parse` acepta los espacios (WHATWG),
+/// pero persistir el valor crudo generaría un `oidc_redirect_uri` con
+/// espacios (URL inválida) y el 500 en login volvería.
+#[tokio::test]
+async fn test_post_admin_setup_normalizes_surrounding_whitespace_in_site_url() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "  http://localhost:8799/  ",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    // general.site_url canónica: sin espacios ni barra final
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("general.site_url")
+        .fetch_one(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.get::<String, _>("value"),
+        "http://localhost:8799",
+        "general.site_url debe persistirse normalizada (sin espacios ni barra final)"
+    );
+
+    // auth.oidc_redirect_uri derivado del valor canónico y URL válida
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_one(&settings.read_pool)
+        .await
+        .unwrap();
+    let redirect_uri = row.get::<String, _>("value");
+    assert_eq!(
+        redirect_uri, "http://localhost:8799/auth/oidc/callback",
+        "redirect_uri debe derivarse del site_url canónico"
+    );
+    assert!(
+        url::Url::parse(&redirect_uri).is_ok(),
+        "redirect_uri derivado debe parsear como URL válida: {redirect_uri:?}"
+    );
+}
+
 #[tokio::test]
 async fn test_post_admin_setup_missing_field_returns_400() {
     let (server, _dir, _settings) = create_test_server().await;
@@ -649,4 +765,63 @@ async fn test_reset_auth_removes_setup_completed_and_session_secret() {
         .to_str()
         .unwrap();
     assert_eq!(location, "/admin/setup");
+}
+
+/// `reset-auth` corre en OTRO proceso: solo borra claves en BD, sin tocar el
+/// `ArcSwap` del server en marcha. El siguiente acceso debe reflejarlo sin
+/// reinicio (scenario "Reset-auth surte efecto en caliente sin reiniciar").
+#[tokio::test]
+async fn test_reset_auth_takes_effect_hot_without_restart_or_reload() {
+    let (mut server, _dir, settings) = create_test_server().await;
+
+    settings
+        .set_many(&[
+            ("auth.setup_completed", "true", false, "auth", None),
+            (
+                "auth.session_secret",
+                WIZARD_SESSION_SECRET,
+                true,
+                "auth",
+                None,
+            ),
+            ("auth.admin_email", "admin@example.com", false, "auth", None),
+        ])
+        .await
+        .unwrap();
+    auth_cookie(&mut server, &settings).await;
+
+    // GIVEN: server en marcha con sesión válida
+    let response = server.get("/api/admin/me").await;
+    assert_eq!(response.status_code(), 200);
+
+    // WHEN: otro proceso ejecuta el efecto de `skribo reset-auth`
+    // (DELETE directo en BD, SIN reload del ArcSwap de este proceso)
+    for key in ["auth.setup_completed", "auth.session_secret"] {
+        sqlx::query("DELETE FROM settings WHERE key = ?")
+            .bind(key)
+            .execute(&settings.write_pool)
+            .await
+            .unwrap();
+    }
+    // La caché sigue obsoleta a propósito: simula el server sin reiniciar.
+    assert!(settings.get().auth.setup_completed);
+
+    // THEN: siguiente acceso a /admin → 302 /admin/setup (no SPA ni login OIDC)
+    let response = server.get("/admin").await;
+    assert_eq!(response.status_code(), 302);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(location, "/admin/setup");
+
+    // AND: la cookie vieja ya no vale en la API
+    let response = server.get("/api/admin/me").await;
+    assert_eq!(response.status_code(), 401);
+
+    // AND: el wizard vuelve a estar accesible
+    let response = server.get("/admin/setup").await;
+    assert_eq!(response.status_code(), 200);
 }

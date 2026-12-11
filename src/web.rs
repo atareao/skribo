@@ -94,6 +94,16 @@ pub async fn create_router(
 /// rutas `/admin*` y `/api/admin*`. Excluye `/admin/setup`, `/admin/assets/*`
 /// y `/auth/oidc/*`. Sin sesión válida: 401 JSON en `/api/*`, redirect a
 /// `/auth/oidc/login` en el resto (SPA).
+///
+/// Fail-closed: si la lectura en vivo de auth falla (BD), se deniega (401 en
+/// API; 500 en SPA) sin validar contra la caché `ArcSwap` (que nunca se
+/// refresca con `reset-auth` externo y permitiría sesiones revocadas).
+///
+/// Nota: la capa exterior `setup_wizard_middleware` lee el estado vivo directamente de la BD (`read_pool`); no inserta `LiveAuthState` en extensions (solo para `/admin*` no-setup). Para `/api/admin*` no pasa por wizard; sigue leyendo en vivo (un SELECT por request, bajo volumen)./// por wizard; sigue leyendo en vivo (un SELECT por request, bajo volumen).
+/// Para evitar el doble SELECT en `/admin*` habría que leer ahí y reutilizar;
+/// como `auth_middleware` no tiene acceso garantizado a ella para todo
+/// `/admin*` (wizard excluye `/admin/setup`/`/admin/assets/` y solo `/admin`),
+/// se lee directamente aquí: una sola lectura por capa, sin caché.
 async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     request: axum::http::Request<Body>,
@@ -110,9 +120,27 @@ async fn auth_middleware(
         return next.run(request).await;
     }
 
-    let cfg = state.settings.get();
-    let email = session_email(request.headers(), &cfg.auth.session_secret)
-        .filter(|e| !cfg.auth.admin_email.is_empty() && emails_match(e, &cfg.auth.admin_email));
+    // Fail-closed: ante error de BD denegar sin caer a caché.
+    let auth = match state.settings.live_auth_state().await {
+        Ok(s) => s,
+        Err(e) => {
+            warn!(error = %e, "auth_middleware: no se pudo leer auth en vivo de BD; denegando (fail-closed)");
+            if path.starts_with("/api/") {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "error": "unauthorized" })),
+                )
+                    .into_response();
+            }
+            return Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::from("Authentication unavailable"))
+                .unwrap_or_else(|_| Response::new(Body::empty()));
+        }
+    };
+
+    let email = session_email(request.headers(), &auth.session_secret)
+        .filter(|e| !auth.admin_email.is_empty() && emails_match(e, &auth.admin_email));
 
     match email {
         Some(email) => {
@@ -143,22 +171,28 @@ async fn auth_middleware(
 /// Middleware: intercepta rutas bajo /admin y redirige a /admin/setup
 /// si el setup no está completado (auth.setup_completed == false).
 ///
-/// Lee el estado desde `RuntimeConfig` cacheado en `ArcSwap` (SettingsStore::get()).
-/// Esto evita golpear la BD en cada request; el valor se recarga atómicamente
-/// cuando cambia via `SettingsStore::reload()`.
+/// Lee el estado **en vivo de la BD** (`read_pool`, ver
+/// `SettingsStore::live_auth_state`): solo rutas admin protegidas
+/// (bajo volumen, una lectura por request, sin TTL), para que
+/// `skribo reset-auth` —otro proceso que solo toca la BD— reactive el wizard
+/// en el siguiente acceso sin reiniciar. Las rutas públicas no pasan por aquí
+/// y siguen usando el `ArcSwap`.
+///
+/// Fail-closed: ante error de BD se comporta como no-completado
+/// (302 a `/admin/setup`), nunca asumiendo completado desde la caché.
 ///
 /// Excepciones (no redirige):
 /// - `/admin/setup` (la página del wizard)
 /// - `/admin/assets/*` (assets estáticos embebidos)
 ///
-/// Nota: NO cubre `/api/admin/*` (empieza por `/api`). Ese espacio lo protegerá
-/// el middleware de auth OIDC en Grupo 3.
+/// Nota: NO cubre `/api/admin/*` (empieza por `/api`). Ese espacio lo protege
+/// el middleware de auth OIDC.
 async fn setup_wizard_middleware(
     State(state): State<Arc<AppState>>,
     request: axum::http::Request<Body>,
     next: Next,
 ) -> Response {
-    let path = request.uri().path();
+    let path = request.uri().path().to_string();
 
     // Rutas excluidas del middleware
     if path == "/admin/setup" || path.starts_with("/admin/assets/") {
@@ -171,20 +205,35 @@ async fn setup_wizard_middleware(
         return next.run(request).await;
     }
 
-    // Leer setup_completed desde config cacheada (no toca BD)
-    let config = state.settings.get();
-    if !config.auth.setup_completed {
+    // Leer setup_completed en vivo desde BD (reset-auth en caliente)
+    let auth = match state.settings.live_auth_state().await {
+        Ok(s) => s,
+        Err(e) => {
+            warn!(error = %e, "setup_wizard_middleware: no se pudo leer auth en vivo de BD; tratando como no-completado (fail-closed)");
+            debug!(
+                path,
+                "Setup no completado (error BD) → redirect 302 a /admin/setup"
+            );
+            return redirect_to_setup();
+        }
+    };
+
+    if !auth.setup_completed {
         debug!(path, "Setup no completado → redirect 302 a /admin/setup");
-        return Response::builder()
-            .status(StatusCode::FOUND)
-            .header(header::LOCATION, "/admin/setup")
-            .body(Body::empty())
-            .unwrap();
+        return redirect_to_setup();
     }
 
     // Setup completado → continuar (auth OIDC = Grupo 3, pendiente)
     // La autenticación OIDC la aplica `auth_middleware` (capa interior).
     next.run(request).await
+}
+
+fn redirect_to_setup() -> Response {
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(header::LOCATION, "/admin/setup")
+        .body(Body::empty())
+        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 /// Sirve index.html embebido con Content-Type correcto y manejo de errores consistente.
@@ -248,4 +297,189 @@ async fn serve_admin_spa_fallback() -> impl IntoResponse {
 /// Endpoint de salud
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::settings::SettingsStore;
+    use crate::db::Database;
+    use axum::extract::State;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    async fn test_state() -> (Arc<AppState>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = Database::new(&db_path).await.unwrap();
+        db.migrate().await.unwrap();
+        let settings = SettingsStore::new(&db).await.unwrap();
+        let config = crate::config::AppConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            database_path: db_path.clone(),
+            media_dir: dir.path().join("media"),
+            log_level: "info".into(),
+            log_format: "json".into(),
+            trust_proxy: false,
+        };
+        std::fs::create_dir_all(&config.media_dir).unwrap();
+        let state = Arc::new(AppState {
+            db,
+            config,
+            settings,
+            setup_lock: Arc::new(tokio::sync::Mutex::new(())),
+            oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
+        });
+        (state, dir)
+    }
+
+    async fn configured_state() -> (Arc<AppState>, tempfile::TempDir, String) {
+        let (state, dir) = test_state().await;
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        state
+            .settings
+            .set_many(&[
+                ("auth.setup_completed", "true", false, "auth", None),
+                ("auth.session_secret", secret, true, "auth", None),
+                ("auth.admin_email", "admin@example.com", false, "auth", None),
+            ])
+            .await
+            .unwrap();
+        (state, dir, secret.to_string())
+    }
+
+    fn signed_session_cookie(secret: &str, email: &str) -> String {
+        let value = crate::api::auth::session_cookie_value(email, secret).unwrap();
+        format!("skribo_session={value}")
+    }
+
+    #[tokio::test]
+    async fn auth_middleware_fails_closed_on_db_error_api() {
+        let (state, _dir, secret) = configured_state().await;
+        let cookie = signed_session_cookie(&secret, "admin@example.com");
+        // Rompe el pool de lectura: live_auth_state() debe fallar.
+        state.settings.read_pool.close().await;
+
+        let router = create_router(
+            state.db.clone(),
+            state.config.clone(),
+            state.settings.clone(),
+        )
+        .await
+        .unwrap();
+
+        let res = router
+            .oneshot(
+                Request::builder()
+                    .uri("/api/admin/me")
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        // Fail-closed: NO debe validar contra caché (eso devolvería 200).
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn setup_wizard_fails_closed_on_db_error() {
+        let (state, _dir, _secret) = configured_state().await;
+        state.settings.read_pool.close().await;
+
+        let router = create_router(
+            state.db.clone(),
+            state.config.clone(),
+            state.settings.clone(),
+        )
+        .await
+        .unwrap();
+
+        let res = router
+            .oneshot(
+                Request::builder()
+                    .uri("/admin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        // Fail-closed: no asumir completado por caché; tratar como no-completado.
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers().get("location").unwrap().to_str().unwrap(),
+            "/admin/setup"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_admin_setup_fails_closed_on_db_error() {
+        let (state, _dir, _secret) = configured_state().await;
+        state.settings.read_pool.close().await;
+
+        let res = crate::api::get_admin_setup(State(state)).await;
+        match res {
+            Err(e) => {
+                assert_eq!(e.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            Ok(_) => panic!("get_admin_setup debe fallar cerrando la BD (fail-closed)"),
+        }
+    }
+
+    #[tokio::test]
+    async fn wizard_recompletes_after_external_reset_without_reload() {
+        let (state, _dir, _secret) = configured_state().await;
+
+        // Simula reset-auth externo: borra claves en BD sin reload.
+        for key in ["auth.setup_completed", "auth.session_secret"] {
+            sqlx::query("DELETE FROM settings WHERE key = ?")
+                .bind(key)
+                .execute(&state.settings.write_pool)
+                .await
+                .unwrap();
+        }
+
+        let router = create_router(
+            state.db.clone(),
+            state.config.clone(),
+            state.settings.clone(),
+        )
+        .await
+        .unwrap();
+
+        let body = serde_json::json!({
+            "site_url": "http://localhost:8799",
+            "site_title": "E2E",
+            "author_name": "Lorenzo",
+            "oidc_issuer": "http://localhost:1411",
+            "oidc_client_id": "cid",
+            "oidc_client_secret": "secret",
+            "admin_email": "admin@example.com"
+        });
+        let res = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/admin/setup")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::FOUND);
+        assert_eq!(
+            res.headers().get("location").unwrap().to_str().unwrap(),
+            "/auth/oidc/login"
+        );
+
+        // El estado vivo refleja el re-completado.
+        let live = state.settings.live_auth_state().await.unwrap();
+        assert!(live.setup_completed);
+        assert!(!live.session_secret.is_empty());
+    }
 }

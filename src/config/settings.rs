@@ -155,6 +155,30 @@ impl std::fmt::Debug for AuthSettings {
     }
 }
 
+/// Estado de auth leído **en vivo** de la tabla `settings` (sin pasar por el
+/// `ArcSwap` cacheado). Lo usan solo las rutas protegidas admin para que un
+/// `skribo reset-auth` ejecutado en otro proceso surta efecto en el siguiente
+/// acceso, sin reiniciar el server. Las rutas públicas siguen usando la caché.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LiveAuthState {
+    /// `auth.setup_completed` en BD (`false` si la clave no existe).
+    pub setup_completed: bool,
+    /// `auth.session_secret` en BD (vacío si la clave no existe).
+    pub session_secret: String,
+    /// `auth.admin_email` en BD (vacío si la clave no existe).
+    pub admin_email: String,
+}
+
+impl std::fmt::Debug for LiveAuthState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveAuthState")
+            .field("setup_completed", &self.setup_completed)
+            .field("session_secret", &"<REDACTED>")
+            .field("admin_email", &self.admin_email)
+            .finish()
+    }
+}
+
 /// Configuración MCP
 #[derive(Clone, Serialize, Deserialize)]
 pub struct McpSettings {
@@ -437,6 +461,50 @@ impl SettingsStore {
     /// Obtiene una referencia a la configuración actual (lectura atómica).
     pub fn get(&self) -> Arc<RuntimeConfig> {
         self.config.load_full()
+    }
+
+    /// Lee el estado de auth **directamente de la BD** (`read_pool`), sin usar
+    /// el `ArcSwap` cacheado.
+    ///
+    /// Decisión de diseño: una consulta puntual por request **solo en rutas
+    /// admin protegidas** (bajo volumen); sin TTL de caché para cumplir el
+    /// "siguiente acceso" del requirement de `reset-auth` en caliente. Esto
+    /// hace que un `skribo reset-auth` (otro proceso, solo BD) reactive el
+    /// wizard y revoque sesiones sin reiniciar el server. Las rutas públicas
+    /// no usan este método y siguen en `ArcSwap`.
+    ///
+    /// Política fail-closed: los callers de autenticación NO deben caer a la
+    /// caché ante error; un fallo de lectura se propaga como error para que el
+    /// middleware deniegue acceso en vez de validar contra estado obsoleto.
+    pub async fn live_auth_state(&self) -> AppResult<LiveAuthState> {
+        let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?)")
+            .bind("auth.setup_completed")
+            .bind("auth.session_secret")
+            .bind("auth.admin_email")
+            .fetch_all(&self.read_pool)
+            .await?;
+
+        let mut state = LiveAuthState {
+            setup_completed: false,
+            session_secret: String::new(),
+            admin_email: String::new(),
+        };
+        for row in rows {
+            let key: String = row.try_get("key")?;
+            let value: String = row.try_get("value")?;
+            match key.as_str() {
+                "auth.setup_completed" => match value.parse::<bool>() {
+                    Ok(b) => state.setup_completed = b,
+                    Err(_) => {
+                        warn!(key, value = %value, "Bool inválido en settings, usando false");
+                    }
+                },
+                "auth.session_secret" => state.session_secret = value,
+                "auth.admin_email" => state.admin_email = value,
+                _ => {}
+            }
+        }
+        Ok(state)
     }
 
     /// Obtiene un setting individual por clave (lectura desde BD).
@@ -897,6 +965,45 @@ mod tests {
 
         // Verifica que el cambio se refleja
         assert_eq!(store.get().general.site_title, "Nuevo Título");
+    }
+
+    #[tokio::test]
+    async fn test_live_auth_state_reflects_external_delete_without_reload() {
+        let test_db = create_test_db().await;
+        test_db.db.migrate().await.unwrap();
+
+        let store = SettingsStore::new(&test_db.db).await.unwrap();
+        store
+            .set_many(&[
+                ("auth.setup_completed", "true", false, "auth", None),
+                (
+                    "auth.session_secret",
+                    "0123456789abcdef0123456789abcdef",
+                    true,
+                    "auth",
+                    None,
+                ),
+                ("auth.admin_email", "admin@example.com", false, "auth", None),
+            ])
+            .await
+            .unwrap();
+        assert!(store.live_auth_state().await.unwrap().setup_completed);
+
+        // Simula `reset-auth` en otro proceso: DELETE directo, sin reload().
+        for key in ["auth.setup_completed", "auth.session_secret"] {
+            sqlx::query("DELETE FROM settings WHERE key = ?")
+                .bind(key)
+                .execute(&store.write_pool)
+                .await
+                .unwrap();
+        }
+
+        // La caché ArcSwap sigue obsoleta, pero el estado vivo ya refleja el reset.
+        assert!(store.get().auth.setup_completed);
+        let live = store.live_auth_state().await.unwrap();
+        assert!(!live.setup_completed);
+        assert!(live.session_secret.is_empty());
+        assert_eq!(live.admin_email, "admin@example.com");
     }
 
     #[tokio::test]

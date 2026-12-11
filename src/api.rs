@@ -822,8 +822,11 @@ pub struct SetupPayload {
 
 /// GET /admin/setup - Sirve la página del wizard si no completado, 404 si completado
 pub async fn get_admin_setup(State(state): State<Arc<AppState>>) -> AppResult<impl IntoResponse> {
-    let config = state.settings.get();
-    if config.auth.setup_completed {
+    // Estado vivo de BD: tras `reset-auth` en caliente (otro proceso) el
+    // wizard debe volver a ser accesible sin reiniciar, sin depender del
+    // `ArcSwap` cacheado. Fail-closed: ante error de BD propaga (500).
+    let auth = state.settings.live_auth_state().await?;
+    if auth.setup_completed {
         return Err(crate::error::AppError::NotFound(
             "Setup ya completado".to_string(),
         ));
@@ -883,8 +886,41 @@ pub async fn post_admin_setup(
     require_non_empty!(payload.oidc_client_secret, "oidc_client_secret");
     require_non_empty!(payload.admin_email, "admin_email");
 
+    // Normalización canónica única de site_url: `Url::parse` tolera
+    // espacios alrededor (WHATWG), pero persistir el valor crudo generaría
+    // un oidc_redirect_uri inválido (p. ej. "…8799 /auth/oidc/callback").
+    // Se usa este valor tanto para `general.site_url` como para derivar
+    // `auth.oidc_redirect_uri`.
+    let site_url = payload.site_url.trim().trim_end_matches('/');
+    if site_url.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::error(
+                "Campo requerido 'site_url' no puede estar vacío".to_string(),
+            )),
+        ));
+    }
+
+    // redirect_uri OIDC derivado del site_url canónico: sin persistirlo, el
+    // login (`OidcClient::from_settings`) falla con 500 "oidc_redirect_uri
+    // vacío". Se valida que parsea como URL http/https para blindar el
+    // contrato con `RedirectUrl::new` de `src/api/auth.rs`.
+    let oidc_redirect_uri = format!("{site_url}/auth/oidc/callback");
+    match Url::parse(&oidc_redirect_uri) {
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {}
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ApiResponse::error(
+                    "site_url debe ser una URL http/https válida para derivar oidc_redirect_uri"
+                        .to_string(),
+                )),
+            ));
+        }
+    }
+
     // Validar URLs
-    if Url::parse(&payload.site_url).is_err() {
+    if Url::parse(site_url).is_err() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ApiResponse::error(
@@ -961,15 +997,10 @@ pub async fn post_admin_setup(
         ));
     }
 
-    // Persistir todo en UNA transacción via set_many
+    // Persistir todo en UNA transacción via set_many. `site_url` y
+    // `oidc_redirect_uri` usan el valor canónico normalizado arriba.
     let settings_to_update = [
-        (
-            "general.site_url",
-            payload.site_url.as_str(),
-            false,
-            "general",
-            None::<&str>,
-        ),
+        ("general.site_url", site_url, false, "general", None::<&str>),
         (
             "general.site_title",
             payload.site_title.as_str(),
@@ -1002,6 +1033,13 @@ pub async fn post_admin_setup(
             "auth.oidc_client_secret",
             payload.oidc_client_secret.as_str(),
             true,
+            "auth",
+            None,
+        ),
+        (
+            "auth.oidc_redirect_uri",
+            oidc_redirect_uri.as_str(),
+            false,
             "auth",
             None,
         ),

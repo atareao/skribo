@@ -1,7 +1,7 @@
 # Handoff — skribo — 2026-12-11 19:43
 
 ## Objetivo
-CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de un WordPress preservando URLs y SEO. Fase 1 (`config-setup-auth`) con Grupos 1–3 cerrados, auditados y en `development`; solo falta la verificación E2E manual (Grupo 4.4) y archivar el change.
+CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de un WordPress preservando URLs y SEO. Fase 1 (`config-setup-auth`) **CERRADA y archivada** (issue #3).
 
 ## Estado
 - Hecho:
@@ -10,14 +10,15 @@ CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de un Wor
   - Grupo 2 `setup-wizard`: middleware 302 → `/admin/setup`, `GET/POST /admin/setup`, `reset-auth`, `SetupWizard.tsx`; auditado APROBADO.
   - Grupo 3 `oidc-auth`: `src/api/auth.rs` (OIDC PKCE S256+state+nonce, JWKS TTL 1h, cookie `skribo_session` HMAC 24h, `oidc_pkce` 600s), `GET /auth/oidc/{login,callback,logout}`, `auth_middleware` (`/admin*` y `/api/admin*`, excluye `/admin/setup` y `/auth/oidc/*`), `GET /api/admin/me`, `Login.tsx`+`AuthContext`, `App.tsx` responsive. `@rust-reviewer` APROBADO y `@react-reviewer` cambios aplicados.
   - PRs mergeados: **#4** (Fase 1 Grupos 1–3), **#5** (port Containerfile/Justfile), **#6** (HANDOFF), **#7** (port `.opencode`); **#2 CLOSED** (Fase 0 huérfana).
-  - Divergencia Fase 0 RESUELTA: `feature/scaffold-project` era un esqueleto vacío (módulos de 1 byte), sin código valioso; su change ya estaba archivado en `development`. Rama **borrada** (local y remoto). Repo limpio: solo `development` y `main`.
+  - Divergencia Fase 0 RESUELTA: `feature/scaffold-project` era un esqueleto vacío (módulos de 1 byte), sin código valioso; su change ya estaba archivado en `development`. Rama **borrada** (local y remoto).
+  - Change archivado en `openspec/changes/archive/2026-12-11-config-setup-auth/`; specs mergeadas en `openspec/specs/{dynamic-config,oidc-auth,setup-wizard}/`.
+  - E2E headless verificado contra Pocket ID local (rootless podman v3) vía `one-time-access-token`, PKCE S256: wizard→login→sesión→dashboard→`/api/admin/me` 200→cambio de setting en caliente→`skribo reset-auth` revoca en caliente (302/401/200) sin reiniciar, fail-closed ante error de BD→negativos (token reutilizado, payload incompleto, redirect de sitio sin configurar).
   - Quality gates finales verdes: backend `cargo test` 84 passed · `clippy --all-targets -D warnings` 0 · `fmt --check` limpio; frontend `tsc`/`lint`/`vitest` 26/`build` OK.
-  - tasks 3.1–3.9 y 4.1–4.3 `[x]` en `openspec/changes/config-setup-auth/tasks.md`.
-- En curso: Fase 1 — solo task 4.4 (E2E manual) y archivar el change.
-- Rama base: `development` (todo integrado). Working tree limpio.
+  - Rama: `feature/wizard-oidc-redirect-uri` lista para PR a `development`. Commits finales: `1ea9b7a`, `fcf34da`, `d83ff96`, `2f1bff2`, `0e223fb`.
 
-## Pendiente
-Task 4.4 (E2E manual, requiere Pocket ID real): BD vacía → `just run` (cargo run -- serve) → `/admin` redirige a `/admin/setup` → wizard → login Pocket ID → `/admin/dashboard` → cambiar setting en `/admin/settings` (aplica sin reiniciar) → `skribo reset-auth` reactiva el wizard. Tras pasar: `openspec archive config-setup-auth` y marcar 4.4 `[x]`.
+## Pendiente / siguiente paso
+- Abrir PR de `feature/wizard-oidc-redirect-uri` → `development` (issue #3).
+- Proponer Fase 2 (siguiente change).
 
 ## Punto de partida
 ```bash

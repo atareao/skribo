@@ -111,12 +111,19 @@ como JSON `{ error }` y se muestran en un `Alert` + `message.error`.
 | `oidc_issuer` | `auth.oidc_issuer` | `auth` | no |
 | `oidc_client_id` | `auth.oidc_client_id` | `auth` | no |
 | `oidc_client_secret` | `auth.oidc_client_secret` | `auth` | sí (`is_secret=1`) |
+| *(derivado de `site_url`)* | `auth.oidc_redirect_uri` | `auth` | no |
 | `admin_email` | `auth.admin_email` | `auth` | no |
 | *(generado)* | `auth.session_secret` | `auth` | sí (`is_secret=1`) |
 | *(constante)* | `auth.setup_completed` | `auth` | no (valor `"true"`) |
 
 - `auth.session_secret`: 64 bytes aleatorios de `rand::rngs::OsRng` (`try_fill_bytes`),
   codificados en base64 `URL_SAFE_NO_PAD` (`base64::engine::general_purpose::URL_SAFE_NO_PAD`).
+- `auth.oidc_redirect_uri`: se **deriva y persiste** como
+  `"{site_url canónico}/auth/oidc/callback"` (categoría `auth`, no secreto). La
+  normalización de `site_url` es única para todo el handler: `trim()` + quitar barra
+  final; si queda vacía, o el derivado no parsea como URL http/https, el wizard
+  responde **400** (no se persiste nada). Sin este setting,
+  `GET /auth/oidc/login` fallaba con 500 (`oidc_redirect_uri vacío`).
 - Todo se persiste en **una sola transacción** mediante `SettingsStore::set_many()`,
   que hace upsert por clave y un único `reload()` tras el commit (config en caliente).
 
@@ -146,6 +153,24 @@ wizard. El resto de settings (site/OIDC) se conservan.
 ```bash
 skribo reset-auth
 ```
+
+### Efecto en caliente (sin reiniciar)
+
+`reset-auth` corre en **otro proceso** y solo toca la BD (fuente de verdad). Para que
+surta efecto en el **siguiente acceso** sin reiniciar el server, las rutas protegidas
+leen el estado vivo de auth en cada request vía `read_pool` (no el `ArcSwap` cacheado):
+
+- `setup_wizard_middleware` y `auth_middleware` (`src/web.rs`) y
+  `GET /admin/setup` (`get_admin_setup` en `src/api.rs`) leen
+  `SettingsStore::live_auth_state()` (`auth.setup_completed`, `auth.session_secret`,
+  `auth.admin_email`).
+- Comportamiento **fail-closed** ante error de BD: `setup_wizard_middleware` trata el
+  fallo como no-completado (302 a `/admin/setup`); `auth_middleware` deniega (401 JSON
+  en `/api/*`, 500 en SPA) sin caer a la caché; `GET /admin/setup` propaga el error
+  (500). Nunca se asume "completado" desde la caché.
+- Las rutas públicas siguen usando el `ArcSwap` (sin degradación). No se añaden
+  env/ficheros nuevos; no hay TTL de caché interpuesto (lectura directa por request,
+  bajo volumen, solo admin).
 
 ## Decisiones y notas
 
