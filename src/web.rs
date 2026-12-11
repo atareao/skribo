@@ -37,6 +37,8 @@ pub struct AppState {
     /// Se usa solo en el handler de setup; el resto de la app no lo toca.
     pub setup_lock: Arc<Mutex<()>>,
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
+    /// Motor MiniJinja público (autoescape HTML ON), construido una vez.
+    pub ui: Arc<minijinja::Environment<'static>>,
 }
 
 /// Crea el router principal
@@ -45,19 +47,22 @@ pub async fn create_router(
     config: AppConfig,
     settings: SettingsStore,
 ) -> AppResult<Router> {
+    let ui = Arc::new(crate::public::templates::build_environment()?);
     let state = Arc::new(AppState {
         db,
         config,
         settings,
         setup_lock: Arc::new(Mutex::new(())),
         oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
+        ui,
     });
 
-    // Rutas públicas (sin middleware de setup wizard)
-    let public_router = Router::new()
-        .route("/health", get(health))
-        .nest("/api", crate::api::public_routes())
-        .with_state(state.clone());
+    // Rutas públicas (sin middleware de setup wizard/auth)
+    let public_router =
+        crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
+            .route("/health", get(health))
+            .nest("/api", crate::api::public_routes())
+            .with_state(state.clone());
 
     // Rutas admin con middleware de setup wizard
     let admin_router = Router::new()
@@ -330,6 +335,7 @@ mod tests {
             settings,
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
+            ui: Arc::new(crate::public::templates::build_environment().unwrap()),
         });
         (state, dir)
     }

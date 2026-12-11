@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block content %}
+<article>
+<h1>{{ post.title }}</h1>
+{{ post.content_html | safe }}
+{% if software %}
+<dl class="software-meta">
+<dt>Versión</dt><dd>{{ software.version }}</dd>
+{% if software.license %}<dt>Licencia</dt><dd>{{ software.license }}</dd>{% endif %}
+{% if software.repository_url %}<dt>Repositorio</dt><dd><a href="{{ software.repository_url }}">{{ software.repository_url }}</a></dd>{% endif %}
+{% if software.download_url %}<dt>Descarga</dt><dd><a href="{{ software.download_url }}">{{ software.download_url }}</a></dd>{% endif %}
+<dt>Plataforma</dt><dd>{{ software.platform }}</dd>
+</dl>
+{% endif %}
+</article>
+{% endblock %}

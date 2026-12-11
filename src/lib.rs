@@ -10,4 +10,5 @@ pub mod markdown;
 pub mod mcp;
 pub mod migrate;
 pub mod notifications;
+pub mod public;
 pub mod web;

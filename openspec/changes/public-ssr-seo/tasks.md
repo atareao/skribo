@@ -1,9 +1,9 @@
 # Tasks Checklist: public-ssr-seo
 
 ## public-ssr
-- [ ] **RED**: Write failing tests for home page pagination, published detail view (200), draft post (404), tutorial chapter order, and metadata usage.
-- [ ] **GREEN**: Implement minimal SSR logic using MiniJinja and pre-compiled `content_html`. Verify all scenarios pass.
-- [ ] **REFACTOR**: Clean up templates and rendering logic. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
+- [x] **RED**: Write failing tests for home page pagination, published detail view (200), draft post (404), tutorial chapter order, and metadata usage.
+- [x] **GREEN**: Implement minimal SSR logic using MiniJinja and pre-compiled `content_html`. Verify all scenarios pass.
+- [x] **REFACTOR**: Clean up templates and rendering logic. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
 
 ## url-invariants
 - [ ] **RED**: Write failing tests for non-slashed URL, redirect lookup, and exempted routes.
@@ -16,9 +16,9 @@
 - [ ] **REFACTOR**: Optimize caching mechanism. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
 
 ## structured-data
-- [ ] **RED**: Write failing tests for all required JSON-LD types (PodcastEpisode, HowTo/Chapter), canonical presence, and OG/Twitter card generation.
-- [ ] **GREEN**: Implement JSON-LD generation logic based on `post_type`. Verify all scenarios pass.
-- [ ] **REFACTOR**: Standardize JSON-LD structure across types. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
+- [x] **RED**: Write failing tests for all required JSON-LD types (PodcastEpisode, HowTo/Chapter), canonical presence, and OG/Twitter card generation.
+- [x] **GREEN**: Implement JSON-LD generation logic based on `post_type`. Verify all scenarios pass.
+- [x] **REFACTOR**: Standardize JSON-LD structure across types. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
 
 ## Integration & Verification
 - [ ] Run full test suite (`cargo test`) to ensure no regressions.

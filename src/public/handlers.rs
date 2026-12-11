@@ -1,0 +1,693 @@
+//! Handlers HTTP públicos. Lecturas por read_pool vía `public::db`.
+//! Solo se renderiza contenido `published` + `public`; resto → 404 renderizada.
+
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, Query, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::content::models::Post;
+use crate::web::AppState;
+
+use super::db::{self, PublicListQuery};
+use super::seo;
+use super::templates::{render_template, PublicAssets};
+
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    pub page: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+    #[allow(dead_code)]
+    pub page: Option<i64>,
+}
+
+pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    router
+        .route("/", get(home))
+        .route("/post/{slug}/", get(post_detail))
+        .route("/page/{slug}/", get(page_detail))
+        .route("/note/{slug}/", get(note_detail))
+        .route("/tutorial/{slug}/", get(tutorial_index))
+        .route("/tutorial/{slug}/{chapter}/", get(chapter_detail))
+        .route("/podcast/{slug}/", get(podcast_detail))
+        .route("/software/{slug}/", get(software_detail))
+        .route("/category/{slug}/", get(category_detail))
+        .route("/tag/{slug}/", get(tag_detail))
+        .route("/series/{slug}/", get(series_detail))
+        .route("/search/", get(search_page))
+        .route("/static/{*path}", get(serve_static))
+}
+
+fn per_page(state: &AppState) -> i64 {
+    let n = state.settings.get().general.posts_per_page;
+    if n == 0 {
+        10
+    } else {
+        n as i64
+    }
+}
+
+fn post_url(post: &Post, tutorial_slug: Option<&str>) -> String {
+    match post.post_type.as_str() {
+        "post" => format!("/post/{}/", post.slug),
+        "page" => format!("/page/{}/", post.slug),
+        "note" => format!("/note/{}/", post.slug),
+        "podcast" => format!("/podcast/{}/", post.slug),
+        "software" => format!("/software/{}/", post.slug),
+        "tutorial" => format!("/tutorial/{}/", post.slug),
+        "chapter" => {
+            let tut = tutorial_slug.unwrap_or("");
+            if tut.is_empty() {
+                format!("/tutorial/{}/", post.slug)
+            } else {
+                format!("/tutorial/{}/{}/", tut, post.slug)
+            }
+        }
+        _ => format!("/post/{}/", post.slug),
+    }
+}
+
+fn post_card(post: &Post, tutorial_slug: Option<&str>) -> Value {
+    json!({
+        "title": post.title,
+        "slug": post.slug,
+        "post_type": post.post_type,
+        "summary": post.summary,
+        "url": post_url(post, tutorial_slug),
+        "published_at": post.published_at,
+        "updated_at": post.updated_at,
+    })
+}
+
+fn description_for(post: &Post, settings_desc: &str) -> String {
+    post.summary
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| settings_desc.to_string())
+}
+
+fn html_response(body: String, status: StatusCode) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
+}
+
+fn render_404(state: &Arc<AppState>, path: &str) -> Response {
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": "No encontrado",
+        "meta_description": cfg.general.site_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": "No encontrado",
+        "og_description": cfg.general.site_description,
+        "json_ld": "",
+    });
+    match render_template(&state.ui, "404.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::NOT_FOUND),
+        Err(_) => html_response(
+            "<!DOCTYPE html><html lang=\"es\"><head><title>404</title></head><body><h1>404 — Página no encontrada</h1></body></html>".to_string(),
+            StatusCode::NOT_FOUND,
+        ),
+    }
+}
+
+fn error_response(state: &Arc<AppState>, path: &str, err: &crate::error::AppError) -> Response {
+    tracing::warn!(error = %err, path, "public handler error");
+    if matches!(err, crate::error::AppError::NotFound(_)) {
+        return render_404(state, path);
+    }
+    (StatusCode::INTERNAL_SERVER_ERROR, "Error interno").into_response()
+}
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>) -> Response {
+    let cfg = state.settings.get();
+    let page = q.page.unwrap_or(1).max(1);
+    let limit = per_page(&state);
+    let offset = (page - 1) * limit;
+
+    let (posts, total) = match db::list_published_public(
+        &state.db.read_pool,
+        &PublicListQuery {
+            post_type: Some("post".to_string()),
+            limit,
+            offset,
+        },
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, "/", &e),
+    };
+
+    let total_pages = if total == 0 {
+        1
+    } else {
+        ((total + limit - 1) / limit).max(1)
+    };
+    let canonical_path = if page > 1 {
+        format!("/?page={page}")
+    } else {
+        "/".to_string()
+    };
+    let canonical = seo::canonical_for(&cfg.general.site_url, &canonical_path);
+    let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
+    let has_prev = page > 1;
+    let has_next = page < total_pages;
+
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": cfg.general.site_title,
+        "meta_description": cfg.general.site_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": cfg.general.site_title,
+        "og_description": cfg.general.site_description,
+        "json_ld": "",
+        "posts": cards,
+        "page": page,
+        "total_pages": total_pages,
+        "has_prev": has_prev,
+        "has_next": has_next,
+        "prev_url": if has_prev { format!("/?page={}", page - 1) } else { String::new() },
+        "next_url": if has_next { format!("/?page={}", page + 1) } else { String::new() },
+    });
+
+    match render_template(&state.ui, "home.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(&state, "/", &e),
+    }
+}
+
+// ── Detalle genérico ────────────────────────────────────────────────────────
+
+async fn detail_response(
+    state: &Arc<AppState>,
+    post_type: &str,
+    slug: &str,
+    template: &str,
+    path: &str,
+) -> Response {
+    let post = match db::get_published_public_by_slug_and_type(&state.db.read_pool, slug, post_type)
+        .await
+    {
+        Ok(Some(p)) => p,
+        Ok(None) => return render_404(state, path),
+        Err(e) => return error_response(state, path, &e),
+    };
+    render_post_detail(state, &post, template, path, None, None, None).await
+}
+
+async fn render_post_detail(
+    state: &Arc<AppState>,
+    post: &Post,
+    template: &str,
+    path: &str,
+    podcast: Option<serde_json::Value>,
+    podcast_row: Option<&db::PodcastEpisodeRow>,
+    software: Option<serde_json::Value>,
+) -> Response {
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    let description = description_for(post, &cfg.general.site_description);
+    let tutorial_slug = if post.post_type == "chapter" {
+        post.tutorial_id.clone()
+    } else {
+        None
+    };
+    let _ = tutorial_slug;
+
+    let json_ld = match post.post_type.as_str() {
+        "podcast" => seo::json_ld_for_podcast(
+            post,
+            podcast_row,
+            &cfg.general.site_url,
+            &cfg.general.author_name,
+            &canonical,
+        ),
+        "software" => {
+            // software_row se resuelve dentro vía db en software_detail; aquí se pasa vía podcast_row=None
+            seo::json_ld_for_post(
+                post,
+                &cfg.general.site_url,
+                &cfg.general.author_name,
+                &canonical,
+            )
+        }
+        _ => seo::json_ld_for_post(
+            post,
+            &cfg.general.site_url,
+            &cfg.general.author_name,
+            &canonical,
+        ),
+    };
+
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": post.title,
+        "meta_description": description,
+        "canonical": canonical,
+        "og_type": seo::post_og_type(&post.post_type),
+        "og_title": post.title,
+        "og_description": description,
+        "json_ld": json_ld,
+        "post": {
+            "title": post.title,
+            "slug": post.slug,
+            "post_type": post.post_type,
+            "summary": post.summary,
+            "content_html": post.content_html,
+            "published_at": post.published_at,
+            "updated_at": post.updated_at,
+        },
+        "podcast": podcast,
+        "software": software,
+    });
+
+    match render_template(&state.ui, template, &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(state, path, &e),
+    }
+}
+
+pub async fn post_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
+    let path = format!("/post/{slug}/");
+    detail_response(&state, "post", &slug, "detail.html", &path).await
+}
+
+pub async fn page_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
+    let path = format!("/page/{slug}/");
+    detail_response(&state, "page", &slug, "detail.html", &path).await
+}
+
+pub async fn note_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
+    let path = format!("/note/{slug}/");
+    detail_response(&state, "note", &slug, "detail.html", &path).await
+}
+
+pub async fn podcast_detail(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Response {
+    let path = format!("/podcast/{slug}/");
+    let post = match db::get_published_public_by_slug_and_type(
+        &state.db.read_pool,
+        &slug,
+        "podcast",
+    )
+    .await
+    {
+        Ok(Some(p)) => p,
+        Ok(None) => return render_404(&state, &path),
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let episode = match db::get_podcast_episode(&state.db.read_pool, &post.id).await {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let podcast_json = episode.as_ref().map(|e| {
+        json!({
+            "audio_url": e.audio_url,
+            "audio_type": e.audio_type,
+            "duration_seconds": e.duration_seconds,
+            "episode_number": e.episode_number,
+            "season_number": e.season_number,
+            "episode_type": e.episode_type,
+            "explicit": e.explicit,
+        })
+    });
+    render_post_detail(
+        &state,
+        &post,
+        "podcast.html",
+        &path,
+        podcast_json,
+        episode.as_ref(),
+        None,
+    )
+    .await
+}
+
+pub async fn software_detail(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Response {
+    let path = format!("/software/{slug}/");
+    let post =
+        match db::get_published_public_by_slug_and_type(&state.db.read_pool, &slug, "software")
+            .await
+        {
+            Ok(Some(p)) => p,
+            Ok(None) => return render_404(&state, &path),
+            Err(e) => return error_response(&state, &path, &e),
+        };
+    let profile = match db::get_software_profile(&state.db.read_pool, &post.id).await {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
+    let description = description_for(&post, &cfg.general.site_description);
+    let json_ld = seo::json_ld_for_software(
+        &post,
+        profile.as_ref(),
+        &cfg.general.site_url,
+        &cfg.general.author_name,
+        &canonical,
+    );
+    let software_json = profile.as_ref().map(|s| {
+        json!({
+            "version": s.version,
+            "license": s.license,
+            "repository_url": s.repository_url,
+            "download_url": s.download_url,
+            "platform": s.platform,
+            "architecture": s.architecture,
+        })
+    });
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": post.title,
+        "meta_description": description,
+        "canonical": canonical,
+        "og_type": seo::post_og_type(&post.post_type),
+        "og_title": post.title,
+        "og_description": description,
+        "json_ld": json_ld,
+        "post": {
+            "title": post.title,
+            "slug": post.slug,
+            "post_type": post.post_type,
+            "summary": post.summary,
+            "content_html": post.content_html,
+            "published_at": post.published_at,
+            "updated_at": post.updated_at,
+        },
+        "software": software_json,
+        "podcast": Value::Null,
+    });
+    match render_template(&state.ui, "software.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(&state, &path, &e),
+    }
+}
+
+// ── Tutorial ────────────────────────────────────────────────────────────────
+
+pub async fn tutorial_index(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> Response {
+    let path = format!("/tutorial/{slug}/");
+    let tutorial =
+        match db::get_published_public_by_slug_and_type(&state.db.read_pool, &slug, "tutorial")
+            .await
+        {
+            Ok(Some(p)) => p,
+            Ok(None) => return render_404(&state, &path),
+            Err(e) => return error_response(&state, &path, &e),
+        };
+    let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
+    let description = description_for(&tutorial, &cfg.general.site_description);
+    let json_ld = seo::json_ld_for_tutorial_index(
+        &tutorial,
+        &chapters,
+        &cfg.general.site_url,
+        &cfg.general.author_name,
+        &canonical,
+    );
+    let chapter_cards: Vec<Value> = chapters
+        .iter()
+        .map(|ch| post_card(ch, Some(&tutorial.slug)))
+        .collect();
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": tutorial.title,
+        "meta_description": description,
+        "canonical": canonical,
+        "og_type": "article",
+        "og_title": tutorial.title,
+        "og_description": description,
+        "json_ld": json_ld,
+        "tutorial": {
+            "title": tutorial.title,
+            "slug": tutorial.slug,
+            "summary": tutorial.summary,
+            "content_html": tutorial.content_html,
+        },
+        "chapters": chapter_cards,
+    });
+    match render_template(&state.ui, "tutorial.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(&state, &path, &e),
+    }
+}
+
+pub async fn chapter_detail(
+    State(state): State<Arc<AppState>>,
+    Path((tutorial_slug, chapter_slug)): Path<(String, String)>,
+) -> Response {
+    let path = format!("/tutorial/{tutorial_slug}/{chapter_slug}/");
+    let tutorial = match db::get_published_public_by_slug_and_type(
+        &state.db.read_pool,
+        &tutorial_slug,
+        "tutorial",
+    )
+    .await
+    {
+        Ok(Some(p)) => p,
+        Ok(None) => return render_404(&state, &path),
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, &path, &e),
+    };
+    let Some(chapter) = chapters.iter().find(|c| c.slug == chapter_slug) else {
+        return render_404(&state, &path);
+    };
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
+    let description = description_for(chapter, &cfg.general.site_description);
+    let json_ld = seo::json_ld_for_chapter(
+        chapter,
+        &tutorial,
+        &cfg.general.site_url,
+        &cfg.general.author_name,
+        &canonical,
+    );
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": chapter.title,
+        "meta_description": description,
+        "canonical": canonical,
+        "og_type": "article",
+        "og_title": chapter.title,
+        "og_description": description,
+        "json_ld": json_ld,
+        "post": {
+            "title": chapter.title,
+            "slug": chapter.slug,
+            "post_type": chapter.post_type,
+            "summary": chapter.summary,
+            "content_html": chapter.content_html,
+            "published_at": chapter.published_at,
+            "updated_at": chapter.updated_at,
+            "chapter_order": chapter.chapter_order,
+        },
+        "tutorial": {"title": tutorial.title, "slug": tutorial.slug},
+    });
+    match render_template(&state.ui, "chapter.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(&state, &path, &e),
+    }
+}
+
+// ── Taxonomías ──────────────────────────────────────────────────────────────
+
+async fn taxonomy_response(
+    state: &Arc<AppState>,
+    taxonomy: &str,
+    slug: &str,
+    page: i64,
+) -> Response {
+    let path = format!("/{taxonomy}/{slug}/");
+    let term = match db::get_term_by_slug_and_taxonomy(&state.db.read_pool, slug, taxonomy).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return render_404(state, &path),
+        Err(e) => return error_response(state, &path, &e),
+    };
+    let limit = per_page(state);
+    let page = page.max(1);
+    let offset = (page - 1) * limit;
+    let (posts, total) =
+        match db::list_posts_by_term(&state.db.read_pool, &term.id, limit, offset).await {
+            Ok(v) => v,
+            Err(e) => return error_response(state, &path, &e),
+        };
+    let total_pages = if total == 0 {
+        1
+    } else {
+        ((total + limit - 1) / limit).max(1)
+    };
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
+    let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": term.name,
+        "meta_description": cfg.general.site_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": term.name,
+        "og_description": cfg.general.site_description,
+        "json_ld": "",
+        "term": {"name": term.name, "slug": term.slug, "taxonomy": term.taxonomy},
+        "posts": cards,
+        "page": page,
+        "total_pages": total_pages,
+    });
+    match render_template(&state.ui, "taxonomy.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(state, &path, &e),
+    }
+}
+
+pub async fn category_detail(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    taxonomy_response(&state, "category", &slug, q.page.unwrap_or(1)).await
+}
+
+pub async fn tag_detail(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    taxonomy_response(&state, "tag", &slug, q.page.unwrap_or(1)).await
+}
+
+pub async fn series_detail(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    taxonomy_response(&state, "series", &slug, q.page.unwrap_or(1)).await
+}
+
+// ── Búsqueda ────────────────────────────────────────────────────────────────
+
+pub async fn search_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<SearchQuery>,
+) -> Response {
+    let query = q.q.clone().unwrap_or_default();
+    let cfg = state.settings.get();
+    let canonical = seo::canonical_for(&cfg.general.site_url, "/search/");
+    if query.trim().is_empty() {
+        let ctx = json!({
+            "site_name": cfg.general.site_title,
+            "site_description": cfg.general.site_description,
+            "page_title": "Buscar",
+            "meta_description": cfg.general.site_description,
+            "canonical": canonical,
+            "og_type": "website",
+            "og_title": "Buscar",
+            "og_description": cfg.general.site_description,
+            "json_ld": "",
+            "query": "",
+            "results": [],
+        });
+        return match render_template(&state.ui, "search.html", &ctx) {
+            Ok(body) => html_response(body, StatusCode::OK),
+            Err(e) => error_response(&state, "/search/", &e),
+        };
+    }
+
+    // Usa search_posts (Fase 2, FTS5) y filtra a published+public en el handler público.
+    let (hits, _total) = match crate::content::search_posts(
+        &state.db.read_pool,
+        &crate::content::models::SearchPostsQuery {
+            query: query.clone(),
+            limit: 100,
+            offset: 0,
+        },
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return error_response(&state, "/search/", &e),
+    };
+    let visible: Vec<Value> = hits
+        .iter()
+        .filter(|h| h.post.status == "published" && h.post.visibility == "public")
+        .map(|h| post_card(&h.post, None))
+        .collect();
+
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": "Buscar",
+        "meta_description": cfg.general.site_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": "Buscar",
+        "og_description": cfg.general.site_description,
+        "json_ld": "",
+        "query": query,
+        "results": visible,
+    });
+    match render_template(&state.ui, "search.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(&state, "/search/", &e),
+    }
+}
+
+// ── Estáticos ───────────────────────────────────────────────────────────────
+
+pub async fn serve_static(Path(path): Path<String>) -> Response {
+    match PublicAssets::get(&path) {
+        Some(content) => {
+            let ct = mime_guess::from_path(&path)
+                .first_or_text_plain()
+                .to_string();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, ct)
+                .body(axum::body::Body::from(content.data.to_vec()))
+                .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
+        }
+        None => (StatusCode::NOT_FOUND, "No encontrado").into_response(),
+    }
+}

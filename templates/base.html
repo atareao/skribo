@@ -3,11 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ title }} - Skribo</title>
+    <title>{% if page_title %}{{ page_title }} - {{ site_name }}{% else %}{{ site_name }}{% endif %}</title>
+    <meta name="description" content="{{ meta_description }}">
+    <link rel="canonical" href="{{ canonical | safe }}">
+    <meta property="og:title" content="{{ og_title }}">
+    <meta property="og:description" content="{{ og_description }}">
+    <meta property="og:type" content="{{ og_type }}">
+    <meta property="og:url" content="{{ canonical | safe }}">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="{{ og_title }}">
+    <meta name="twitter:description" content="{{ og_description }}">
+    {% block head %}{% endblock %}
     <link rel="stylesheet" href="/static/css/main.css">
 </head>
 <body>
+    <header class="site-header">
+        <a href="/">{{ site_name }}</a>
+    </header>
+    <main>
     {% block content %}{% endblock %}
+    </main>
     <script src="/static/js/public.js"></script>
 </body>
 </html>

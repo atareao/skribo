@@ -10,6 +10,7 @@ mod markdown;
 mod mcp;
 mod migrate;
 mod notifications;
+mod public;
 mod web;
 
 use anyhow::Result;

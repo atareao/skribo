@@ -1,0 +1,638 @@
+//! Tests de integración para public-ssr (MiniJinja) + structured-data (JSON-LD/SEO).
+//! Un test por escenario BDD de las specs `public-ssr` y `structured-data`.
+
+use axum_test::TestServer;
+use skribo::config::AppConfig;
+use skribo::content::db::create_post;
+use skribo::content::models::{
+    NewPost, PodcastMeta, PostStatus, PostType, SoftwareMeta, Visibility,
+};
+use skribo::db::Database;
+use skribo::web::create_router;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+async fn create_test_server() -> (TestServer, Arc<TempDir>, Database) {
+    let dir = Arc::new(TempDir::new().unwrap());
+    let db_path = dir.path().join("test.db");
+    let config = AppConfig {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        database_path: db_path.clone(),
+        media_dir: dir.path().join("media"),
+        log_level: "info".to_string(),
+        log_format: "json".to_string(),
+        trust_proxy: false,
+    };
+    std::fs::create_dir_all(&config.media_dir).unwrap();
+
+    let db = Database::new(&db_path).await.unwrap();
+    db.migrate().await.unwrap();
+
+    let settings = skribo::config::settings::SettingsStore::new(&db)
+        .await
+        .unwrap();
+    settings
+        .set_many(&[
+            ("auth.setup_completed", "true", false, "auth", None),
+            (
+                "general.site_url",
+                "https://skribo.example",
+                false,
+                "general",
+                None,
+            ),
+            ("general.site_title", "Skribo Test", false, "general", None),
+            (
+                "general.site_description",
+                "Sitio de prueba SSR",
+                false,
+                "general",
+                None,
+            ),
+            ("general.author_name", "Lorenzo", false, "general", None),
+            ("general.posts_per_page", "2", false, "general", None),
+        ])
+        .await
+        .unwrap();
+    settings.reload().await.unwrap();
+
+    let router = create_router(db.clone(), config, settings).await.unwrap();
+    let server = TestServer::new(router);
+    (server, dir, db)
+}
+
+fn base_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
+    NewPost {
+        slug: slug.to_string(),
+        post_type,
+        title: title.to_string(),
+        summary: Some("Resumen de prueba".to_string()),
+        content_md: "# Contenido\n\nTexto **negrita**.".to_string(),
+        status: PostStatus::Published,
+        visibility: Visibility::Public,
+        tutorial_id: None,
+        chapter_order: 0,
+        password_hash: None,
+        podcast: None,
+        software: None,
+        term_slugs: Vec::new(),
+    }
+}
+
+async fn seed_post(db: &Database, input: NewPost) -> skribo::content::Post {
+    create_post(&db.write_pool, &input).await.unwrap()
+}
+
+async fn seed_term(db: &Database, slug: &str, name: &str, taxonomy: &str) -> String {
+    let id = uuid::Uuid::now_v7().to_string();
+    sqlx::query("INSERT INTO terms (id, slug, name, taxonomy) VALUES (?, ?, ?, ?)")
+        .bind(&id)
+        .bind(slug)
+        .bind(name)
+        .bind(taxonomy)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    id
+}
+
+/// Extrae y parsea el primer bloque JSON-LD del HTML.
+fn extract_json_ld(html: &str) -> serde_json::Value {
+    let start = html
+        .find("<script type=\"application/ld+json\">")
+        .expect("debe existir bloque JSON-LD");
+    let rest = &html[start + "<script type=\"application/ld+json\">".len()..];
+    let end = rest.find("</script>").expect("JSON-LD sin cierre");
+    serde_json::from_str(&rest[..end]).expect("JSON-LD debe ser JSON válido")
+}
+
+fn json_ld_types(value: &serde_json::Value) -> Vec<String> {
+    let mut types = Vec::new();
+    if let Some(graph) = value.get("@graph").and_then(|g| g.as_array()) {
+        for item in graph {
+            if let Some(t) = item.get("@type").and_then(|t| t.as_str()) {
+                types.push(t.to_string());
+            }
+        }
+    } else if let Some(t) = value.get("@type").and_then(|t| t.as_str()) {
+        types.push(t.to_string());
+    }
+    types
+}
+
+// ── public-ssr: home paginado ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn home_renders_first_page_of_published_posts() {
+    let (server, _dir, db) = create_test_server().await;
+    for i in 1..=3 {
+        seed_post(
+            &db,
+            base_post(
+                &format!("post-home-{i}"),
+                PostType::Post,
+                &format!("TituloHome{i}"),
+            ),
+        )
+        .await;
+    }
+    // Un draft no debe aparecer en el home público.
+    let mut draft = base_post("post-borrador-home", PostType::Post, "TituloBorradorOculto");
+    draft.status = PostStatus::Draft;
+    seed_post(&db, draft).await;
+
+    let res = server.get("/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    let shown = ["TituloHome1", "TituloHome2", "TituloHome3"]
+        .iter()
+        .filter(|t| body.contains(**t))
+        .count();
+    assert_eq!(
+        shown, 2,
+        "home pagina 1 debe mostrar 2 (posts_per_page): {body}"
+    );
+    assert!(
+        !body.contains("TituloBorradorOculto"),
+        "draft fuera del home: {body}"
+    );
+}
+
+#[tokio::test]
+async fn home_second_page_shows_remaining_posts() {
+    let (server, _dir, db) = create_test_server().await;
+    for i in 1..=3 {
+        seed_post(
+            &db,
+            base_post(
+                &format!("post-pag-{i}"),
+                PostType::Post,
+                &format!("TituloPag{i}"),
+            ),
+        )
+        .await;
+    }
+    let page1 = server.get("/").await.text();
+    let res = server.get("/?page=2").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    let shown = ["TituloPag1", "TituloPag2", "TituloPag3"]
+        .iter()
+        .filter(|t| body.contains(**t))
+        .count();
+    assert_eq!(shown, 1, "?page=2 debe mostrar el resto (1): {body}");
+    // Sin solapamiento con la página 1.
+    for t in ["TituloPag1", "TituloPag2", "TituloPag3"] {
+        assert!(
+            !(page1.contains(t) && body.contains(t)),
+            "{t} aparece en ambas páginas"
+        );
+    }
+}
+
+// ── public-ssr: detalle publicado / draft / visibilidad ─────────────────────
+
+#[tokio::test]
+async fn post_detail_published_returns_200_with_raw_content_html() {
+    let (server, _dir, db) = create_test_server().await;
+    let mut input = base_post("hola-mundo", PostType::Post, "Hola Mundo");
+    input.content_md =
+        "# Hola Mundo\n\nTexto con **negrita** y <script>alert(1)</script>.".to_string();
+    seed_post(&db, input).await;
+
+    let res = server.get("/post/hola-mundo/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("Hola Mundo"), "contiene título: {body}");
+    // content_html precompilado y saneado, insertado crudo (|safe), sin re-escape.
+    assert!(body.contains("<h1"), "content_html crudo: {body}");
+    assert!(
+        body.contains("<strong>negrita</strong>"),
+        "HTML renderizado: {body}"
+    );
+    assert!(
+        !body.contains("&lt;h1"),
+        "no debe re-escapar content_html: {body}"
+    );
+    assert!(
+        !body.contains("<script>alert"),
+        "saneado por ammonia: {body}"
+    );
+}
+
+#[tokio::test]
+async fn draft_post_detail_returns_rendered_404() {
+    let (server, _dir, db) = create_test_server().await;
+    let mut draft = base_post("en-borrador", PostType::Post, "Secreto Borrador");
+    draft.status = PostStatus::Draft;
+    seed_post(&db, draft).await;
+
+    let res = server.get("/post/en-borrador/").await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("404"),
+        "404 renderizado con plantilla: {body}"
+    );
+    assert!(
+        !body.contains("Secreto Borrador"),
+        "no filtra el borrador: {body}"
+    );
+}
+
+#[tokio::test]
+async fn private_post_detail_returns_404() {
+    let (server, _dir, db) = create_test_server().await;
+    let mut priv_post = base_post("privado", PostType::Post, "Contenido Privado");
+    priv_post.visibility = Visibility::Private;
+    seed_post(&db, priv_post).await;
+
+    let res = server.get("/post/privado/").await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
+    assert!(!res.text().contains("Contenido Privado"));
+}
+
+#[tokio::test]
+async fn page_and_note_detail_return_200() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_post(&db, base_post("sobre-mi", PostType::Page, "Sobre mí")).await;
+    seed_post(&db, base_post("nota-rapida", PostType::Note, "Nota rápida")).await;
+
+    let page_res = server.get("/page/sobre-mi/").await;
+    assert_eq!(page_res.status_code(), 200, "body: {}", page_res.text());
+    assert!(page_res.text().contains("Sobre mí"));
+
+    let note_res = server.get("/note/nota-rapida/").await;
+    assert_eq!(note_res.status_code(), 200, "body: {}", note_res.text());
+    assert!(note_res.text().contains("Nota rápida"));
+}
+
+// ── public-ssr: tutorial + capítulos ────────────────────────────────────────
+
+async fn seed_tutorial_with_chapters(db: &Database) -> skribo::content::Post {
+    let tutorial = seed_post(
+        db,
+        base_post("mi-tutorial", PostType::Tutorial, "Mi Tutorial"),
+    )
+    .await;
+    // Insertados en orden inverso al chapter_order para probar el ORDER BY.
+    let mut cap2 = base_post("cap-dos", PostType::Chapter, "Capitulo Segundo");
+    cap2.tutorial_id = Some(tutorial.id.clone());
+    cap2.chapter_order = 2;
+    seed_post(db, cap2).await;
+    let mut cap1 = base_post("cap-uno", PostType::Chapter, "Capitulo Primero");
+    cap1.tutorial_id = Some(tutorial.id.clone());
+    cap1.chapter_order = 1;
+    seed_post(db, cap1).await;
+    tutorial
+}
+
+#[tokio::test]
+async fn tutorial_index_lists_chapters_in_chapter_order() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_tutorial_with_chapters(&db).await;
+
+    let res = server.get("/tutorial/mi-tutorial/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    let pos1 = body.find("Capitulo Primero").expect("cap 1 listado");
+    let pos2 = body.find("Capitulo Segundo").expect("cap 2 listado");
+    assert!(
+        pos1 < pos2,
+        "orden por chapter_order (1 antes que 2): {body}"
+    );
+}
+
+#[tokio::test]
+async fn chapter_detail_returns_200_with_content() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_tutorial_with_chapters(&db).await;
+
+    let res = server.get("/tutorial/mi-tutorial/cap-uno/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("Capitulo Primero"), "título capítulo: {body}");
+    assert!(
+        body.contains("<strong>negrita</strong>"),
+        "content_html: {body}"
+    );
+}
+
+// ── public-ssr: metadatos 1:1 podcast/software ──────────────────────────────
+
+async fn seed_podcast(db: &Database) -> skribo::content::Post {
+    let mut input = base_post("episodio-uno", PostType::Podcast, "Episodio Uno");
+    input.podcast = Some(PodcastMeta {
+        audio_url: "https://cdn.example.com/ep1.mp3".to_string(),
+        audio_type: "audio/mpeg".to_string(),
+        duration_seconds: 1800,
+        episode_number: Some(7),
+        season_number: Some(2),
+        episode_type: Some("full".to_string()),
+        explicit: false,
+        guid: Some("guid-episodio-uno".to_string()),
+    });
+    seed_post(db, input).await
+}
+
+async fn seed_software(db: &Database) -> skribo::content::Post {
+    let mut input = base_post("mi-app", PostType::Software, "Mi App");
+    input.software = Some(SoftwareMeta {
+        version: "1.2.3".to_string(),
+        license: Some("GPL-3.0".to_string()),
+        repository_url: Some("https://github.com/example/mi-app".to_string()),
+        download_url: Some("https://example.com/mi-app.tar.gz".to_string()),
+        changelog_md: Some("## 1.2.3\n\n- Novedad".to_string()),
+        requirements_md: Some("Linux 6".to_string()),
+        platform: Some("linux".to_string()),
+        architecture: Some("x86_64".to_string()),
+    });
+    seed_post(db, input).await
+}
+
+#[tokio::test]
+async fn podcast_detail_renders_podcast_episodes_metadata() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_podcast(&db).await;
+
+    let res = server.get("/podcast/episodio-uno/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("Episodio Uno"), "título: {body}");
+    assert!(
+        body.contains("https://cdn.example.com/ep1.mp3"),
+        "audio_url desde podcast_episodes: {body}"
+    );
+}
+
+#[tokio::test]
+async fn software_detail_renders_software_profiles_metadata() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_software(&db).await;
+
+    let res = server.get("/software/mi-app/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("Mi App"), "título: {body}");
+    assert!(
+        body.contains("1.2.3"),
+        "versión desde software_profiles: {body}"
+    );
+    assert!(
+        body.contains("https://github.com/example/mi-app"),
+        "repository_url: {body}"
+    );
+}
+
+// ── public-ssr: taxonomías ───────────────────────────────────────────────────
+
+#[tokio::test]
+async fn category_taxonomy_filters_posts_by_term() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_term(&db, "rust", "Rust", "category").await;
+    let mut tagged = base_post("post-rust", PostType::Post, "PostDeRust");
+    tagged.term_slugs = vec!["rust".to_string()];
+    seed_post(&db, tagged).await;
+    seed_post(
+        &db,
+        base_post("post-otro", PostType::Post, "PostSinCategoria"),
+    )
+    .await;
+
+    let res = server.get("/category/rust/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("PostDeRust"), "post de la categoría: {body}");
+    assert!(
+        !body.contains("PostSinCategoria"),
+        "post fuera de la categoría excluido: {body}"
+    );
+}
+
+#[tokio::test]
+async fn tag_and_series_taxonomies_filter_posts() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_term(&db, "atareo", "Atareo", "tag").await;
+    seed_term(&db, "temporada-1", "Temporada 1", "series").await;
+    let mut by_tag = base_post("post-tag", PostType::Post, "PostConTag");
+    by_tag.term_slugs = vec!["atareo".to_string()];
+    seed_post(&db, by_tag).await;
+    let mut by_series = base_post("post-serie", PostType::Post, "PostDeSerie");
+    by_series.term_slugs = vec!["temporada-1".to_string()];
+    seed_post(&db, by_series).await;
+
+    let tag_res = server.get("/tag/atareo/").await;
+    assert_eq!(tag_res.status_code(), 200, "body: {}", tag_res.text());
+    assert!(tag_res.text().contains("PostConTag"));
+    assert!(!tag_res.text().contains("PostDeSerie"));
+
+    let series_res = server.get("/series/temporada-1/").await;
+    assert_eq!(series_res.status_code(), 200, "body: {}", series_res.text());
+    assert!(series_res.text().contains("PostDeSerie"));
+    assert!(!series_res.text().contains("PostConTag"));
+}
+
+#[tokio::test]
+async fn unknown_taxonomy_returns_404() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = server.get("/category/inexistente/").await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
+    assert!(res.text().contains("404"));
+}
+
+// ── public-ssr: búsqueda ─────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn search_returns_only_published_public_matches() {
+    let (server, _dir, db) = create_test_server().await;
+    let mut pub_post = base_post("busqueda-visible", PostType::Post, "HitVisibleBusqueda");
+    pub_post.content_md = "Contenido con zancudobuscable visible.".to_string();
+    seed_post(&db, pub_post).await;
+    let mut draft_post = base_post("busqueda-oculta", PostType::Post, "HitOcultoBusqueda");
+    draft_post.content_md = "Contenido con zancudobuscable oculto.".to_string();
+    draft_post.status = PostStatus::Draft;
+    seed_post(&db, draft_post).await;
+
+    let res = server.get("/search/?q=zancudobuscable").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("HitVisibleBusqueda"), "hit publicado: {body}");
+    assert!(
+        !body.contains("HitOcultoBusqueda"),
+        "hits draft filtrados en público: {body}"
+    );
+}
+
+#[tokio::test]
+async fn search_without_query_returns_200_empty_results() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = server.get("/search/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+}
+
+// ── public-ssr: estáticos públicos ───────────────────────────────────────────
+
+#[tokio::test]
+async fn static_css_and_js_are_served() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let css = server.get("/static/css/main.css").await;
+    assert_eq!(css.status_code(), 200, "body: {}", css.text());
+    let css_type = css
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        css_type.contains("text/css"),
+        "css content-type: {css_type}"
+    );
+    assert!(css.text().contains("body"), "CSS Mobile-First presente");
+
+    let js = server.get("/static/js/public.js").await;
+    assert_eq!(js.status_code(), 200, "body: {}", js.text());
+    let js_body = js.text();
+    assert!(!js_body.is_empty(), "JS propio presente");
+    assert!(
+        js_body.len() < 3072,
+        "JS público < 3 KB ({} bytes)",
+        js_body.len()
+    );
+}
+
+// ── structured-data: JSON-LD por tipo ────────────────────────────────────────
+
+#[tokio::test]
+async fn podcast_detail_includes_podcast_episode_json_ld() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_podcast(&db).await;
+
+    let res = server.get("/podcast/episodio-uno/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let ld = extract_json_ld(&res.text());
+    assert_eq!(ld["@type"], "PodcastEpisode", "JSON-LD: {ld}");
+    assert_eq!(ld["name"], "Episodio Uno");
+    assert_eq!(ld["url"], "https://skribo.example/podcast/episodio-uno/");
+    assert_eq!(ld["author"]["name"], "Lorenzo");
+    assert_eq!(
+        ld["associatedMedia"]["contentUrl"],
+        "https://cdn.example.com/ep1.mp3"
+    );
+    assert!(ld.get("datePublished").is_some(), "datePublished: {ld}");
+}
+
+#[tokio::test]
+async fn tutorial_page_includes_howto_and_chapter_json_ld() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_tutorial_with_chapters(&db).await;
+
+    let res = server.get("/tutorial/mi-tutorial/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let ld = extract_json_ld(&res.text());
+    let types = json_ld_types(&ld);
+    assert!(types.contains(&"HowTo".to_string()), "HowTo presente: {ld}");
+    assert!(
+        types.contains(&"Chapter".to_string()),
+        "Chapter presente: {ld}"
+    );
+    assert!(
+        res.text().contains("/tutorial/mi-tutorial/cap-uno/"),
+        "URL de capítulo en página/JSON-LD: {}",
+        res.text()
+    );
+
+    let chapter_res = server.get("/tutorial/mi-tutorial/cap-dos/").await;
+    assert_eq!(chapter_res.status_code(), 200);
+    let chapter_ld = extract_json_ld(&chapter_res.text());
+    assert!(
+        json_ld_types(&chapter_ld).contains(&"Chapter".to_string()),
+        "página de capítulo tipada Chapter: {chapter_ld}"
+    );
+}
+
+#[tokio::test]
+async fn json_ld_typed_for_post_page_note_and_software() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_post(&db, base_post("articulo", PostType::Post, "Mi Artículo")).await;
+    seed_post(&db, base_post("una-pagina", PostType::Page, "Una Página")).await;
+    seed_post(&db, base_post("una-nota", PostType::Note, "Una Nota")).await;
+    seed_software(&db).await;
+
+    let cases = [
+        ("/post/articulo/", "Article", "Mi Artículo"),
+        ("/page/una-pagina/", "WebPage", "Una Página"),
+        ("/note/una-nota/", "NotePage", "Una Nota"),
+        ("/software/mi-app/", "SoftwareApplication", "Mi App"),
+    ];
+    for (path, expected_type, expected_name) in cases {
+        let res = server.get(path).await;
+        assert_eq!(res.status_code(), 200, "{path} body: {}", res.text());
+        let ld = extract_json_ld(&res.text());
+        assert_eq!(ld["@type"], expected_type, "{path} JSON-LD: {ld}");
+        let name = ld["headline"].as_str().or_else(|| ld["name"].as_str());
+        assert_eq!(name, Some(expected_name), "{path} nombre: {ld}");
+        assert_eq!(
+            ld["author"]["name"], "Lorenzo",
+            "{path} author desde general.author_name: {ld}"
+        );
+        assert!(
+            ld.get("datePublished").is_some(),
+            "{path} datePublished: {ld}"
+        );
+    }
+}
+
+// ── structured-data: canonical absoluto + OG/Twitter ─────────────────────────
+
+#[tokio::test]
+async fn detail_page_has_absolute_canonical_url() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_post(
+        &db,
+        base_post("con-canonical", PostType::Post, "Con Canonical"),
+    )
+    .await;
+
+    let res = server.get("/post/con-canonical/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains(
+            "<link rel=\"canonical\" href=\"https://skribo.example/post/con-canonical/\">"
+        ),
+        "canonical absoluto desde general.site_url: {body}"
+    );
+}
+
+#[tokio::test]
+async fn detail_page_generates_opengraph_and_twitter_from_summary() {
+    let (server, _dir, db) = create_test_server().await;
+    let mut input = base_post("con-og", PostType::Post, "Titulo OG");
+    input.summary = Some("ResumenOGunico para redes".to_string());
+    seed_post(&db, input).await;
+
+    let res = server.get("/post/con-og/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("property=\"og:title\""), "og:title: {body}");
+    assert!(
+        body.contains("content=\"ResumenOGunico para redes\""),
+        "og/twitter description desde summary: {body}"
+    );
+    assert!(body.contains("property=\"og:type\""), "og:type: {body}");
+    assert!(body.contains("property=\"og:url\""), "og:url: {body}");
+    assert!(
+        body.contains("name=\"twitter:card\""),
+        "twitter:card: {body}"
+    );
+    assert!(
+        body.contains("name=\"twitter:description\""),
+        "twitter:description: {body}"
+    );
+    assert!(
+        body.contains("content=\"https://skribo.example/post/con-og/\""),
+        "og:url absoluto (canonical): {body}"
+    );
+}
