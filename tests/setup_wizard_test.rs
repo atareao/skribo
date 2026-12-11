@@ -373,6 +373,72 @@ async fn test_post_admin_setup_valid_persists_all_settings() {
     assert_eq!(row.get::<String, _>("value"), "true");
 }
 
+/// Fix 4.5: el wizard debe persistir `auth.oidc_redirect_uri` derivado de
+/// `site_url`; sin él, `GET /auth/oidc/login` devuelve 500
+/// (`oidc_redirect_uri vacío`) tras completar el wizard.
+#[tokio::test]
+async fn test_post_admin_setup_persists_oidc_redirect_uri_derived_from_site_url() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "http://localhost:8799",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    let row = sqlx::query("SELECT value, category, is_secret FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_optional(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.as_ref().map(|r| r.get::<String, _>("value")),
+        Some("http://localhost:8799/auth/oidc/callback".to_string()),
+        "auth.oidc_redirect_uri debe persistirse derivado de site_url"
+    );
+    let row = row.expect("auth.oidc_redirect_uri debe existir tras el wizard");
+    assert_eq!(row.get::<String, _>("category"), "auth");
+    assert_eq!(row.get::<i64, _>("is_secret"), 0);
+}
+
+/// Fix 4.5: un `site_url` con barra final no debe duplicar la barra en el
+/// `redirect_uri` derivado.
+#[tokio::test]
+async fn test_post_admin_setup_normalizes_trailing_slash_in_redirect_uri() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "https://misitio.com/",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_optional(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.map(|r| r.get::<String, _>("value")),
+        Some("https://misitio.com/auth/oidc/callback".to_string()),
+        "la barra final de site_url debe normalizarse (sin doble barra)"
+    );
+}
+
 #[tokio::test]
 async fn test_post_admin_setup_missing_field_returns_400() {
     let (server, _dir, _settings) = create_test_server().await;

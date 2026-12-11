@@ -961,6 +961,13 @@ pub async fn post_admin_setup(
         ));
     }
 
+    // redirect_uri OIDC derivado de site_url: sin persistirlo, el login
+    // (`OidcClient::from_settings`) falla con 500 "oidc_redirect_uri vacío".
+    let oidc_redirect_uri = format!(
+        "{}/auth/oidc/callback",
+        payload.site_url.trim_end_matches('/')
+    );
+
     // Persistir todo en UNA transacción via set_many
     let settings_to_update = [
         (
@@ -1002,6 +1009,13 @@ pub async fn post_admin_setup(
             "auth.oidc_client_secret",
             payload.oidc_client_secret.as_str(),
             true,
+            "auth",
+            None,
+        ),
+        (
+            "auth.oidc_redirect_uri",
+            oidc_redirect_uri.as_str(),
+            false,
             "auth",
             None,
         ),

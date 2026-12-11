@@ -34,3 +34,5 @@
 - [x] 4.2 `cargo test` completa (nuevos tests + regresión Fase 0)
 - [x] 4.3 `npm run build` en `admin-ui/` genera `dist/` sin errores
 - [ ] 4.4 E2E manual: BD vacía → `cargo run -- serve` → `/admin` redirige a `/admin/setup` → completa wizard → redirige a Pocket ID → login → `/admin/dashboard` accesible → cambia setting en `/admin/settings` → aplica sin reiniciar → `skribo reset-auth` → wizard reactivado
+- [x] 4.5 Fix wizard `auth.oidc_redirect_uri`: persistir en `post_admin_setup` el redirect_uri derivado de `site_url` (`{site_url sin barra final}/auth/oidc/callback`, categoría `auth`, no secreto) para que el 302 a `/auth/oidc/login` no devuelva 500 por redirect_uri vacío
+  - [x] 4.5.1 Test de integración: `POST /admin/setup` válido con `site_url="http://localhost:8799"` persiste `auth.oidc_redirect_uri = "http://localhost:8799/auth/oidc/callback"`; y con `site_url` con barra final no duplica la barra (RED antes de GREEN en `tests/setup_wizard_test.rs`)

@@ -53,6 +53,24 @@ Pocket ID.
 - **WHEN** el formulario se procesa correctamente
 - **THEN** respuesta HTTP 302 a `/auth/oidc/login` (inicio de flujo PKCE)
 
+### Requirement: Persistencia de `auth.oidc_redirect_uri` al completar el wizard
+Al completar el wizard, el backend SHALL persistir `auth.oidc_redirect_uri`
+derivado de `site_url` como `"{site_url sin barra final}/auth/oidc/callback"`
+(categoría `auth`, no secreto), normalizando cualquier barra final de
+`site_url` para no producir doble barra. Sin este setting, el handler de
+login OIDC falla con 500 (`oidc_redirect_uri vacío`) tras el wizard.
+
+#### Scenario: redirect_uri derivado de site_url persistido tras el wizard
+- **GIVEN** un `site_url = "http://localhost:8799"`
+- **WHEN** se envía un payload válido a `POST /admin/setup`
+- **THEN** existe en `settings` la clave `auth.oidc_redirect_uri` con valor `"http://localhost:8799/auth/oidc/callback"`, categoría `auth` e `is_secret = 0`
+- **AND** el redirect 302 a `/auth/oidc/login` ya no produce un 500 por `oidc_redirect_uri` vacío
+
+#### Scenario: site_url con barra final no duplica la barra
+- **GIVEN** un `site_url = "https://misitio.com/"`
+- **WHEN** se envía un payload válido a `POST /admin/setup`
+- **THEN** `auth.oidc_redirect_uri = "https://misitio.com/auth/oidc/callback"` (sin doble barra)
+
 ### Requirement: Reactivación manual (reset-auth)
 El comando CLI `skribo reset-auth` SHALL borrar `auth.setup_completed` y
 `session_secret` de `settings`, reactivando el wizard en el siguiente acceso a
