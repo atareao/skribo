@@ -1,0 +1,61 @@
+[package]
+name = "skribo"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "CMS monousuario, binario único Rust, despliegue inmutable en contenedor"
+repository = "https://github.com/atareao/skribo"
+rust-version = "1.85"
+
+[profile.release]
+strip = true
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[dependencies]
+# HTTP server
+axum = { version = "0.8", features = [] }
+tokio = { version = "1.42", features = ["full", "tracing"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["compression-full", "trace", "cors", "limit", "add-extension", "propagate-header", "timeout", "set-header"] }
+
+# Database
+sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio", "migrate", "chrono", "json", "uuid", "tls-rustls"] }
+
+# CLI
+clap = { version = "4.5", features = ["derive", "env"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+# Embed assets (templates, static, admin-ui/dist)
+rust-embed = "8.6"
+
+# Utilities
+thiserror = "2.0"
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.10", features = ["v4", "serde", "fast-rng"] }
+cookie = { version = "0.18", features = ["secure"] }
+axum-extra = { version = "0.9", features = ["cookie-private"] }
+arc-swap = "1.8"
+openidconnect = "4.1"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart", "cookies"] }
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls", "builder", "rustls-platform-verifier", "ring"] }
+comrak = { version = "0.28", features = [] }
+syntect = "5.3"
+ammonia = "4.2"
+htmd = "0.7"
+image = { version = "0.25", features = ["webp", "png", "jpeg", "gif", "bmp"] }
+lofty = "0.26"
+rmcp = "3.13"
+
+[dev-dependencies]
+tempfile = "3.10"
+axum-test = "22.0.0-rc.1"
