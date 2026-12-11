@@ -99,9 +99,7 @@ pub async fn create_router(
 /// API; 500 en SPA) sin validar contra la caché `ArcSwap` (que nunca se
 /// refresca con `reset-auth` externo y permitiría sesiones revocadas).
 ///
-/// Nota: la capa exterior `setup_wizard_middleware` ya inserta `LiveAuthState`
-/// en extensions (solo para `/admin*` no-setup). Para `/api/admin*` no pasa
-/// por wizard; sigue leyendo en vivo (un SELECT por request, bajo volumen).
+/// Nota: la capa exterior `setup_wizard_middleware` lee el estado vivo directamente de la BD (`read_pool`); no inserta `LiveAuthState` en extensions (solo para `/admin*` no-setup). Para `/api/admin*` no pasa por wizard; sigue leyendo en vivo (un SELECT por request, bajo volumen)./// por wizard; sigue leyendo en vivo (un SELECT por request, bajo volumen).
 /// Para evitar el doble SELECT en `/admin*` habría que leer ahí y reutilizar;
 /// como `auth_middleware` no tiene acceso garantizado a ella para todo
 /// `/admin*` (wizard excluye `/admin/setup`/`/admin/assets/` y solo `/admin`),
