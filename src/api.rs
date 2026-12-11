@@ -18,6 +18,8 @@ use crate::config::settings::{SettingValue, MASKED_SECRET};
 use crate::error::AppResult;
 use crate::web::AppState;
 
+pub mod auth;
+
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SettingsResponse {
@@ -1044,6 +1046,7 @@ pub async fn post_admin_setup(
 
 pub fn admin_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/me", get(crate::api::auth::me))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/settings/test/matrix", post(test_matrix))
         .route("/settings/test/valet", post(test_valet))

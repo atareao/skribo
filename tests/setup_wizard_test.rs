@@ -8,6 +8,28 @@ use sqlx::Row;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+const WIZARD_SESSION_SECRET: &str =
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+
+async fn auth_cookie(server: &mut TestServer, settings: &skribo::config::settings::SettingsStore) {
+    settings
+        .set_many(&[
+            (
+                "auth.session_secret",
+                WIZARD_SESSION_SECRET,
+                true,
+                "auth",
+                None,
+            ),
+            ("auth.admin_email", "admin@example.com", false, "auth", None),
+        ])
+        .await
+        .unwrap();
+    let value = skribo::api::auth::session_cookie_value("admin@example.com", WIZARD_SESSION_SECRET)
+        .unwrap();
+    server.add_cookie(cookie::Cookie::new("skribo_session", value));
+}
+
 async fn create_test_server() -> (
     TestServer,
     Arc<TempDir>,
@@ -60,7 +82,7 @@ async fn test_middleware_redirects_to_setup_when_not_completed() {
 
 #[tokio::test]
 async fn test_middleware_allows_when_setup_completed() {
-    let (server, _dir, settings) = create_test_server().await;
+    let (mut server, _dir, settings) = create_test_server().await;
 
     // Marcar setup como completado en BD (usando el write_pool del settings store)
     sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
@@ -74,6 +96,7 @@ async fn test_middleware_allows_when_setup_completed() {
 
     // Recargar settings para que el middleware vea el cambio
     settings.reload().await.unwrap();
+    auth_cookie(&mut server, &settings).await;
 
     // Ahora /admin no debe redirigir (debe servir SPA o 200)
     let response = server.get("/admin").await;
@@ -105,7 +128,7 @@ async fn test_middleware_excludes_admin_assets() {
 
 #[tokio::test]
 async fn test_get_admin_serves_index_html() {
-    let (server, _dir, settings) = create_test_server().await;
+    let (mut server, _dir, settings) = create_test_server().await;
 
     // Marcar setup completado para evitar redirect
     sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
@@ -118,6 +141,7 @@ async fn test_get_admin_serves_index_html() {
         .unwrap();
 
     settings.reload().await.unwrap();
+    auth_cookie(&mut server, &settings).await;
 
     let response = server.get("/admin").await;
     assert_eq!(response.status_code(), 200);
@@ -181,7 +205,7 @@ async fn test_get_admin_assets_serves_embedded_files() {
 
 #[tokio::test]
 async fn test_get_admin_unknown_route_serves_spa_fallback() {
-    let (server, _dir, settings) = create_test_server().await;
+    let (mut server, _dir, settings) = create_test_server().await;
 
     // Marcar setup completado
     sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
@@ -194,6 +218,7 @@ async fn test_get_admin_unknown_route_serves_spa_fallback() {
         .unwrap();
 
     settings.reload().await.unwrap();
+    auth_cookie(&mut server, &settings).await;
 
     // Ruta desconocida bajo /admin/* debe servir index.html (SPA fallback)
     let response = server.get("/admin/unknown/path").await;

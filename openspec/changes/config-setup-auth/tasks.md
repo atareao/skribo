@@ -18,19 +18,19 @@
 
 ## 3. Auth OIDC Pocket ID (oidc-auth)
 
-- [ ] 3.1 Crear `src/api/auth.rs` con `OidcClient` (inicializa `openidconnect::Client` con issuer, client_id, client_secret, redirect_uri, JWKS cache TTL 1h); test: cliente se construye con config válida
-- [ ] 3.2 Implementar `GET /auth/oidc/login`: genera PKCE `code_verifier`/`code_challenge` (S256), `state` aleatorio, guarda ambos en cookie firmada temporal `oidc_pkce` (Max-Age=600), redirige a `authorize_url` con `code_challenge_method=S256`; test: redirección con parámetros correctos
-- [ ] 3.3 Implementar `GET /auth/oidc/callback`: verifica `state` contra cookie, recupera `code_verifier`, intercambia `code` por tokens, valida `id_token` (firma JWKS, `aud`, `iss`, `exp`, `email_verified`), comprueba `email == admin_email`; test: login exitoso emite cookie sesión, email errado → 403, email no verificado → 403
-- [ ] 3.4 Implementar cookie `skribo_session` firmada (HMAC-SHA256 con `session_secret`): contiene `sub` (email), `iat`, `exp` (24h), atributos `HttpOnly; Secure; SameSite=Lax; Path=/`; test: cookie presente tras login, atributos correctos
-- [ ] 3.5 Implementar middleware `auth_middleware` en `src/web/mod.rs`: extrae y valida `skribo_session` en cada request a `/admin*` y `/api/admin*`; si válida → inyecta `admin_email` en extensions; si inválida/expirada → 401 (API) o redirect `/auth/oidc/login` (SPA); test: request autenticado pasa, sin cookie → 401/redirect
-- [ ] 3.6 Implementar `GET /auth/oidc/logout`: borra cookie `skribo_session`, redirige a `/`; test: cookie eliminada
-- [ ] 3.7 Aplicar middleware auth al router: `/admin*` y `/api/admin*` protegidos, `/health` público; test: `/health` sin auth → 200, `/api/admin/settings` sin auth → 401
-- [ ] 3.8 `admin-ui/src/pages/Login.tsx`: botón "Iniciar sesión con Pocket ID" → `window.location.href = '/auth/oidc/login'`; test: build OK
-- [ ] 3.9 `admin-ui/src/context/AuthContext.tsx`: `useAuth` hook con `userEmail`, `loading`, `logout()`, `checkAuth()` (llama `GET /api/admin/me` o similar); `AdminLayout` usa `AuthContext` para mostrar `Login` o `Dashboard`+`Sidebar`; test: build OK
+- [x] 3.1 Crear `src/api/auth.rs` con `OidcClient` (inicializa `openidconnect::Client` con issuer, client_id, client_secret, redirect_uri, JWKS cache TTL 1h); test: cliente se construye con config válida
+- [x] 3.2 Implementar `GET /auth/oidc/login`: genera PKCE `code_verifier`/`code_challenge` (S256), `state` aleatorio, guarda ambos en cookie firmada temporal `oidc_pkce` (Max-Age=600), redirige a `authorize_url` con `code_challenge_method=S256`; test: redirección con parámetros correctos
+- [x] 3.3 Implementar `GET /auth/oidc/callback`: verifica `state` contra cookie, recupera `code_verifier`, intercambia `code` por tokens, valida `id_token` (firma JWKS, `aud`, `iss`, `exp`, `email_verified`), comprueba `email == admin_email`; test: login exitoso emite cookie sesión, email errado → 403, email no verificado → 403
+- [x] 3.4 Implementar cookie `skribo_session` firmada (HMAC-SHA256 con `session_secret`): contiene `sub` (email), `iat`, `exp` (24h), atributos `HttpOnly; Secure; SameSite=Lax; Path=/`; test: cookie presente tras login, atributos correctos
+- [x] 3.5 Implementar middleware `auth_middleware` en `src/web/mod.rs`: extrae y valida `skribo_session` en cada request a `/admin*` y `/api/admin*`; si válida → inyecta `admin_email` en extensions; si inválida/expirada → 401 (API) o redirect `/auth/oidc/login` (SPA); test: request autenticado pasa, sin cookie → 401/redirect
+- [x] 3.6 Implementar `GET /auth/oidc/logout`: borra cookie `skribo_session`, redirige a `/`; test: cookie eliminada
+- [x] 3.7 Aplicar middleware auth al router: `/admin*` y `/api/admin*` protegidos, `/health` público; test: `/health` sin auth → 200, `/api/admin/settings` sin auth → 401
+- [x] 3.8 `admin-ui/src/pages/Login.tsx`: botón "Iniciar sesión con Pocket ID" → `window.location.href = '/auth/oidc/login'`; test: build OK
+- [x] 3.9 `admin-ui/src/context/AuthContext.tsx`: `useAuth` hook con `userEmail`, `loading`, `logout()`, `checkAuth()` (llama `GET /api/admin/me` o similar); `AdminLayout` usa `AuthContext` para mostrar `Login` o `Dashboard`+`Sidebar`; test: build OK
 
 ## 4. Verificación de integración
 
-- [ ] 4.1 `cargo clippy -- -D warnings` y `cargo fmt --check` limpios
-- [ ] 4.2 `cargo test` completa (nuevos tests + regresión Fase 0)
-- [ ] 4.3 `npm run build` en `admin-ui/` genera `dist/` sin errores
+- [x] 4.1 `cargo clippy -- -D warnings` y `cargo fmt --check` limpios
+- [x] 4.2 `cargo test` completa (nuevos tests + regresión Fase 0)
+- [x] 4.3 `npm run build` en `admin-ui/` genera `dist/` sin errores
 - [ ] 4.4 E2E manual: BD vacía → `cargo run -- serve` → `/admin` redirige a `/admin/setup` → completa wizard → redirige a Pocket ID → login → `/admin/dashboard` accesible → cambia setting en `/admin/settings` → aplica sin reiniciar → `skribo reset-auth` → wizard reactivado

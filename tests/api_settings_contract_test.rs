@@ -7,6 +7,9 @@ use sqlx::Row;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+const TEST_SESSION_SECRET: &str =
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+
 async fn create_test_server() -> (TestServer, Arc<TempDir>) {
     let dir = Arc::new(TempDir::new().unwrap());
     let db_path = dir.path().join("test.db");
@@ -27,8 +30,25 @@ async fn create_test_server() -> (TestServer, Arc<TempDir>) {
     let settings = skribo::config::settings::SettingsStore::new(&db)
         .await
         .unwrap();
+    settings
+        .set_many(&[
+            (
+                "auth.session_secret",
+                TEST_SESSION_SECRET,
+                true,
+                "auth",
+                None,
+            ),
+            ("auth.admin_email", "admin@example.com", false, "auth", None),
+            ("auth.setup_completed", "true", false, "auth", None),
+        ])
+        .await
+        .unwrap();
+    let session =
+        skribo::api::auth::session_cookie_value("admin@example.com", TEST_SESSION_SECRET).unwrap();
     let router = create_router(db, config, settings).await.unwrap();
-    let server = TestServer::new(router);
+    let mut server = TestServer::new(router);
+    server.add_cookie(cookie::Cookie::new("skribo_session", session));
 
     (server, dir)
 }
@@ -193,7 +213,7 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
 
     // Primero establece un secreto real via PUT
     let payload1 = json!({
-        "auth.session_secret": "secreto-real-123"
+        "smtp.password": "secreto-real-123"
     });
     let response1 = server.put("/api/admin/settings").json(&payload1).await;
     response1.assert_status_ok();
@@ -201,7 +221,7 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
     // Verifica en BD que se guardó
     let db = Database::new(&_dir.path().join("test.db")).await.unwrap();
     let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
-        .bind("auth.session_secret")
+        .bind("smtp.password")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();
@@ -210,14 +230,14 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
 
     // Ahora envía la máscara exacta (12 bullets)
     let payload2 = json!({
-        "auth.session_secret": "••••••••••••"
+        "smtp.password": "••••••••••••"
     });
     let response2 = server.put("/api/admin/settings").json(&payload2).await;
     response2.assert_status_ok();
 
     // Verifica en BD que el valor real se conservó (NO se sobrescribió con la máscara)
     let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
-        .bind("auth.session_secret")
+        .bind("smtp.password")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();
@@ -275,9 +295,9 @@ async fn test_test_endpoints_do_not_persist() {
         .await;
     assert_eq!(response.status_code(), 200);
 
-    // Verifica que NO se persistió nada en settings
+    // Verifica que NO se persistió nada en settings de la categoría probada
     let db = Database::new(&_dir.path().join("test.db")).await.unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE category = 'matrix'")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();

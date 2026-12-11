@@ -6,6 +6,9 @@ use skribo::{config::AppConfig, db::Database, web::create_router};
 use std::sync::Arc;
 use tempfile::TempDir;
 
+const TEST_SESSION_SECRET: &str =
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+
 async fn create_test_server() -> (TestServer, Arc<TempDir>) {
     let dir = Arc::new(TempDir::new().unwrap());
     let db_path = dir.path().join("test.db");
@@ -26,8 +29,25 @@ async fn create_test_server() -> (TestServer, Arc<TempDir>) {
     let settings = skribo::config::settings::SettingsStore::new(&db)
         .await
         .unwrap();
+    settings
+        .set_many(&[
+            (
+                "auth.session_secret",
+                TEST_SESSION_SECRET,
+                true,
+                "auth",
+                None,
+            ),
+            ("auth.admin_email", "admin@example.com", false, "auth", None),
+            ("auth.setup_completed", "true", false, "auth", None),
+        ])
+        .await
+        .unwrap();
+    let session =
+        skribo::api::auth::session_cookie_value("admin@example.com", TEST_SESSION_SECRET).unwrap();
     let router = create_router(db, config, settings).await.unwrap();
-    let server = TestServer::new(router);
+    let mut server = TestServer::new(router);
+    server.add_cookie(cookie::Cookie::new("skribo_session", session));
 
     (server, dir)
 }

@@ -862,7 +862,7 @@ mod tests {
         // Verifica valores por defecto
         assert_eq!(config.general.site_title, "Mi sitio Skribo");
         assert_eq!(config.general.log_level, "info");
-        assert_eq!(config.auth.setup_completed, false);
+        assert!(!config.auth.setup_completed);
         assert!(!config.mcp.enabled);
         assert!(!config.matrix.enabled);
         assert!(!config.valet.enabled);

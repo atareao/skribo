@@ -14,6 +14,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::{debug, warn};
 
+use crate::api::auth::{emails_match, session_email};
 use crate::config::settings::SettingsStore;
 use crate::config::AppConfig;
 use crate::db::Database;
@@ -35,6 +36,7 @@ pub struct AppState {
     /// Mutex para serializar check+persist en POST /admin/setup y evitar TOCTOU.
     /// Se usa solo en el handler de setup; el resto de la app no lo toca.
     pub setup_lock: Arc<Mutex<()>>,
+    pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
 }
 
 /// Crea el router principal
@@ -48,6 +50,7 @@ pub async fn create_router(
         config,
         settings,
         setup_lock: Arc::new(Mutex::new(())),
+        oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
     });
 
     // Rutas públicas (sin middleware de setup wizard)
@@ -62,6 +65,9 @@ pub async fn create_router(
         .route("/admin/setup", get(crate::api::get_admin_setup))
         // POST /admin/setup para el formulario del wizard
         .route("/admin/setup", post(crate::api::post_admin_setup))
+        .route("/auth/oidc/login", get(crate::api::auth::login))
+        .route("/auth/oidc/callback", get(crate::api::auth::callback))
+        .route("/auth/oidc/logout", get(crate::api::auth::logout))
         // SPA: servir index.html en /admin (y fallback)
         .route("/admin", get(serve_admin_spa))
         // Assets embebidos
@@ -71,6 +77,10 @@ pub async fn create_router(
         .nest("/api/admin", crate::api::admin_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            auth_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             setup_wizard_middleware,
         ))
         .with_state(state.clone());
@@ -78,6 +88,56 @@ pub async fn create_router(
     let router = Router::new().merge(public_router).merge(admin_router);
 
     Ok(router)
+}
+
+/// Middleware de autenticación OIDC: valida la cookie `skribo_session` en
+/// rutas `/admin*` y `/api/admin*`. Excluye `/admin/setup`, `/admin/assets/*`
+/// y `/auth/oidc/*`. Sin sesión válida: 401 JSON en `/api/*`, redirect a
+/// `/auth/oidc/login` en el resto (SPA).
+async fn auth_middleware(
+    State(state): State<Arc<AppState>>,
+    request: axum::http::Request<Body>,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_string();
+    if path == "/admin/setup"
+        || path.starts_with("/admin/assets/")
+        || path.starts_with("/auth/oidc/")
+    {
+        return next.run(request).await;
+    }
+    if !path.starts_with("/admin") && !path.starts_with("/api/admin") {
+        return next.run(request).await;
+    }
+
+    let cfg = state.settings.get();
+    let email = session_email(request.headers(), &cfg.auth.session_secret)
+        .filter(|e| !cfg.auth.admin_email.is_empty() && emails_match(e, &cfg.auth.admin_email));
+
+    match email {
+        Some(email) => {
+            let mut request = request;
+            request
+                .extensions_mut()
+                .insert(crate::api::auth::AdminEmail(email));
+            next.run(request).await
+        }
+        None => {
+            if path.starts_with("/api/") {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "error": "unauthorized" })),
+                )
+                    .into_response()
+            } else {
+                Response::builder()
+                    .status(StatusCode::FOUND)
+                    .header(header::LOCATION, "/auth/oidc/login")
+                    .body(Body::empty())
+                    .unwrap()
+            }
+        }
+    }
 }
 
 /// Middleware: intercepta rutas bajo /admin y redirige a /admin/setup
@@ -123,7 +183,7 @@ async fn setup_wizard_middleware(
     }
 
     // Setup completado → continuar (auth OIDC = Grupo 3, pendiente)
-    // TODO Grupo 3: añadir middleware de autenticación OIDC aquí
+    // La autenticación OIDC la aplica `auth_middleware` (capa interior).
     next.run(request).await
 }
 

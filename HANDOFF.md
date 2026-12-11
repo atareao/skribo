@@ -1,45 +1,44 @@
-# Handoff — skribo — 2026-12-11
+# Handoff — skribo — 2026-12-11 19:29
 
 ## Objetivo
-CMS monousuario Rust, binario único, despliegue inmutable. Fase 0 completada (andamiaje, BD, HTTP, admin-ui). Fase 1 en curso (change `config-setup-auth`): Grupo 1 dynamic-config y Grupo 2 setup-wizard completados; siguiente Grupo 3 oidc-auth.
+CMS monousuario en Rust (binario único, despliegue inmutable), sucesor de un WordPress preservando URLs y SEO. Fase 1 (change OpenSpec `config-setup-auth`) con Grupos 1–3 cerrados y auditados; solo falta la verificación E2E manual (Grupo 4.4) y archivar el change.
 
 ## Estado
-- Hecho: 
-  - Repo `atareao/skribo` público, ramas `main`/`development`
-  - Fase 0: `Cargo.toml` stack completo, `src/` 10 módulos, SQLite WAL (pools read/write, PRAGMAs, migraciones embebidas), esquema inicial (11 tablas + FTS5), 8 tests TDD (5 BD + 3 HTTP), HTTP `/health` + logging + graceful shutdown, `Justfile` 18 recetas, `admin-ui` Vite+React19+AntD6 → `dist/`, `Containerfile` 3 etapas
-  - Quality gates: `cargo build --release`, `clippy -D warnings`, `fmt --check`, `cargo test` (8/8) ✅
-  - PR #2 merged (Fase 0), change `scaffold-project` archivado
-  - Grupo 1 `dynamic-config` completo: `src/config/settings.rs` (`RuntimeConfig` tipado + `SettingsStore` con `ArcSwap`, reload atómico en caliente), `GET/PUT /api/admin/settings` (9 categorías, secretos enmascarados `MASKED_SECRET`, PUT transaccional con allowlist/validación), `POST /api/admin/settings/test/{matrix,valet,mastodon,opengist,umami,smtp}` sin persistir; documentado en `docs/dynamic-config.md`, tasks 1.1–1.5 `[x]` en `openspec/changes/config-setup-auth/tasks.md`
-  - Grupo 1 auditado APROBADO: 45 tests verdes, `clippy -D warnings` y `fmt --check` limpios ✅
-  - Grupo 2 `setup-wizard` completo: `src/web.rs` (`setup_wizard_middleware` + 302 → `/admin/setup`, SPA embebida `AdminUiAssets`/`serve_embedded_index` con base `/admin/`), `src/api.rs` (`SetupPayload` 7 campos sin prefijo, `GET /admin/setup` 200/404, `POST /admin/setup` transaccional + `setup_lock` anti-TOCTOU → 302 `/auth/oidc/login`, errores 400/409), `src/config/settings.rs` (`general.author_name`, `delete_keys()`), `src/main.rs` `reset-auth`, `admin-ui/src/pages/SetupWizard.tsx`; documentado en `docs/setup-wizard.md`, tasks 2.1–2.5 `[x]` en `openspec/changes/config-setup-auth/tasks.md`
-  - Grupo 2 auditado APROBADO: 64 tests verdes, `clippy -D warnings` y `fmt --check` limpios, frontend typecheck/lint/test/build OK ✅
-- En curso: Fase 1, change `config-setup-auth` — Grupos 1 y 2 cerrados, pendiente Grupo 3 oidc-auth
-- Nota: la protección auth de `/api/admin/*` está diferida al Grupo 3 (tarea 3.7); hoy las rutas admin dynamic-config no llevan middleware de auth
-- Método de cierre Grupo 2: `POST /admin/setup` responde 302 con `Location: /auth/oidc/login`; el SPA lo detecta con `fetch(..., {redirect:'manual'})` → `response.type==='opaqueredirect'` y navega a `/auth/oidc/login`
-- Rama actual: `feature/config-setup-auth` (base: `development`)
+- Hecho:
+  - Fase 0 (PR #2, change `scaffold-project` archivado): andamiaje, SQLite WAL, HTTP `/health`, `admin-ui` React19+AntD6, `Containerfile` 3 etapas.
+  - Grupo 1 `dynamic-config`: `src/config/settings.rs` (ArcSwap, reload en caliente), `GET/PUT /api/admin/settings`, tests de conexión; auditado APROBADO.
+  - Grupo 2 `setup-wizard`: `src/web.rs` (middleware 302 → `/admin/setup`, SPA embebida), `GET/POST /admin/setup`, `reset-auth`, `SetupWizard.tsx`; auditado APROBADO.
+  - Grupo 3 `oidc-auth` COMPLETO y auditado: `src/api/auth.rs` (OIDC PKCE S256 + state + nonce, JWKS cache TTL 1h, cookie `skribo_session` HMAC-SHA256 24h, cookie temporal `oidc_pkce` 600s), `GET /auth/oidc/{login,callback,logout}`, `auth_middleware` en `src/web.rs` (protege `/admin*` y `/api/admin*`, excluye `/admin/setup` y `/auth/oidc/*`; 401 JSON API / 302 HTML; inyecta `AdminEmail`), `GET /api/admin/me`, `Login.tsx` + `context/AuthContext.tsx` (`useAuth` con AbortController/última-petición-gana y 401/403→Login vs red/5xx→Alert+Reintentar), `App.tsx` responsive (`Grid.useBreakpoint`: Drawer solo móvil / Sider escritorio).
+  - Audits: `@rust-reviewer` APROBADO (menores aplicados: mensajes 401 `Token inválido`/`Token expirado`, email constant-time, Set-Cookie robusto, limpieza PKCE en fallos); `@react-reviewer` CAMBIOS REQUERIDOS aplicados (abort/carrera/loading/responsive).
+  - Quality gates finales verdes: backend `cargo test` 84 passed · `clippy --all-targets -D warnings` 0 · `fmt --check` limpio; frontend `tsc`/`lint`/`vitest` 26 passed/`build` OK.
+  - tasks 3.1–3.9 y 4.1–4.3 marcadas `[x]` en `openspec/changes/config-setup-auth/tasks.md`.
+- En curso: Fase 1 — solo queda task 4.4 (E2E manual) y archivar el change.
+- Rama actual: `feature/config-setup-auth` (base: `development`).
+- Working tree: modificados `src/api.rs`, `src/web.rs`, `src/api/auth.rs` (nuevo), `src/config/settings.rs`, tests `tests/oidc_auth_test.rs` + `tests/api_settings*_test.rs`/`tests/setup_wizard_test.rs`, `admin-ui/src/{App.tsx,Login.tsx,AuthContext.tsx,+tests}`, `openspec/.../tasks.md`, `HANDOFF.md`.
+- PR abierto: #4 (feature/config-setup-auth → development). Nota: #2 (feature/scaffold-project) sigue OPEN aunque Fase 0 ya está en `development`.
 
 ## Pendiente
-Grupo 3 completo (oidc-auth, tareas 3.1–3.9): OIDC Pocket ID (login/callback PKCE, cookie `skribo_session`), middleware de auth sobre `/admin*` y `/api/admin/*` (incl. 3.7 protección `/api/admin/*`, hoy sin auth), `Login.tsx`/`AuthContext`. Pendiente solo de bookkeeping el Grupo 4 (verificación de integración, tareas 4.1–4.4).
+Ejecutar la task 4.4 (E2E manual): BD vacía → `cargo run -- serve` → `/admin` redirige a `/admin/setup` → completar wizard → login Pocket ID → `/admin/dashboard` → cambiar setting en `/admin/settings` (aplica sin reiniciar) → `skribo reset-auth` reactiva el wizard. Tras pasar, `openspec archive config-setup-auth` y marcar 4.4 `[x]`.
 
 ## Punto de partida
 ```bash
 cd /data/rust/skribo
-git checkout feature/config-setup-auth
-# Grupo 2 cerrado: revisar docs/setup-wizard.md y tasks 2.1–2.5 [x]
-openspec show config-setup-auth
-cargo test   # 64 verdes en Grupo 2
-# Siguiente: Grupo 3 oidc-auth (incl. 3.7 protección /api/admin/*)
-# /opsx-apply  (o pedir al agente que continúe con el Grupo 3)
+git checkout feature/config-setup-auth && git pull origin feature/config-setup-auth
+openspec show config-setup-auth                 # spec del change
+cargo test                                       # 84 verdes
+# E2E manual (task 4.4): requiere un Pocket ID configurado
+cargo run -- serve
 ```
 
 ## Metodología / reglas
-- SDD + TDD: issue → OpenSpec change → plan → TDD (RED→GREEN→REFACTOR) → archive
-- Ramas: `feature/*` desde `development`, PR a `development`
-- Commits: conventional + gitmoji (`✨ feat`, `🐛 fix`, `📝 docs`, `♻️ refactor`, `✅ test`, `🔧 chore`)
-- Quality gates obligatorios: `clippy -D warnings`, `fmt --check`, `cargo test`
+- SDD + TDD: issue → OpenSpec change → plan → RED→GREEN→REFACTOR → archive.
+- Ramas: `feature/*` desde `development`, PR a `development` (nunca commit directo).
+- Commits conventional + gitmoji (`✨ feat`, `🐛 fix`, `📝 docs`, `♻️ refactor`, `✅ test`, `🔧 chore`).
+- Gates obligatorios: `clippy --all-targets -- -D warnings`, `fmt --check`, `cargo test`; frontend `tsc`, lint, `vitest run`, build.
 
 ## Riesgos y notas
-- Spec `config-setup-auth` define 3 capacidades: `dynamic-config` (ArcSwap, 9 categorías, test conexión), `setup-wizard` (condicional BD vacía, session_secret 64b, reset-auth), `oidc-auth` (Pocket ID PKCE+JWKS, cookie HMAC, middleware `/admin*`).
-- Decisiones abiertas: TTL JWKS (1h?), duración cookie (24h fija?), rate limiting en `/auth/oidc/*` (¿esta fase o hardening?).
-- `skribo reset-auth` borra `auth.setup_completed` y `session_secret` para reactivar wizard.
-- Admin-ui: `SetupWizard.tsx`, `SiteSettings.tsx` (pestañas + test), `Login.tsx`, `AuthContext`/`useAuth`, `AdminLayout` condicional.
+- `ring 0.17.14`: `constant_time::verify_slices_are_equal` está `@deprecated`; se usa con `#[allow(deprecated)]` localizado en `emails_match()` (no se añadió `subtle`).
+- Decisiones fijadas en Grupo 3: JWKS TTL 1h · cookie sesión 24h sin refresh · sin rate limiting en `/auth/oidc/*` (diferido a hardening) · `session_secret` inválido (<32b) = error de config (500) coherente en login/callback.
+- Sin test de integración dedicado para `session_secret` inválido (el fixture fija secreto válido); coherencia fijada por código + doc en `signing_key()`.
+- `tasks.md` referencia `src/web/mod.rs` pero el fichero real es `src/web.rs` (nota menor).
+- Rate limiting y E2E automatizado quedan como follow-ups de hardening para fases posteriores.
