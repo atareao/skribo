@@ -21,6 +21,8 @@
 - [x] **REFACTOR**: Standardize JSON-LD structure across types. Run `cargo clippy -- -D warnings` and `cargo fmt --check`.
 
 ## Integration & Verification
-- [ ] Run full test suite (`cargo test`) to ensure no regressions.
-- [ ] Run type checks (`npx tsc --noEmit`) and linting (`npm run lint`).
-- [ ] Final verification against Issue #12 requirements.
+- [x] Run full test suite (`cargo test`) to ensure no regressions.
+- [x] Run type checks (`npx tsc --noEmit`) and linting (`npm run lint`).
+- [x] Final verification against Issue #12 requirements.
+
+> Nota de cierre (2026-12-11): suite backend/frontend verde (cargo test 218 passed, clippy -D warnings 0, tsc/vitest/build OK) + auditoría @rust-reviewer **APROBADA** (2 residuales bajos: el de separadores encoded en redirects corregido en este cierre con test RED→GREEN).
