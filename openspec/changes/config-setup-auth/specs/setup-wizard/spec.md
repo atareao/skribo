@@ -1,0 +1,63 @@
+# Spec Delta
+
+## Purpose
+
+Proporciona un asistente de primer arranque que guía al administrador en la
+configuración inicial obligatoria (URL base, Pocket ID, admin) y genera los
+secretos criptográficos necesarios, deshabilitándose permanentemente tras
+completarse.
+
+## ADDED Requirements
+
+### Requirement: Activación condicional
+El Setup Wizard SHALL estar accesible en `/admin/setup` **solo si** la base de
+datos está vacía y no existe el setting `auth.setup_completed = "true"`.
+
+#### Scenario: BD vacía sin setup_completed
+- **WHEN** se accede a `/admin` con BD recién creada
+- **THEN** redirige a `/admin/setup` y muestra el formulario inicial
+
+#### Scenario: BD ya configurada
+- **WHEN** existe `auth.setup_completed = "true"` en `settings`
+- **THEN** `/admin/setup` devuelve 404 y `/admin` redirige a login OIDC
+
+### Requirement: Formulario de configuración inicial
+El wizard SHALL presentar un formulario con campos obligatorios:
+- `site_url` (URL base pública, ej. `https://atareao.es`)
+- `site_title` (título del sitio)
+- `author_name` (nombre del autor)
+- `oidc_issuer` (URL del issuer Pocket ID, ej. `https://auth.example.com`)
+- `oidc_client_id` (Client ID de Pocket ID)
+- `oidc_client_secret` (Client Secret de Pocket ID)
+- `admin_email` (email del administrador, debe coincidir con cuenta Pocket ID)
+
+#### Scenario: Envío válido del wizard
+- **WHEN** se envía el formulario con todos los campos válidos
+- **THEN** se persisten en `settings` con sus categorías correspondientes
+
+### Requirement: Generación de session_secret
+Al completar el wizard, el backend SHALL generar un `session_secret` aleatorio
+de 64 bytes usando `OsRng` y almacenarlo en `settings` con `is_secret = 1`
+y `category = "auth"`.
+
+#### Scenario: session_secret generado y persistido
+- **WHEN** el wizard completa exitosamente
+- **THEN** existe `session_secret` en `settings` con 64 bytes aleatorios, `is_secret = 1`
+
+### Requirement: Marcado de setup completado
+Tras guardar la configuración, el backend SHALL escribir
+`auth.setup_completed = "true"` en `settings` y redirigir al login OIDC de
+Pocket ID.
+
+#### Scenario: Redirección a login OIDC tras wizard
+- **WHEN** el formulario se procesa correctamente
+- **THEN** respuesta HTTP 302 a `/auth/oidc/login` (inicio de flujo PKCE)
+
+### Requirement: Reactivación manual (reset-auth)
+El comando CLI `skribo reset-auth` SHALL borrar `auth.setup_completed` y
+`session_secret` de `settings`, reactivando el wizard en el siguiente acceso a
+`/admin`.
+
+#### Scenario: Reset de auth via CLI
+- **WHEN** se ejecuta `skribo reset-auth`
+- **THEN** se eliminan `auth.setup_completed` y `session_secret`; siguiente acceso a `/admin` muestra wizard
