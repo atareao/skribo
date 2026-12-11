@@ -766,3 +766,62 @@ async fn test_reset_auth_removes_setup_completed_and_session_secret() {
         .unwrap();
     assert_eq!(location, "/admin/setup");
 }
+
+/// `reset-auth` corre en OTRO proceso: solo borra claves en BD, sin tocar el
+/// `ArcSwap` del server en marcha. El siguiente acceso debe reflejarlo sin
+/// reinicio (scenario "Reset-auth surte efecto en caliente sin reiniciar").
+#[tokio::test]
+async fn test_reset_auth_takes_effect_hot_without_restart_or_reload() {
+    let (mut server, _dir, settings) = create_test_server().await;
+
+    settings
+        .set_many(&[
+            ("auth.setup_completed", "true", false, "auth", None),
+            (
+                "auth.session_secret",
+                WIZARD_SESSION_SECRET,
+                true,
+                "auth",
+                None,
+            ),
+            ("auth.admin_email", "admin@example.com", false, "auth", None),
+        ])
+        .await
+        .unwrap();
+    auth_cookie(&mut server, &settings).await;
+
+    // GIVEN: server en marcha con sesión válida
+    let response = server.get("/api/admin/me").await;
+    assert_eq!(response.status_code(), 200);
+
+    // WHEN: otro proceso ejecuta el efecto de `skribo reset-auth`
+    // (DELETE directo en BD, SIN reload del ArcSwap de este proceso)
+    for key in ["auth.setup_completed", "auth.session_secret"] {
+        sqlx::query("DELETE FROM settings WHERE key = ?")
+            .bind(key)
+            .execute(&settings.write_pool)
+            .await
+            .unwrap();
+    }
+    // La caché sigue obsoleta a propósito: simula el server sin reiniciar.
+    assert!(settings.get().auth.setup_completed);
+
+    // THEN: siguiente acceso a /admin → 302 /admin/setup (no SPA ni login OIDC)
+    let response = server.get("/admin").await;
+    assert_eq!(response.status_code(), 302);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(location, "/admin/setup");
+
+    // AND: la cookie vieja ya no vale en la API
+    let response = server.get("/api/admin/me").await;
+    assert_eq!(response.status_code(), 401);
+
+    // AND: el wizard vuelve a estar accesible
+    let response = server.get("/admin/setup").await;
+    assert_eq!(response.status_code(), 200);
+}

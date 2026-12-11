@@ -110,9 +110,11 @@ async fn auth_middleware(
         return next.run(request).await;
     }
 
-    let cfg = state.settings.get();
-    let email = session_email(request.headers(), &cfg.auth.session_secret)
-        .filter(|e| !cfg.auth.admin_email.is_empty() && emails_match(e, &cfg.auth.admin_email));
+    // Estado vivo de BD (no ArcSwap): un `reset-auth` en otro proceso debe
+    // revocar la sesión en el siguiente acceso, sin reiniciar el server.
+    let auth = state.settings.live_auth_state_or_cached().await;
+    let email = session_email(request.headers(), &auth.session_secret)
+        .filter(|e| !auth.admin_email.is_empty() && emails_match(e, &auth.admin_email));
 
     match email {
         Some(email) => {
@@ -143,9 +145,12 @@ async fn auth_middleware(
 /// Middleware: intercepta rutas bajo /admin y redirige a /admin/setup
 /// si el setup no está completado (auth.setup_completed == false).
 ///
-/// Lee el estado desde `RuntimeConfig` cacheado en `ArcSwap` (SettingsStore::get()).
-/// Esto evita golpear la BD en cada request; el valor se recarga atómicamente
-/// cuando cambia via `SettingsStore::reload()`.
+/// Lee el estado **en vivo de la BD** (`read_pool`, ver
+/// `SettingsStore::live_auth_state_or_cached`): solo rutas admin protegidas
+/// (bajo volumen, una lectura por request, sin TTL), para que
+/// `skribo reset-auth` —otro proceso que solo toca la BD— reactive el wizard
+/// en el siguiente acceso sin reiniciar. Las rutas públicas no pasan por aquí
+/// y siguen usando el `ArcSwap`.
 ///
 /// Excepciones (no redirige):
 /// - `/admin/setup` (la página del wizard)
@@ -171,9 +176,9 @@ async fn setup_wizard_middleware(
         return next.run(request).await;
     }
 
-    // Leer setup_completed desde config cacheada (no toca BD)
-    let config = state.settings.get();
-    if !config.auth.setup_completed {
+    // Leer setup_completed en vivo desde BD (reset-auth en caliente)
+    let auth = state.settings.live_auth_state_or_cached().await;
+    if !auth.setup_completed {
         debug!(path, "Setup no completado → redirect 302 a /admin/setup");
         return Response::builder()
             .status(StatusCode::FOUND)

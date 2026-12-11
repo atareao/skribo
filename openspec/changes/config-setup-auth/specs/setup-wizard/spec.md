@@ -76,6 +76,22 @@ El comando CLI `skribo reset-auth` SHALL borrar `auth.setup_completed` y
 `session_secret` de `settings`, reactivando el wizard en el siguiente acceso a
 `/admin`.
 
+El efecto SHALL ser **en caliente**, sin reiniciar el server: `reset-auth` corre
+en otro proceso y solo toca la BD (fuente de verdad), así que las rutas
+protegidas (`/admin*`, `/api/admin*` y `GET /admin/setup`) SHALL leer el estado
+vivo de `settings` (`auth.setup_completed`, `auth.session_secret`,
+`auth.admin_email`) en cada request vía `read_pool`, no solo el `ArcSwap`
+cacheado. Las rutas públicas pueden seguir usando el `ArcSwap` (sin degradación).
+Si hubiera caché con TTL, deberá ser ≤1s para cumplir "siguiente acceso".
+
 #### Scenario: Reset de auth via CLI
 - **WHEN** se ejecuta `skribo reset-auth`
 - **THEN** se eliminan `auth.setup_completed` y `session_secret`; siguiente acceso a `/admin` muestra wizard
+
+#### Scenario: Reset-auth surte efecto en caliente sin reiniciar
+- **GIVEN** un server en marcha con sesión válida (`skribo_session`)
+- **WHEN** se ejecuta `skribo reset-auth` en otro proceso (solo borra claves en BD)
+- **THEN** el siguiente `GET /admin` con la cookie vieja responde `302 → /admin/setup`
+- **AND** `GET /api/admin/me` con la cookie vieja responde `401`
+- **AND** `GET /admin/setup` responde `200`
+- **AND** todo ello sin reiniciar el server

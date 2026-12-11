@@ -822,8 +822,11 @@ pub struct SetupPayload {
 
 /// GET /admin/setup - Sirve la página del wizard si no completado, 404 si completado
 pub async fn get_admin_setup(State(state): State<Arc<AppState>>) -> AppResult<impl IntoResponse> {
-    let config = state.settings.get();
-    if config.auth.setup_completed {
+    // Estado vivo de BD: tras `reset-auth` en caliente (otro proceso) el
+    // wizard debe volver a ser accesible sin reiniciar, sin depender del
+    // `ArcSwap` cacheado.
+    let auth = state.settings.live_auth_state_or_cached().await;
+    if auth.setup_completed {
         return Err(crate::error::AppError::NotFound(
             "Setup ya completado".to_string(),
         ));
