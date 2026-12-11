@@ -1,3 +1,10 @@
+# PLAN-003-ARCHIVED — Dominio de Contenidos + Markdown/FTS5
+## Cierre de la Fase 2
+**ESTADO: ARCHIVADO**
+**Issue:** #10
+**Commits:** `fd6e0cb`, `c473cb3`, `5d1c655`, `65ad6a5`
+**Resumen validado:** 155 tests verdes. Auditoría @rust-reviewer APROBADA. Fase 2 completada y archivada.
+
 # PLAN-003 — Dominio de Contenidos + Markdown/FTS5
 ## Cierre de la Fase 1
 **ESTADO: PENDIENTE DE APROBACIÓN DE SPEC**
