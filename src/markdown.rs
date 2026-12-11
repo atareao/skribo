@@ -137,11 +137,11 @@ fn strip_html_tags(s: &str) -> String {
     out
 }
 
-/// Expande shortcodes `{{gist:ID}}` a un embed seguro de OpenGist.
-/// Se hace sobre el HTML ya renderizado/saneado (el literal sobrevive como texto).
-fn expand_gist_shortcodes(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
+/// Expande `{{gist:ID}}` dentro de un fragmento de texto plano (sin etiquetas).
+/// ID no válido (`[A-Za-z0-9_-]{1,128}` tras `trim`): el shortcode queda literal.
+fn expand_gist_in_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
     while let Some(start) = rest.find("{{gist:") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 7..]; // after "{{gist:"
@@ -154,7 +154,7 @@ fn expand_gist_shortcodes(html: &str) -> String {
                     html_escape_attr(id)
                 ));
             } else {
-                // ID no seguro: dejar como texto escapado
+                // Contrato definido: ID no válido → shortcode literal, sin expandir.
                 out.push_str("{{gist:");
                 out.push_str(&after[..end + 2]);
             }
@@ -165,6 +165,107 @@ fn expand_gist_shortcodes(html: &str) -> String {
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// Expande shortcodes `{{gist:ID}}` sobre el HTML ya renderizado y saneado por
+/// ammonia (bien formado, atributos entre comillas, `<` de texto escapado).
+///
+/// Solo se expande en **nodos de texto** que no estén dentro de `<code>`/`<pre>`
+/// (ni `<script>`/`<style>`/`<textarea>`, por defensa). Nunca dentro de una
+/// etiqueta (atributos) ni dentro de código: ahí el shortcode queda literal.
+/// Así `` `{{gist:ID}}` ``, los bloques ``` y `[t](url "{{gist:ID}}")` no
+/// producen HTML inválido ni embeds dentro de atributos/`code`.
+fn expand_gist_shortcodes(html: &str) -> String {
+    const RAW_TEXT_TAGS: [&str; 5] = ["code", "pre", "script", "style", "textarea"];
+    const VOID_TAGS: [&str; 6] = ["br", "hr", "img", "input", "link", "meta"];
+
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    let mut raw_depth: usize = 0;
+
+    loop {
+        // Texto hasta la próxima etiqueta (o fin).
+        let text_end = rest.find('<').unwrap_or(rest.len());
+        let text = &rest[..text_end];
+        if raw_depth == 0 {
+            out.push_str(&expand_gist_in_text(text));
+        } else {
+            out.push_str(text);
+        }
+        rest = &rest[text_end..];
+        if rest.is_empty() {
+            break;
+        }
+
+        // Comentario HTML: copiar tal cual, sin expandir dentro.
+        if let Some(stripped) = rest.strip_prefix("<!--") {
+            match stripped.find("-->") {
+                Some(end) => {
+                    let total = 4 + end + 3;
+                    out.push_str(&rest[..total]);
+                    rest = &rest[total..];
+                    continue;
+                }
+                None => {
+                    out.push_str(rest);
+                    break;
+                }
+            }
+        }
+
+        // Etiqueta: buscar `>` respetando valores entrecomillados (atributos).
+        let mut in_quote: Option<char> = None;
+        let mut tag_end: Option<usize> = None;
+        for (i, c) in rest.char_indices() {
+            match in_quote {
+                Some(q) if c == q => in_quote = None,
+                Some(_) => {}
+                None if c == '"' || c == '\'' => in_quote = Some(c),
+                None if c == '>' => {
+                    tag_end = Some(i + 1);
+                    break;
+                }
+                None => {}
+            }
+        }
+        let Some(tag_end) = tag_end else {
+            // `<` sin cerrar: no debería ocurrir tras ammonia; copiar y salir.
+            out.push_str(rest);
+            break;
+        };
+        let tag = &rest[..tag_end];
+        out.push_str(tag);
+        rest = &rest[tag_end..];
+
+        // Nombre de etiqueta y tipo (apertura/cierre/autocierre).
+        let inner = tag
+            .strip_prefix('<')
+            .unwrap_or(tag)
+            .strip_suffix('>')
+            .unwrap_or(tag);
+        let (closing, name_src) = match inner.strip_prefix('/') {
+            Some(s) => (true, s),
+            None => (false, inner),
+        };
+        let name_end = name_src
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(name_src.len());
+        let name = &name_src[..name_end];
+        if name.is_empty() {
+            continue; // <!DOCTYPE ...>, <?...>, etc.
+        }
+        let self_closing = name_src.trim_end().ends_with('/');
+        if closing {
+            if RAW_TEXT_TAGS.iter().any(|t| name.eq_ignore_ascii_case(t)) {
+                raw_depth = raw_depth.saturating_sub(1);
+            }
+        } else if !self_closing && RAW_TEXT_TAGS.iter().any(|t| name.eq_ignore_ascii_case(t)) {
+            raw_depth += 1;
+        } else if !self_closing && VOID_TAGS.iter().any(|t| name.eq_ignore_ascii_case(t)) {
+            // Elementos vacíos: nunca contienen texto, no afectan a la profundidad.
+        }
+    }
     out
 }
 
@@ -399,5 +500,226 @@ mod tests {
         let a = render_markdown(md);
         let b = render_markdown(md);
         assert_eq!(a, b);
+    }
+
+    // --- {{gist:ID}}: solo en nodos de texto fuera de code/pre y atributos ---
+
+    #[test]
+    fn test_gist_in_paragraph_expands() {
+        let rendered = render_markdown("Un gist: {{gist:abc123}}\n");
+        assert!(
+            rendered.html.contains("opengist-embed"),
+            "paragraph gist must expand: {}",
+            rendered.html
+        );
+        assert!(rendered.html.contains("data-gist-id=\"abc123\""));
+    }
+
+    #[test]
+    fn test_gist_in_link_title_attribute_not_expanded() {
+        let md = "[t](https://e.example \"{{gist:abc123}}\")\n";
+        let rendered = render_markdown(md);
+        assert!(
+            !rendered.html.contains("opengist-embed"),
+            "gist inside attribute must NOT expand: {}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains("title=\"{{gist:abc123}}\""),
+            "literal shortcode stays in title attribute: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_gist_in_inline_code_not_expanded() {
+        let rendered = render_markdown("Mira `{{gist:abc123}}` aquí.\n");
+        assert!(
+            !rendered.html.contains("opengist-embed"),
+            "gist inside <code> must NOT expand: {}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains("{{gist:abc123}}"),
+            "literal shortcode stays in code: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_gist_in_fenced_code_block_not_expanded() {
+        let rendered = render_markdown("```\n{{gist:abc123}}\n```\n");
+        assert!(
+            !rendered.html.contains("opengist-embed"),
+            "gist inside fenced block must NOT expand: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_gist_invalid_ids_not_expanded() {
+        let long_id = "a".repeat(129);
+        let cases = [
+            "{{gist:a<b}}".to_string(),
+            "{{gist:a b}}".to_string(),
+            "{{gist:..}}".to_string(),
+            "{{gist:a\"b}}".to_string(),
+            "{{gist:a/b}}".to_string(),
+            format!("{{{{gist:{long_id}}}}}"),
+        ];
+        for shortcode in &cases {
+            let rendered = render_markdown(&format!("Texto {shortcode} fin.\n"));
+            assert!(
+                !rendered.html.contains("opengist-embed"),
+                "invalid gist id must not expand: {shortcode} -> {}",
+                rendered.html
+            );
+        }
+        // Contrato definido: ID inválido queda como texto literal (escapado si procede).
+        let rendered = render_markdown("Texto {{gist:a/b}} fin.\n");
+        assert!(
+            rendered.html.contains("{{gist:a/b}}"),
+            "invalid id stays literal: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_gist_invalid_id_max_length_boundary() {
+        // 128 caracteres es el máximo válido y sí expande.
+        let id128 = "a".repeat(128);
+        let rendered = render_markdown(&format!("{{{{gist:{id128}}}}}\n"));
+        assert!(
+            rendered.html.contains("opengist-embed"),
+            "128-char id must expand: {}",
+            rendered.html
+        );
+    }
+
+    // --- Link con comillas rotas (regresión) ---
+
+    /// ¿Alguna etiqueta emitida contiene `needle` (p. ej. un atributo peligroso)?
+    /// El texto literal fuera de etiquetas no cuenta: no es ejecutable.
+    fn html_tag_contains(html: &str, needle: &str) -> bool {
+        let mut rest = html;
+        while let Some(start) = rest.find('<') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('>') else { break };
+            if after[..end].contains(needle) {
+                return true;
+            }
+            rest = &after[end + 1..];
+        }
+        false
+    }
+
+    #[test]
+    fn test_broken_quote_link_no_onclick_handler() {
+        let rendered = render_markdown("[x](https://e.example\" onclick=\"alert(1))\n");
+        assert!(
+            !html_tag_contains(&rendered.html, "onclick="),
+            "no executable onclick handler attribute: {}",
+            rendered.html
+        );
+        assert!(
+            !rendered.html.contains("<script"),
+            "no script tag: {}",
+            rendered.html
+        );
+        // Salida estructuralmente sana: comillas equilibradas en cada etiqueta emitida.
+        assert_eq!(
+            rendered.html.matches('"').count() % 2,
+            0,
+            "quotes must be balanced: {}",
+            rendered.html
+        );
+    }
+
+    // --- Anti-XSS explícito ---
+
+    #[test]
+    fn test_xss_javascript_link_neutralized() {
+        let rendered = render_markdown("[click](javascript:alert(1))\n");
+        assert!(
+            !rendered.html.contains("javascript:"),
+            "javascript: href must be neutralized: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_xss_javascript_image_neutralized() {
+        let rendered = render_markdown("![img](javascript:alert(1))\n");
+        assert!(
+            !rendered.html.contains("javascript:"),
+            "javascript: src must be neutralized: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_xss_data_url_neutralized() {
+        let link =
+            render_markdown("[x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)\n");
+        assert!(
+            !html_tag_contains(&link.html, "href=\"data:"),
+            "data: href must be neutralized: {}",
+            link.html
+        );
+        assert!(!link.html.contains("<script"));
+        let img =
+            render_markdown("![x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)\n");
+        assert!(
+            !html_tag_contains(&img.html, "src=\"data:"),
+            "data: src must be neutralized: {}",
+            img.html
+        );
+        let svg = render_markdown("![x](data:image/svg+xml,<svg onload=alert(1)>)\n");
+        assert!(
+            !html_tag_contains(&svg.html, "src=\"data:"),
+            "data: svg src must be neutralized: {}",
+            svg.html
+        );
+        assert!(!html_tag_contains(&svg.html, "onload="));
+    }
+
+    #[test]
+    fn test_xss_script_tag_and_handlers_removed() {
+        let md = "Antes.\n\n<script>alert('xss')</script>\n\n<img src=\"x\" onerror=\"alert(1)\">\n\n![a](x.png\" onerror=\"alert(2))\n\nDespués.\n";
+        let rendered = render_markdown(md);
+        assert!(!rendered.html.contains("<script"), "{}", rendered.html);
+        assert!(
+            !html_tag_contains(&rendered.html, "onerror="),
+            "{}",
+            rendered.html
+        );
+        assert!(rendered.html.contains("Antes."));
+        assert!(rendered.html.contains("Después."));
+    }
+
+    #[test]
+    fn test_safe_content_survives_sanitization() {
+        let md = "# Título\n\nTexto con **negrita**, *cursiva* y [enlace](https://e.example \"título\").\n\n- uno\n- dos\n\n```rust\nfn main() {}\n```\n";
+        let rendered = render_markdown(md);
+        assert!(rendered.html.contains("<h1"), "{}", rendered.html);
+        assert!(
+            rendered.html.contains("<strong>negrita</strong>"),
+            "{}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains("href=\"https://e.example\""),
+            "{}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains("title=\"título\""),
+            "{}",
+            rendered.html
+        );
+        assert!(rendered.html.contains("<li>uno</li>"), "{}", rendered.html);
+        assert!(rendered.html.contains("<pre"), "{}", rendered.html);
+        // syntect envuelve tokens en <span>: "fn" y "main" no son contiguos.
+        assert!(rendered.html.contains("main"), "{}", rendered.html);
     }
 }

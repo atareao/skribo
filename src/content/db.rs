@@ -20,6 +20,12 @@ fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+// NOTA (endurecimiento futuro): las columnas críticas (id, slug, timestamps)
+// usan `unwrap_or_default()`. Hoy es seguro porque la SELECT fija las columnas
+// (POST_COLUMNS) y el esquema lo garantiza la migración; pero si el esquema y
+// el código divergen, el fallo se manifestaría como valores vacíos silenciosos
+// en lecturas en vez de un error tipado. Valorar migrar a `try_get` con
+// propagación de `AppError::Database` si se introduce acceso desde rutas públicas.
 fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
     Post {
         id: row.try_get("id").unwrap_or_default(),
@@ -66,13 +72,18 @@ fn validate_new_post(input: &NewPost) -> AppResult<()> {
 }
 
 fn map_db_error(e: sqlx::Error) -> AppError {
-    // UNIQUE(post_type, slug) → 409 Conflict
+    // UNIQUE(post_type, slug) → 409 Conflict.
+    // Se prefiere la clasificación del driver (kind/código extendido SQLite
+    // 2067 = SQLITE_CONSTRAINT_UNIQUE) sobre el texto del mensaje, cuyo
+    // formato puede variar entre versiones de SQLite; el texto queda como
+    // respaldo. Sin cambio de comportamiento externo.
     if let Some(db_err) = e.as_database_error() {
-        let msg = db_err.message().to_string();
-        if msg.contains("UNIQUE") && (msg.contains("posts.slug") || msg.contains("post_type")) {
-            return AppError::Conflict("slug ya existe para este post_type".to_string());
-        }
-        if msg.contains("UNIQUE constraint failed") {
+        let msg = db_err.message();
+        let is_unique = db_err.kind() == sqlx::error::ErrorKind::UniqueViolation
+            || db_err.code().map(|c| c == "2067").unwrap_or(false)
+            || (msg.contains("UNIQUE")
+                && (msg.contains("posts.slug") || msg.contains("post_type")));
+        if is_unique {
             return AppError::Conflict("slug ya existe para este post_type".to_string());
         }
     }

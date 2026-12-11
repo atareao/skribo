@@ -39,11 +39,16 @@ pub async fn list_posts(
         ),
         None => None,
     };
+    // Paginación efectiva: limit <= 0 → default 20; offset negativo → 0.
+    // La respuesta ecoa estos valores efectivos (no los solicitados anómalos).
     let q = ListPostsQuery {
         post_type,
         status,
-        limit: params.limit.unwrap_or(20),
-        offset: params.offset.unwrap_or(0),
+        limit: match params.limit {
+            Some(l) if l > 0 => l,
+            _ => 20,
+        },
+        offset: params.offset.unwrap_or(0).max(0),
     };
     let (items, total) = content::list_posts(&state.db.read_pool, &q).await?;
     Ok(Json(serde_json::json!({

@@ -5,12 +5,12 @@
 - [ ] Implementar validación de unicidad de slug por tipo (409).
 - [ ] Implementar validación de FKs (ej. `tutorial_id` para `chapter`) (400).
 - [ ] Implementar lógica de borrado respetando FKs (`ON DELETE SET NULL`).
-- [ ] Escribir tests unitarios/integración para todos los escenarios BDD de `content-posts`.
+- [x] Escribir tests unitarios/integración para todos los escenarios BDD de `content-posts` (incl. PUT inexistente → 404, listado vacío y paginación anómala).
 
 ## Markdown Pipeline (markdown-pipeline)
-- [ ] Implementar el pipeline de precompilación en `src/markdown.rs` (comrak + syntect + ammonia).
-- [ ] Implementar soporte para expansión `{{gist:ID}}` y generación de TOC con anclas.
-- [ ] Escribir tests unitarios para sanitización anti-XSS (ammonia).
+- [x] Implementar el pipeline de precompilación en `src/markdown.rs` (comrak + syntect + ammonia).
+- [x] Implementar soporte para expansión `{{gist:ID}}` (solo en texto fuera de code/pre y atributos) y generación de TOC con anclas.
+- [x] Escribir tests unitarios para sanitización anti-XSS (ammonia): `javascript:`/`data:` en enlaces e imágenes, `<script>`, `onerror`, contenido seguro.
 - [ ] Implementar el CLI `skribo reindex` y su contrato.
 - [ ] Escribir tests de integración para `skribo reindex`.
 

@@ -318,3 +318,63 @@ async fn test_posts_endpoints_require_auth() {
     let res = server.get("/api/admin/posts").await;
     assert_eq!(res.status_code(), 401);
 }
+
+#[tokio::test]
+async fn test_list_posts_empty_db_returns_empty_items_and_zero_total() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let res = server.get("/api/admin/posts").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"], serde_json::json!([]));
+    assert_eq!(body["total"], 0);
+}
+
+#[tokio::test]
+async fn test_put_nonexistent_post_returns_404() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let missing_id = uuid::Uuid::now_v7().to_string();
+    let res = server
+        .put(&format!("/api/admin/posts/{missing_id}"))
+        .json(&sample_post("no-existe"))
+        .await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
+}
+
+#[tokio::test]
+async fn test_list_posts_pagination_anomalous_values_are_clamped() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    for i in 0..2 {
+        let p = json!({
+            "slug": format!("p-{i}"),
+            "post_type": "post",
+            "title": format!("P {i}"),
+            "content_md": "x",
+            "status": "draft",
+            "visibility": "public"
+        });
+        assert_eq!(
+            server.post("/api/admin/posts").json(&p).await.status_code(),
+            201
+        );
+    }
+
+    // Contrato: limit <= 0 cae al default (20) y offset negativo se clampa a 0.
+    let res = server.get("/api/admin/posts?limit=0&offset=-5").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(body["offset"], 0);
+    assert_eq!(body["limit"], 20); // eco de la paginación efectiva, no del valor anómalo solicitado
+
+    let res_neg = server.get("/api/admin/posts?limit=-1&offset=0").await;
+    assert_eq!(res_neg.status_code(), 200, "body: {}", res_neg.text());
+    let body_neg: serde_json::Value = res_neg.json();
+    assert_eq!(body_neg["items"].as_array().unwrap().len(), 2);
+}
