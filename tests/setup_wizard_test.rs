@@ -439,6 +439,56 @@ async fn test_post_admin_setup_normalizes_trailing_slash_in_redirect_uri() {
     );
 }
 
+/// Fix 4.5.2: un `site_url` con espacios alrededor (y barra final) debe
+/// normalizarse una sola vez: `Url::parse` acepta los espacios (WHATWG),
+/// pero persistir el valor crudo generaría un `oidc_redirect_uri` con
+/// espacios (URL inválida) y el 500 en login volvería.
+#[tokio::test]
+async fn test_post_admin_setup_normalizes_surrounding_whitespace_in_site_url() {
+    let (server, _dir, settings) = create_test_server().await;
+
+    let payload = json!({
+        "site_url": "  http://localhost:8799/  ",
+        "site_title": "Mi Sitio",
+        "author_name": "Autor Prueba",
+        "oidc_issuer": "https://auth.example.com",
+        "oidc_client_id": "client123",
+        "oidc_client_secret": "secret123",
+        "admin_email": "admin@misitio.com"
+    });
+
+    let response = server.post("/admin/setup").json(&payload).await;
+    assert_eq!(response.status_code(), 302);
+
+    // general.site_url canónica: sin espacios ni barra final
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("general.site_url")
+        .fetch_one(&settings.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.get::<String, _>("value"),
+        "http://localhost:8799",
+        "general.site_url debe persistirse normalizada (sin espacios ni barra final)"
+    );
+
+    // auth.oidc_redirect_uri derivado del valor canónico y URL válida
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind("auth.oidc_redirect_uri")
+        .fetch_one(&settings.read_pool)
+        .await
+        .unwrap();
+    let redirect_uri = row.get::<String, _>("value");
+    assert_eq!(
+        redirect_uri, "http://localhost:8799/auth/oidc/callback",
+        "redirect_uri debe derivarse del site_url canónico"
+    );
+    assert!(
+        url::Url::parse(&redirect_uri).is_ok(),
+        "redirect_uri derivado debe parsear como URL válida: {redirect_uri:?}"
+    );
+}
+
 #[tokio::test]
 async fn test_post_admin_setup_missing_field_returns_400() {
     let (server, _dir, _settings) = create_test_server().await;
