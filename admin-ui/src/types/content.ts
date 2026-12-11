@@ -1,0 +1,79 @@
+/**
+ * Tipos de dominio de contenido (espejo de `src/content/models.rs`).
+ * La API admin expone CRUD en `/api/admin/posts`.
+ */
+
+export type PostType =
+  | 'post'
+  | 'page'
+  | 'tutorial'
+  | 'chapter'
+  | 'podcast'
+  | 'software'
+  | 'note';
+
+export type PostStatus = 'draft' | 'published' | 'archived';
+
+export type Visibility = 'public' | 'private' | 'password';
+
+export interface Post {
+  id: string;
+  slug: string;
+  post_type: PostType;
+  title: string;
+  summary?: string | null;
+  content_md: string;
+  content_html: string;
+  status: PostStatus;
+  visibility: Visibility;
+  password_hash?: string | null;
+  published_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  tutorial_id?: string | null;
+  chapter_order: number;
+}
+
+export interface PodcastMeta {
+  audio_url: string;
+  audio_type?: string;
+  duration_seconds?: number;
+  episode_number?: number | null;
+  season_number?: number | null;
+  episode_type?: string | null;
+  explicit?: boolean;
+  guid?: string | null;
+}
+
+export interface SoftwareMeta {
+  version: string;
+  license?: string | null;
+  repository_url?: string | null;
+  download_url?: string | null;
+  changelog_md?: string | null;
+  requirements_md?: string | null;
+  platform?: string | null;
+  architecture?: string | null;
+}
+
+export interface NewPost {
+  slug: string;
+  post_type: PostType;
+  title: string;
+  summary?: string | null;
+  content_md?: string;
+  status?: PostStatus;
+  visibility?: Visibility;
+  tutorial_id?: string | null;
+  chapter_order?: number;
+  podcast?: PodcastMeta | null;
+  software?: SoftwareMeta | null;
+  term_slugs?: string[];
+}
+
+export interface ListPostsResponse {
+  items: Post[];
+  total: number;
+  limit: number;
+  offset: number;
+}

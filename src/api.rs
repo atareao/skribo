@@ -19,6 +19,7 @@ use crate::error::AppResult;
 use crate::web::AppState;
 
 pub mod auth;
+pub mod posts;
 
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
@@ -1092,6 +1093,17 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/settings/test/opengist", post(test_opengist))
         .route("/settings/test/umami", post(test_umami))
         .route("/settings/test/smtp", post(test_smtp))
+        .route("/search", get(crate::api::posts::search_posts))
+        .route(
+            "/posts",
+            get(crate::api::posts::list_posts).post(crate::api::posts::create_post),
+        )
+        .route(
+            "/posts/{id}",
+            get(crate::api::posts::get_post)
+                .put(crate::api::posts::update_post)
+                .delete(crate::api::posts::delete_post),
+        )
 }
 
 pub fn public_routes() -> Router<Arc<AppState>> {
