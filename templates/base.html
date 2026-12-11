@@ -5,11 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% if page_title %}{{ page_title }} - {{ site_name }}{% else %}{{ site_name }}{% endif %}</title>
     <meta name="description" content="{{ meta_description }}">
-    <link rel="canonical" href="{{ canonical | safe }}">
+    {# canonical/og:url SIN |safe: basta el autoescape HTML de MiniJinja.
+       Además seo::canonical_for percent-codifica origen+path+query (defensa en profundidad). #}
+    <link rel="canonical" href="{{ canonical }}">
     <meta property="og:title" content="{{ og_title }}">
     <meta property="og:description" content="{{ og_description }}">
     <meta property="og:type" content="{{ og_type }}">
-    <meta property="og:url" content="{{ canonical | safe }}">
+    <meta property="og:url" content="{{ canonical }}">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="{{ og_title }}">
     <meta name="twitter:description" content="{{ og_description }}">

@@ -110,6 +110,40 @@ fn status_from_code(code: i64) -> StatusCode {
     }
 }
 
+/// Destino válido para redirect: solo path relativo del mismo sitio.
+/// Reglas: debe empezar por `/` y NO por `//` (rechaza protocol-relative y externos).
+fn is_safe_redirect_target(to_path: &str) -> bool {
+    let t = to_path.trim();
+    if !t.starts_with('/') || t.starts_with("//") {
+        return false;
+    }
+    // Bloquea inyección de cabeceras (CR/LF) y trucos con backslash en el host (/\evil.com).
+    if t.contains('\r') || t.contains('\n') || t.starts_with("/\\") {
+        return false;
+    }
+    true
+}
+
+/// Normaliza un path para comparar origen/destino (añade barra final cuando aplica).
+fn normalize_for_compare(path: &str) -> String {
+    if path == "/" || path.is_empty() {
+        return "/".to_string();
+    }
+    if is_exempt(path) {
+        return path.to_string();
+    }
+    if path.ends_with('/') {
+        path.to_string()
+    } else {
+        format!("{path}/")
+    }
+}
+
+/// True si origen y destino resuelven al mismo path (self-loop).
+fn is_self_loop(from_path: &str, to_path: &str) -> bool {
+    normalize_for_compare(from_path) == normalize_for_compare(to_path)
+}
+
 /// Fallback del router público: consulta `redirects` y si no hay, 404 renderizada.
 pub async fn public_fallback(
     State(state): State<Arc<AppState>>,
@@ -126,12 +160,17 @@ pub async fn public_fallback(
     }
 
     if let Some(row) = lookup_redirect(&state.db.read_pool, &path).await {
-        let status = status_from_code(row.status_code);
-        return Response::builder()
-            .status(status)
-            .header(axum::http::header::LOCATION, row.to_path)
-            .body(Body::empty())
-            .unwrap_or_else(|_| status.into_response());
+        // Seguridad: solo destinos relativos del mismo sitio, sin self-loop.
+        // Destino inválido => tratar como no encontrado (404).
+        if is_safe_redirect_target(&row.to_path) && !is_self_loop(&path, &row.to_path) {
+            let status = status_from_code(row.status_code);
+            return Response::builder()
+                .status(status)
+                .header(axum::http::header::LOCATION, row.to_path)
+                .body(Body::empty())
+                .unwrap_or_else(|_| status.into_response());
+        }
+        // caída controlada a 404
     }
 
     render_public_404(&state, &path)

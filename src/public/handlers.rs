@@ -105,9 +105,11 @@ fn html_response(body: String, status: StatusCode) -> Response {
         .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }
 
-fn render_404(state: &Arc<AppState>, path: &str) -> Response {
+fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
     let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    // No reflejamos el path de la request en canonical/atributos: evita inyección
+    // reflejada en 404 y evita canonicalizar URLs inexistentes.
+    let canonical = seo::canonical_for(&cfg.general.site_url, "/");
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -249,15 +251,6 @@ async fn render_post_detail(
             &cfg.general.author_name,
             &canonical,
         ),
-        "software" => {
-            // software_row se resuelve dentro vía db en software_detail; aquí se pasa vía podcast_row=None
-            seo::json_ld_for_post(
-                post,
-                &cfg.general.site_url,
-                &cfg.general.author_name,
-                &canonical,
-            )
-        }
         _ => seo::json_ld_for_post(
             post,
             &cfg.general.site_url,

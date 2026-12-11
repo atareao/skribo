@@ -7,14 +7,87 @@ use crate::content::models::Post;
 
 use super::db::{PodcastEpisodeRow, SoftwareProfileRow};
 
+/// Serializa JSON-LD y lo hace seguro para incrustar dentro de
+/// `<script type="application/ld+json">...</script>`.
+///
+/// `serde_json` no escapa `<`, `>` ni `&`, por lo que un valor como
+/// `</script><script>...` rompería el contexto del script y permitiría XSS.
+/// Escapamos esos bytes (y los separadores de línea Unicode U+2028/U+2029)
+/// a secuencias `\uXXXX`, que son JSON válido y no pueden cerrar la etiqueta.
+pub fn json_ld_to_html_string(value: &Value) -> String {
+    let mut s = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    if s.contains('<')
+        || s.contains('>')
+        || s.contains('&')
+        || s.contains('\u{2028}')
+        || s.contains('\u{2029}')
+    {
+        let mut escaped = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '<' => escaped.push_str("\\u003c"),
+                '>' => escaped.push_str("\\u003e"),
+                '&' => escaped.push_str("\\u0026"),
+                '\u{2028}' => escaped.push_str("\\u2028"),
+                '\u{2029}' => escaped.push_str("\\u2029"),
+                _ => escaped.push(ch),
+            }
+        }
+        s = escaped;
+    }
+    s
+}
+
+fn percent_encode_with(path: &str, extra_safe: &[u8]) -> String {
+    // Codifica bytes no seguros para URL, preservando el conjunto seguro dado.
+    // Los slugs validados ya son [a-z0-9-], así que esto es defensa en
+    // profundidad (p. ej. filas heredadas / insertadas fuera del CRUD).
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        let safe = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || extra_safe.contains(&b);
+        if safe {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(hex_upper((b >> 4) & 0x0f));
+            out.push(hex_upper(b & 0x0f));
+        }
+    }
+    out
+}
+
+fn hex_upper(n: u8) -> char {
+    match n {
+        0..=9 => (b'0' + n) as char,
+        10..=15 => (b'A' + (n - 10)) as char,
+        _ => '0',
+    }
+}
+
 pub fn absolute_url(site_url: &str, path: &str) -> String {
-    let base = site_url.trim_end_matches('/');
+    // El origen (general.site_url, configurable por el admin) se sanitiza:
+    // ningún byte puede romper el atributo HTML que lo emitirá.
+    let base_raw = site_url.trim_end_matches('/');
+    let base = percent_encode_with(base_raw, b"://");
     let p = if path.starts_with('/') {
         path.to_string()
     } else {
         format!("/{path}")
     };
-    format!("{base}{p}")
+    // Path y query se codifican por separado: '?'/'='/'&' de la query
+    // (paginación interna ?page=N) deben permanecer literales.
+    let (path_part, query) = match p.split_once('?') {
+        Some((pp, q)) => (pp, Some(q)),
+        None => (p.as_str(), None),
+    };
+    let mut url = format!("{base}{}", percent_encode_with(path_part, b"/"));
+    if let Some(q) = query {
+        url.push('?');
+        url.push_str(&percent_encode_with(q, b"=&"));
+    }
+    url
 }
 
 pub fn canonical_for(site_url: &str, path: &str) -> String {
@@ -82,7 +155,7 @@ pub fn json_ld_for_post(post: &Post, site_url: &str, author_name: &str, canonica
         name_field,
     );
     let _ = og_type;
-    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_string())
+    json_ld_to_html_string(&doc)
 }
 
 pub fn json_ld_for_podcast(
@@ -116,7 +189,7 @@ pub fn json_ld_for_podcast(
             doc["partOfSeason"] = json!({"@type": "PodcastSeason", "seasonNumber": s});
         }
     }
-    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_string())
+    json_ld_to_html_string(&doc)
 }
 
 pub fn json_ld_for_software(
@@ -147,7 +220,7 @@ pub fn json_ld_for_software(
         }
         doc["operatingSystem"] = Value::String(sw.platform.clone());
     }
-    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_string())
+    json_ld_to_html_string(&doc)
 }
 
 pub fn json_ld_for_tutorial_index(
@@ -197,7 +270,7 @@ pub fn json_ld_for_tutorial_index(
         "@context": "https://schema.org",
         "@graph": graph,
     });
-    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_string())
+    json_ld_to_html_string(&doc)
 }
 
 pub fn json_ld_for_chapter(
@@ -211,7 +284,7 @@ pub fn json_ld_for_chapter(
     let tutorial_url = canonical_for(site_url, &format!("/tutorial/{}/", tutorial.slug));
     doc["isPartOf"] = json!({"@type": "HowTo", "name": tutorial.title, "url": tutorial_url});
     doc["position"] = json!(chapter.chapter_order);
-    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_string())
+    json_ld_to_html_string(&doc)
 }
 
 pub fn post_og_type(post_type: &str) -> &'static str {
