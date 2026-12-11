@@ -110,15 +110,75 @@ fn status_from_code(code: i64) -> StatusCode {
     }
 }
 
+/// Decodifica `%XX` (hex insensible a mayúsculas) a bytes. Secuencias `%`
+/// malformadas se conservan literales; nunca falla.
+fn percent_decode_once(input: &[u8]) -> Vec<u8> {
+    fn hex_val(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        if input[i] == b'%' && i + 2 < input.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(input[i + 1]), hex_val(input[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(input[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Decodifica repetidamente (máx. 3 pasadas, para `/%252f…`) y devuelve los
+/// bytes resultantes para inspeccionar la posición de autoridad.
+fn percent_decode_repeated(input: &[u8]) -> Vec<u8> {
+    let mut cur = input.to_vec();
+    for _ in 0..3 {
+        let next = percent_decode_once(&cur);
+        if next == cur {
+            break;
+        }
+        cur = next;
+    }
+    cur
+}
+
 /// Destino válido para redirect: solo path relativo del mismo sitio.
 /// Reglas: debe empezar por `/` y NO por `//` (rechaza protocol-relative y externos).
+/// Además rechaza CR/LF y separadores (`/`, `\`), literales o percent-encoded
+/// (`%2f`, `%5c`, doble-encoded `%252f`…), en la posición de autoridad
+/// (`//evil.com`, `/\evil.com`, `%2f%2f…`): un destino así dejaría de ser
+/// same-site tras la decodificación del cliente/proxy.
 fn is_safe_redirect_target(to_path: &str) -> bool {
     let t = to_path.trim();
-    if !t.starts_with('/') || t.starts_with("//") {
+    if t.is_empty() {
         return false;
     }
-    // Bloquea inyección de cabeceras (CR/LF) y trucos con backslash en el host (/\evil.com).
-    if t.contains('\r') || t.contains('\n') || t.starts_with("/\\") {
+    let decoded = percent_decode_repeated(t.as_bytes());
+    // Bloquea inyección de cabeceras (CR/LF literales o encoded) y trucos
+    // con separadores en la autoridad, también tras decodificar.
+    if decoded.contains(&b'\r') || decoded.contains(&b'\n') {
+        return false;
+    }
+    // Autoridad: tras decodificar debe ser `/x…` — ni `//`, ni `/\`, ni `\…`.
+    // (Cubre `/%2f%2fevil.com`, `/%5cevil.com`, `%2f%2f…`, `/%252f…`, etc.)
+    if decoded.len() < 2 || decoded[0] != b'/' {
+        return false;
+    }
+    if matches!(decoded[1], b'/' | b'\\') {
+        return false;
+    }
+    // El destino tal cual debe seguir siendo un path absoluto same-site:
+    // empieza por `/` y no por `//` ni `/\`.
+    if !t.starts_with('/') || t.starts_with("//") || t.starts_with("/\\") {
         return false;
     }
     true

@@ -352,6 +352,58 @@ async fn open_redirect_external_and_protocol_relative_return_404() {
 }
 
 #[tokio::test]
+async fn encoded_separator_redirects_return_404() {
+    let (server, _dir, db, _settings) = create_test_server().await;
+    // Separadores (%2f=/, %5c=\) percent-encoded en posición de autoridad:
+    // al decodificarlos equivalen a `//evil.com` o `/\evil.com`
+    // (protocol-relative / truco con backslash). No deben redirigir.
+    let casos = [
+        ("/evil-enc-1/", "/%2f%2fevil.com/phish"),
+        ("/evil-enc-2/", "/%2fevil.com/phish"),
+        ("/evil-enc-3/", "/%5c%5cevil.com/phish"),
+        ("/evil-enc-4/", "/%5cevil.com/phish"),
+        ("/evil-enc-5/", "%2f%2fevil.com/phish"),
+        ("/evil-enc-6/", "%5cevil.com/phish"),
+        ("/evil-enc-7/", "/%2F%2Fevil.com/phish"),
+        ("/evil-enc-8/", "/%2f\\evil.com/phish"),
+        ("/evil-enc-9/", "/%252f%252fevil.com/phish"),
+    ];
+    for (from, to) in casos {
+        insert_redirect(&db, from, to, 301).await;
+    }
+
+    for (from, _to) in casos {
+        let res = server.get(from).await;
+        assert_eq!(
+            res.status_code(),
+            StatusCode::NOT_FOUND,
+            "{from} con separador encoded no debe redirigir, body: {}",
+            res.text()
+        );
+        let loc = res
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            !loc.contains("evil.com"),
+            "{from} no debe emitir Location externa: {loc}"
+        );
+    }
+
+    // Legítimo same-site con encoded en el cuerpo (no en la autoridad) sigue.
+    insert_redirect(&db, "/vieja-enc-ok/", "/ruta%20con-espacio/", 302).await;
+    let res = server.get("/vieja-enc-ok/").await;
+    assert_eq!(
+        res.status_code(),
+        StatusCode::FOUND,
+        "redirect legítimo same-site debe conservar su status, body: {}",
+        res.text()
+    );
+}
+
+#[tokio::test]
 async fn self_loop_redirect_returns_404() {
     let (server, _dir, db, _settings) = create_test_server().await;
     insert_redirect(&db, "/auto-bucle/", "/auto-bucle/", 301).await;
