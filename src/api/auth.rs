@@ -489,23 +489,17 @@ pub async fn logout() -> Response {
 }
 
 pub async fn me(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
+    State(_state): State<Arc<AppState>>,
     email_ext: Option<axum::Extension<AdminEmail>>,
 ) -> Response {
-    let cfg = state.settings.get();
-    let configured = &cfg.auth.admin_email;
+    // El middleware de auth ya validó la cookie en vivo (fail-closed) y
+    // dejó el email en extensions; `me` confía en esa validación y no
+    // re-deriva admin_email/session_secret del ArcSwap (puede estar
+    // obsoleto tras `reset-auth` externo). Si no hay extension, 401.
     if let Some(axum::Extension(admin)) = email_ext.as_ref() {
-        if !configured.is_empty() && emails_match(&admin.0, configured) {
-            return Json(serde_json::json!({ "email": admin.0 })).into_response();
-        }
+        return Json(serde_json::json!({ "email": admin.0 })).into_response();
     }
-    match extract_session_claims(&headers, &cfg.auth.session_secret) {
-        Some(claims) if !configured.is_empty() && emails_match(&claims.sub, configured) => {
-            Json(serde_json::json!({ "email": claims.sub })).into_response()
-        }
-        _ => unauthorized_json(),
-    }
+    unauthorized_json()
 }
 
 /// Extrae y valida la sesión. Devuelve el email si la cookie es válida.

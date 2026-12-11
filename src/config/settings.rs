@@ -472,6 +472,10 @@ impl SettingsStore {
     /// hace que un `skribo reset-auth` (otro proceso, solo BD) reactive el
     /// wizard y revoque sesiones sin reiniciar el server. Las rutas públicas
     /// no usan este método y siguen en `ArcSwap`.
+    ///
+    /// Política fail-closed: los callers de autenticación NO deben caer a la
+    /// caché ante error; un fallo de lectura se propaga como error para que el
+    /// middleware deniegue acceso en vez de validar contra estado obsoleto.
     pub async fn live_auth_state(&self) -> AppResult<LiveAuthState> {
         let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?)")
             .bind("auth.setup_completed")
@@ -486,8 +490,8 @@ impl SettingsStore {
             admin_email: String::new(),
         };
         for row in rows {
-            let key: String = row.get("key");
-            let value: String = row.get("value");
+            let key: String = row.try_get("key")?;
+            let value: String = row.try_get("value")?;
             match key.as_str() {
                 "auth.setup_completed" => match value.parse::<bool>() {
                     Ok(b) => state.setup_completed = b,
@@ -501,25 +505,6 @@ impl SettingsStore {
             }
         }
         Ok(state)
-    }
-
-    /// [`Self::live_auth_state`] con fallback a la caché `ArcSwap` solo si la
-    /// lectura en vivo falla (error transitorio de BD): evita tumbar el admin
-    /// por un fallo puntual sin dejar de reflejar el estado vivo en el caso
-    /// normal.
-    pub async fn live_auth_state_or_cached(&self) -> LiveAuthState {
-        match self.live_auth_state().await {
-            Ok(state) => state,
-            Err(e) => {
-                warn!(error = %e, "No se pudo leer auth en vivo de BD; usando caché ArcSwap");
-                let cfg = self.get();
-                LiveAuthState {
-                    setup_completed: cfg.auth.setup_completed,
-                    session_secret: cfg.auth.session_secret.clone(),
-                    admin_email: cfg.auth.admin_email.clone(),
-                }
-            }
-        }
     }
 
     /// Obtiene un setting individual por clave (lectura desde BD).

@@ -824,8 +824,8 @@ pub struct SetupPayload {
 pub async fn get_admin_setup(State(state): State<Arc<AppState>>) -> AppResult<impl IntoResponse> {
     // Estado vivo de BD: tras `reset-auth` en caliente (otro proceso) el
     // wizard debe volver a ser accesible sin reiniciar, sin depender del
-    // `ArcSwap` cacheado.
-    let auth = state.settings.live_auth_state_or_cached().await;
+    // `ArcSwap` cacheado. Fail-closed: ante error de BD propaga (500).
+    let auth = state.settings.live_auth_state().await?;
     if auth.setup_completed {
         return Err(crate::error::AppError::NotFound(
             "Setup ya completado".to_string(),
