@@ -12,16 +12,30 @@ export class ApiErrorClass extends Error implements ApiError {
   }
 }
 
-export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
+// Registro a nivel de módulo para propagar 401/403 a la sesión
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+// Función privada que gestiona el ciclo completo de una petición API:
+// fetch, validación de status 401/403 (llama al handler), 5xx, errores y parseo JSON.
+async function apiRequest<T>(
+  input: RequestInfo,
+  init: RequestInit
+): Promise<T> {
+  const response = await fetch(input, {
     credentials: 'include',
     headers: { Accept: 'application/json', ...(init?.headers || {}) },
     ...init,
   });
 
+  // --- NUEVO: propagar 401/403 al contexto de sesión antes de lanzar ---
   if (response.status === 401 || response.status === 403) {
+    unauthorizedHandler?.();
     throw new ApiErrorClass('Sesión expirada o no autorizada', response.status);
   }
+  // --------------------------------------------------------------
 
   if (response.status >= 500) {
     throw new ApiErrorClass('Error interno del servidor', response.status);
@@ -43,36 +57,20 @@ export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
+  return apiRequest<T>(path, init!);
+}
+
 export async function apiSend<T>(path: string, init: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    credentials: 'include',
+  // apiSend lee Content-Type de init.headers; apiRequest usa Accept genérico.
+  // Ajustamos headers para apiSend: añadimos Content-Type obligatorio.
+  const enhancedInit: RequestInit = {
+    ...init,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       ...(init?.headers || {}),
     },
-    ...init,
-  });
-
-  if (response.status === 401 || response.status === 403) {
-    throw new ApiErrorClass('Sesión expirada o no autorizada', response.status);
-  }
-
-  if (response.status >= 500) {
-    throw new ApiErrorClass('Error interno del servidor', response.status);
-  }
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new ApiErrorClass(text || 'Error en la petición', response.status);
-  }
-
-  let data: T;
-  try {
-    data = (await response.json()) as T;
-  } catch {
-    throw new ApiErrorClass('Respuesta del servidor no es JSON', response.status);
-  }
-
-  return data;
+  };
+  return apiRequest<T>(path, enhancedInit);
 }

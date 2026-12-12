@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
+import { setUnauthorizedHandler } from '../api/client';
 
 export interface AuthContextValue {
   userEmail: string | null;
@@ -43,6 +44,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const requestIdRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const hasCompletedInitialRef = useRef(false);
+
+  // --- NUEVO: suscribirse al handler global de 401/403 ---
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUserEmail(null);
+      setError(null);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+  // ----------------------------------------------------
 
   const checkAuth = useCallback(async (): Promise<void> => {
     const requestId = requestIdRef.current + 1;

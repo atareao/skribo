@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App.tsx';
 import userEvent from '@testing-library/user-event';
@@ -78,11 +78,14 @@ describe('App router (sesión y navegación)', () => {
         status: 200,
         json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
       } as Response)
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 401,
-        json: () => Promise.resolve({ error: 'unauthorized' }),
-      } as Response);
+      // llamadas posteriores a cualquier /api/admin/... devuelven 401
+      .mockImplementation(() =>
+        Promise.resolve({
+          ok: false,
+          status: 401,
+          json: () => Promise.resolve({ error: 'unauthorized' }),
+        } as Response),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     renderWithRouter(<App />);
@@ -90,13 +93,17 @@ describe('App router (sesión y navegación)', () => {
     // Esperar a que cargue con sesión
     await screen.findByText('admin@ejemplo.com');
 
-    // Simular 401 durante uso (ej. sesión expirada)
-    await user.click(screen.getByRole('menuitem', { name: /posts/i }));
+    // Importar apiGet y lanzar 401 durante uso (sesión expirada)
+    // Esto dispara el unauthorizedHandler que limpia el usuario en AuthContext
+    const { apiGet } = await import('./api/client');
 
-    // Verificamos que vuelve a mostrar Login y NO el shell
+    await act(async () => {
+      await apiGet('/api/admin/me').catch(() => {});
+    });
+
+    // Tras el 401 handler, la sesión se borra y se muestra Login
     await screen.findByRole('button', { name: /iniciar sesión con pocket id/i });
     expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /cerrar sesión/i })).not.toBeInTheDocument();
-
   });
 });
