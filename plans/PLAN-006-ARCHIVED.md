@@ -1,6 +1,6 @@
 # PLAN-006 — Integraciones reales de settings (Fase 5)
 
-**Issue:** #17 · **OpenSpec change:** `settings-integrations` · **Rama:** `feature/settings-integrations`
+**Issue:** #17 (cerrado — PR #18) · **OpenSpec change:** `settings-integrations` · **Rama:** `feature/settings-integrations`
 
 ## Objetivo
 Sustituir la validación de formato de `POST /api/admin/settings/test/*` por verificaciones
