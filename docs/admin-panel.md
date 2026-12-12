@@ -1,0 +1,138 @@
+# Panel de administración (`/admin`)
+
+## Qué es
+
+SPA de administración de Skribo (React 19 + Ant Design v6 + react-router-dom v7),
+incrustada en el binario Rust vía `rust-embed` (`admin-ui/dist`). Sustituye al panel
+WordPress. Protegida por Pocket ID (OIDC PKCE) mediante la cookie firmada `skribo_session`.
+
+Capabilities de la Fase 4 (`openspec/changes/admin-panel/`):
+
+- **admin-shell** — enrutado, layout responsivo (Drawer < 768px / Sider ≥ md), guard de
+  sesión y cliente API tipado con propagación de 401/403.
+- **admin-posts** — listado, editor y metadatos 1:1.
+- **admin-settings** — formulario de configuración con secretos enmascarados y pruebas
+  de integración.
+
+## Ficheros implicados
+
+Frontend (`admin-ui/src/`):
+
+- `api/client.ts` — `apiGet`/`apiSend`/`apiRequest` + `setUnauthorizedHandler` (propaga
+  401/403 al logout). Acepta `init` (incl. `AbortSignal`).
+- `components/AdminLayout.tsx` — shell (Drawer/Sider, menú, logout, `Outlet`).
+- `pages/Posts.tsx` — listado: filtros `post_type`/`status`, búsqueda, paginación.
+- `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar,
+  previsualización Markdown, metadatos 1:1 y términos.
+- `pages/Settings.tsx` — formulario por categorías, secretos enmascarados, botones «Probar».
+- `pages/Media.tsx` — biblioteca de medios: subida drag & drop, rejilla, editar alt/caption, borrar, copiar URL.
+- `components/MediaPicker.tsx` — selector de medios (modal) reutilizado por el editor.
+- `types/content.ts` — tipos de dominio (`Post`, `NewPost`, `SettingValue`, etc.).
+
+Backend (`src/`):
+
+- `api.rs` — `admin_routes()` (montaje de `/api/admin/*`), `get_settings`/`put_settings`,
+  handlers `test_*`.
+- `api/posts.rs` — CRUD admin de posts + búsqueda.
+- `api/media.rs` — subida (`POST /api/admin/media`) y CRUD admin de media.
+- `media.rs` — almacenamiento, miniaturas, dedup y servido de ficheros (ver `docs/media.md`).
+- `content/models.rs` — `Post`, `NewPost`, `PodcastMeta`, `SoftwareMeta`, `AdminPostResponse`.
+- `content/db.rs` — persistencia (read_pool/write_pool), metadatos 1:1, sync de términos.
+- `config/settings.rs` — `SettingValue`, `MASKED_SECRET`, validadores.
+
+## Cómo funciona
+
+### Enrutado y sesión
+Rutas: `/admin`, `/admin/posts[/new|/:id]`, `/admin/settings`, `/admin/media`; `/admin/setup` fuera del shell.
+`AdminLayout` actúa de guard: sin sesión redirige al login OIDC. El cliente API centraliza
+el manejo de 401/403 (logout automático) y errores.
+
+### Posts
+- **Listado**: `GET /api/admin/posts?post_type&status&limit&offset` → `{items,total,limit,offset}`.
+  Con búsqueda usa `GET /api/admin/search?q&post_type&status&limit&offset` (filtros validados
+  en backend; inválidos → 400). Los filtros se combinan vía `URLSearchParams`; la búsqueda
+  va con debounce; fetch con `AbortController` y guarda de cancelación.
+- **Editor**: crea con `POST /api/admin/posts` (201) y edita con `PUT /api/admin/posts/{id}`.
+  El `content_html` lo precompila el backend al guardar (comrak + syntect + ammonia); el
+  editor solo envía `content_md`. Errores: 409 → error de campo `slug`, 400 → alerta con el
+  mensaje del backend, 404 → «Post no encontrado» con vuelta al listado.
+- **Metadatos 1:1**: `GET /api/admin/posts/{id}` devuelve `AdminPostResponse`
+  (`#[serde(flatten)] Post` + `podcast`/`software`/`term_slugs`). El editor muestra la sección
+  condicionada por `post_type` (podcast/software) y pre-rellena en edición. Al actualizar,
+  `term_slugs` se **sincroniza** (se eliminan los ausentes); slugs inexistentes se ignoran.
+
+### Settings
+- `GET /api/admin/settings` → `{categories: {"<cat>": [SettingValue]}}`. `SettingValue`:
+  `{key, value?, is_secret, category, description?, has_value?, masked?}`.
+- **Secretos**: nunca se devuelve ni se muestra el valor real. Con valor → `{has_value:true,
+  masked:"••••••••••••"}`; sin valor → `{has_value:false}`. Al guardar (`PUT`), un secreto
+  no tocado se envía con la máscara literal y el backend lo ignora (conserva el valor previo);
+  un secreto modificado envía el valor nuevo. Tras guardar OK, el estado `has_value` local se
+  resincroniza.
+- **Probar integraciones**: `POST /api/admin/settings/test/{matrix|valet|mastodon|opengist|
+  umami|mail}` con los valores actuales del formulario. El backend hace una **verificación
+  real con timeout (~10 s)** y la UI muestra el resultado (`ok:true` / `error`). El correo se
+  envía vía la API de **apimail** (`mail.api_url` + `mail.api_key`); «Probar» verifica la auth
+  con `GET {api_url}/api/whoami`.
+
+### Media
+- **Biblioteca** (`/admin/media`): `GET /api/admin/media?limit&offset` → `{items,total,limit,offset}`.
+  Subida con `POST /api/admin/media` (multipart `file` + `alt_text`/`caption`), edición de
+  `alt_text`/`caption` con `PATCH`, borrado con `DELETE`, copiar URL del original. Ver
+  `docs/media.md` para el detalle (almacenamiento, miniaturas, dedup, servido `/media/*`).
+- **Editor**: botón «Insertar imagen» (usa `MediaPicker`; añade `![alt](/media/…)` en la posición
+  del cursor) y selector de **imagen destacada** (`featured_media_id`).
+
+## Variables / configuración
+
+No hay ficheros de configuración: solo las env de arranque `SKRIBO_*` (`HOST`, `PORT`,
+`DB_PATH`, `MEDIA_DIR`, `LOG_LEVEL`, `LOG_FORMAT`, `TRUST_PROXY`). El resto de la config vive
+en la tabla `settings` y se recarga en caliente vía `ArcSwap<RuntimeConfig>`.
+
+Categorías de settings: `general`, `auth`, `mcp`, `matrix`, `valet`, `mastodon`, `opengist`,
+`umami`, `mail`, `media`.
+
+## Cómo habilitar / desplegar
+
+**El panel se incrusta en el binario**: construir `admin-ui` ANTES del build Rust.
+
+```bash
+cd admin-ui && npm ci && npm run build   # genera admin-ui/dist
+cd .. && cargo build --release           # rust-embed incrusta dist
+```
+
+Sin el `dist`, el binario sirve el panel vacío. Oráculo de compilación del frontend =
+`npm run build` (`tsc -b && vite build`); `npx tsc --noEmit` NO valida la app.
+
+Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth` lo reactiva.
+
+## Decisiones
+
+- **react-router-dom v7** para el enrutado (compatible React 19).
+- **Cliente API único** con propagación de 401/403 a la sesión.
+- **Metadatos 1:1**: se expusieron en la respuesta admin (`AdminPostResponse`) sin alterar la
+  serialización pública de `Post`.
+- **Sync de términos** en transacción atómica; errores propagados.
+- **Contraseñas de post**: el campo se retiró del editor (fuera del alcance del spec); la
+  gestión real se difiere.
+- **Settings**: secretos enmascarados por contrato de máscara exacta; `Collapse` por categoría
+  (los `Tabs` de AntD no montan paneles inactivos en jsdom).
+
+## Follow-ups (no bloqueantes)
+
+- **Envío real de correo**: hoy `mail.*` solo se configura y el botón «Probar» verifica auth
+  (`GET /api/whoami`); el envío vía `POST {mail.api_url}/api/messages` (apimail) queda pendiente.
+- **Integraciones reales**: implementadas (`settings-integrations`, issue #17): los seis
+  endpoints `/settings/test/*` hacen verificación real con timeout y resuelven secretos
+  enmascarados desde la BD (`resolve_secret`).
+- **Contraseñas de post**: hash + preservar-en-ausencia en backend (hoy `password_hash` se
+  persiste tal cual y el UPDATE lo sobreescribiría). UI ya bloquea `visibility=password`.
+- **Heurística numérica** de settings por sufijo (`*.port`, `*_per_page`): preferir metadato de
+  tipo desde backend al añadir nuevos numéricos.
+- **Búsqueda**: test combinado (tipo+estado) y happy-path HTTP con filtro válido; normalizar el
+  eco de `limit`/`offset` en `/api/admin/search` como hace `list_posts`.
+- **Editor**: `PostEditor.tsx` (~700 líneas, ~30 `useState`) → extraer `PodcastFields`/
+  `SoftwareFields` y/o migrar a Ant `Form`.
+- **Listado**: `defaultValue` del input de búsqueda no se resincroniza con la URL en
+  back/forward.
+- **Rendimiento**: `lazy()` por ruta (chunk único > 500 kB, preexistente).

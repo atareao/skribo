@@ -7,6 +7,8 @@ Cargo.lock.orig
 /admin-ui/node_modules
 /admin-ui/dist
 /admin-ui/.vite
+/admin-ui/vite.config.js
+/admin-ui/vite.config.d.ts
 
 # Entorno / datos locales
 .env

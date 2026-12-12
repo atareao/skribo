@@ -1,0 +1,16 @@
+//! Skribo - CMS monousuario, binario único en Rust, despliegue inmutable.
+
+pub mod api;
+pub mod config;
+pub mod content;
+pub mod db;
+pub mod error;
+pub mod import;
+pub mod integrations;
+pub mod markdown;
+pub mod mcp;
+pub mod media;
+pub mod migrate;
+pub mod notifications;
+pub mod public;
+pub mod web;

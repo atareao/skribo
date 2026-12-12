@@ -1,0 +1,94 @@
+[package]
+name = "skribo"
+version = "0.1.0"
+edition = "2021"
+description = "CMS monousuario, binario único en Rust, despliegue inmutable"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/atareao/skribo"
+
+[features]
+# Servidor MCP (Model Context Protocol). Opt-in y por defecto OFF: sin esta
+# feature el crate no compila `rmcp`/`schemars` ni monta endpoint MCP alguno.
+# Higiene de dependencias (mismo patrón que el proyecto hermano `apimail`):
+# - `rmcp` con `default-features = false` porque su `default` arrastra
+#   `base64 ^0.23` mientras el proyecto usa `base64 0.22` ⇒ dos `base64`.
+# - NO se activa la feature `auth` de `rmcp`: arrastraría `oauth2` y
+#   `reqwest ^0.13` mientras el proyecto usa `reqwest 0.12` ⇒ dos `reqwest`.
+# - SÍ `server`: `ServerHandler`, `ServiceExt` y las macros
+#   (`#[tool_router]`, `#[tool_handler]`, `#[tool]`) viven tras ella.
+mcp = ["dep:rmcp", "dep:schemars"]
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tokio = { version = "1.42", features = ["full", "macros", "rt-multi-thread", "signal"] }
+tokio-util = { version = "0.7", features = ["io"] } # ReaderStream para servir media en streaming
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors", "compression-full", "add-extension", "fs"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "migrate", "chrono", "uuid", "json"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "3.5.1", optional = true, default-features = false, features = [
+    "server",
+    "macros",
+    "schemars",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+schemars = { version = "1.2.2", optional = true, features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+rust-embed = "8"
+minijinja = { version = "2.11.0", features = ["loader", "json"] }
+thiserror = "1.0"
+anyhow = "1.0"
+arc-swap = "1.6"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.11", features = ["serde", "v4", "v7"] }
+comrak = { version = "0.28", features = ["syntect"] }
+syntect = "5.3"
+ammonia = "4.2"
+openidconnect = "4.0"
+ring = "0.17"
+base64 = "0.22"
+rand = { version = "0.9", features = ["os_rng"] }
+cookie = { version = "0.18", features = ["signed"] }
+url = "2.5"
+mime_guess = "2.0"
+once_cell = "1.19"
+parking_lot = "0.12"
+dashmap = "6.1"
+
+
+
+# Media: decodificación de imágenes y generación de miniaturas (avif añade coste de build por el codec)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "avif"] }
+sha2 = "0.10"
+httpdate = "1"
+# Importador WXR (WordPress): parseo XML por streaming
+quick-xml = "0.36"
+# Conversión HTML→Markdown (importador): `htmd` 0.7 (Apache-2.0, sin `unsafe`
+# en su API pública verificada vía Context7/docs.rs; API `htmd::convert`).
+# Elegida frente a `html2md` (GPL-3.0+, incompatible con la licencia del
+# proyecto MIT/Apache-2.0) y `fast_html2md` (0.0.x, API menos estable).
+# La más mantenida/descargada (15M+ descargas, releases vigentes 2026).
+htmd = "0.7"
+
+[dev-dependencies]
+bytes = "1"
+tempfile = "3.10"
+pretty_assertions = "1.4"
+wiremock = "0.5"
+axum-test = "21.1"
+http-body-util = "0.1.5"
+httptest = "0.15"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = true

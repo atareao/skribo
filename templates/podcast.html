@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block content %}
+<article>
+<h1>{{ post.title }}</h1>
+{{ post.content_html | safe }}
+{% if podcast %}
+<p class="podcast-meta">
+Audio: <a href="{{ podcast.audio_url }}">{{ podcast.audio_url }}</a>
+{% if podcast.episode_number is defined and podcast.episode_number is not none %} · Episodio {{ podcast.episode_number }}{% endif %}
+{% if podcast.season_number is defined and podcast.season_number is not none %} · Temporada {{ podcast.season_number }}{% endif %}
+</p>
+<audio controls src="{{ podcast.audio_url }}"></audio>
+{% endif %}
+</article>
+{% endblock %}

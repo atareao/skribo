@@ -1,0 +1,164 @@
+//! Handlers CRUD admin para posts.
+
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use std::sync::Arc;
+
+use crate::content::{self, AdminPostResponse, ListPostsQuery, NewPost, PostStatus, PostType};
+use crate::error::{AppError, AppResult};
+use crate::web::AppState;
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ListParams {
+    pub post_type: Option<String>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+pub async fn list_posts(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> AppResult<impl IntoResponse> {
+    let post_type = match params.post_type.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostType>()
+                .map_err(|_| AppError::Validation(format!("post_type inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let status = match params.status.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostStatus>()
+                .map_err(|_| AppError::Validation(format!("status inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    // Paginación efectiva: limit <= 0 → default 20; offset negativo → 0.
+    // La respuesta ecoa estos valores efectivos (no los solicitados anómalos).
+    let q = ListPostsQuery {
+        post_type,
+        status,
+        limit: match params.limit {
+            Some(l) if l > 0 => l,
+            _ => 20,
+        },
+        offset: params.offset.unwrap_or(0).max(0),
+    };
+    let (items, total) = content::list_posts(&state.db.read_pool, &q).await?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": q.limit,
+        "offset": q.offset,
+    })))
+}
+
+/// Valida que `featured_media_id` (si viene) exista en `media_files`.
+async fn validate_featured_media(state: &AppState, payload: &NewPost) -> AppResult<()> {
+    if let Some(media_id) = &payload.featured_media_id {
+        let row = sqlx::query("SELECT 1 as one FROM media_files WHERE id = ?")
+            .bind(media_id)
+            .fetch_optional(&state.db.read_pool)
+            .await?;
+        if row.is_none() {
+            return Err(AppError::Validation(format!(
+                "featured_media_id no existe: {media_id}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub async fn create_post(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<NewPost>,
+) -> AppResult<impl IntoResponse> {
+    validate_featured_media(&state, &payload).await?;
+    let post = content::create_post(&state.db.write_pool, &payload).await?;
+    crate::public::sitemap::invalidate(&state).await;
+    let admin = content::get_admin_post(&state.db.read_pool, &post.id).await?;
+    Ok((StatusCode::CREATED, Json(admin)))
+}
+
+pub async fn get_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    let post: AdminPostResponse = content::get_admin_post(&state.db.read_pool, &id).await?;
+    Ok(Json(post))
+}
+
+pub async fn update_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<NewPost>,
+) -> AppResult<impl IntoResponse> {
+    validate_featured_media(&state, &payload).await?;
+    let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
+    crate::public::sitemap::invalidate(&state).await;
+    let admin = content::get_admin_post(&state.db.read_pool, &post.id).await?;
+    Ok(Json(admin))
+}
+
+pub async fn delete_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    content::delete_post(&state.db.write_pool, &id).await?;
+    crate::public::sitemap::invalidate(&state).await;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct SearchParams {
+    pub q: Option<String>,
+    pub post_type: Option<String>,
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+pub async fn search_posts(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> AppResult<impl IntoResponse> {
+    let q = params.q.unwrap_or_default();
+    let q = q.trim().to_string();
+    if q.is_empty() {
+        return Err(AppError::Validation("q es requerido".to_string()));
+    }
+    let post_type = match params.post_type.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostType>()
+                .map_err(|_| AppError::Validation(format!("post_type inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let status = match params.status.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostStatus>()
+                .map_err(|_| AppError::Validation(format!("status inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let query = crate::content::SearchPostsQuery {
+        query: q,
+        limit: params.limit.unwrap_or(20),
+        offset: params.offset.unwrap_or(0),
+        post_type,
+        status,
+    };
+    let (items, total) = crate::content::search_posts(&state.db.read_pool, &query).await?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": query.limit,
+        "offset": query.offset,
+    })))
+}
