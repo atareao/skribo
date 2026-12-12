@@ -151,6 +151,8 @@ pub struct Post {
     pub tutorial_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub featured_media_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
     pub chapter_order: i64,
 }
 

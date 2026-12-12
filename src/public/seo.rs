@@ -326,6 +326,7 @@ mod tests {
             updated_at: "2026-01-01 00:00:00".into(),
             tutorial_id: None,
             featured_media_id: None,
+            external_id: None,
             chapter_order: 0,
         }
     }
