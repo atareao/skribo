@@ -24,7 +24,8 @@ Frontend (`admin-ui/src/`):
 - `pages/Posts.tsx` — listado: filtros `post_type`/`status`, búsqueda, paginación.
 - `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar,
   previsualización Markdown, metadatos 1:1 y términos.
-- `pages/Settings.tsx` — formulario por categorías, secretos enmascarados, botones «Probar».
+- `pages/Settings.tsx` — formulario con **pestañas verticales** por categoría (orden alfabético), etiquetas amigables + tooltips, secretos enmascarados y botones «Probar».
+- `settings/catalog.ts` — catálogo frontend de categorías y campos (etiqueta amigable + tooltip), con fallback a la clave.
 - `pages/Media.tsx` — biblioteca de medios: subida drag & drop, rejilla, editar alt/caption, borrar, copiar URL.
 - `components/MediaPicker.tsx` — selector de medios (modal) reutilizado por el editor.
 - `types/content.ts` — tipos de dominio (`Post`, `NewPost`, `SettingValue`, etc.).
@@ -78,6 +79,7 @@ el manejo de 401/403 (logout automático) y errores.
 ### Settings
 - `GET /api/admin/settings` → `{categories: {"<cat>": [SettingValue]}}`. `SettingValue`:
   `{key, value?, is_secret, category, description?, has_value?, masked?}`.
+- **Organización**: pestañas **verticales** (`Tabs`) por categoría, ordenadas alfabéticamente por su nombre legible; por debajo de 768px pasan a horizontales desplazables. Dentro de cada categoría los campos se ordenan por su etiqueta amigable, que se muestra en lugar de la clave técnica (con **fallback** a la clave). Cada campo lleva un icono de ayuda con **tooltip** explicativo cuando está catalogado.
 - **Secretos**: nunca se devuelve ni se muestra el valor real. Con valor → `{has_value:true,
   masked:"••••••••••••"}`; sin valor → `{has_value:false}`. Al guardar (`PUT`), un secreto
   no tocado se envía con la máscara literal y el backend lo ignora (conserva el valor previo);
@@ -129,9 +131,8 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 - **Sync de términos** en transacción atómica; errores propagados.
 - **Contraseñas de post**: el campo se retiró del editor (fuera del alcance del spec); la
   gestión real se difiere.
-- **Settings**: secretos enmascarados por contrato de máscara exacta; `Collapse` por categoría
+- **Settings**: secretos enmascarados por contrato de máscara exacta. El `Collapse` por categoría se sustituyó por **`Tabs` verticales** con catálogo frontend de etiquetas/tooltips (fallback a la clave).
 - **Tema**: tokens de marca teal en módulo único (`theme/tokens.ts`) + `ConfigProvider theme`; **oscuro por defecto**, con preferencia persistida en `localStorage`.
-  (los `Tabs` de AntD no montan paneles inactivos en jsdom).
 
 ## Follow-ups (no bloqueantes)
 
