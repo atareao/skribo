@@ -8,7 +8,7 @@ Completar el CMS Rust skribo (binario único, sucesor de WordPress preservando U
   - **cap. 1 `settings-integrations`** (issue #17, PR #18): integraciones HTTP; correo vía apimail.
   - **cap. 2 `mcp-native`** (issue #22, PR #23): MCP nativo con `rmcp`; HTTP `/mcp` + `skribo mcp-stdio`.
   - **cap. 3 `media-library`** (issue #25, PR #26): media, miniaturas, dedup sha256, imagen destacada.
-- Hecho en esta sesión (**cap. 4 `wp-migrator`**, rama `feature/wp-migrator`, PR pendiente a `development`):
+- Hecho en esta sesión (**cap. 4 `wp-migrator`**, rama `feature/wp-migrator`, PR #29 a `development`):
   - Issue #28; change OpenSpec `wp-migrator` (archivado en `openspec/changes/archive/2026-12-12-wp-migrator/`); spec consolidada en `openspec/specs/wordpress-migrator/spec.md` (9 requisitos); plan `plans/PLAN-009.md`; doc `docs/wordpress-migrator.md`.
   - Subcomando `skribo import wordpress` (`--input`, `--media-dir`, `--map`, `--dry-run`); parser WXR (`quick-xml`), conversión HTML→Markdown (`htmd`) + pipeline propio, idempotencia por `posts.external_id`, medios con dedup sha256 + imagen destacada, términos + `post_terms`, redirects 301, reporte.
   - Auditoría `@rust-reviewer`: APROBADO CON CAMBIOS → hallazgos 1-7 resueltos (`d8200b9`, `5d24d83`).
@@ -17,7 +17,7 @@ Completar el CMS Rust skribo (binario único, sucesor de WordPress preservando U
 - Working tree: limpio
 
 ## Pendiente
-Abrir el **PR de `feature/wp-migrator` a `development`** (revisar CI y mergear). Con eso se cierra la Fase 5.
+## Pendiente\nRevisar y mergear el **PR #29** (`feature/wp-migrator` → `development`): https://github.com/atareao/skribo/pull/29. Con eso se cierra la Fase 5.
 
 ## Punto de partida
 ```bash
