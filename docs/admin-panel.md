@@ -173,7 +173,4 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 - **Listado**: `defaultValue` del input de búsqueda no se resincroniza con la URL en
   back/forward.
 - **Rendimiento**: `lazy()` por ruta (chunk único > 500 kB, preexistente).
-- **`PageHeader`**: encabezado compartido con rems *hardcoded* (`marginBottom: '1.5rem'` y gaps) →
-  alinear a tokens del tema en una pasada de consistencia (afecta a todo el panel; detectado en la
-  auditoría de #51).
 
