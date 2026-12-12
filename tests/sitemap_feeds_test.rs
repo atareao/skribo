@@ -62,6 +62,7 @@ async fn create_test_server() -> (TestServer, Arc<TempDir>, Database) {
 
 fn mk_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
     NewPost {
+        featured_media_id: None,
         slug: slug.to_string(),
         post_type,
         title: title.to_string(),

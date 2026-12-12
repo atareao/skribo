@@ -16,6 +16,7 @@ use tempfile::TempDir;
 
 fn new_post(slug: &str, title: &str, content_md: &str) -> NewPost {
     NewPost {
+        featured_media_id: None,
         slug: slug.to_string(),
         post_type: PostType::Post,
         title: title.to_string(),
@@ -58,6 +59,7 @@ fn new_post_typed(
     status: PostStatus,
 ) -> NewPost {
     NewPost {
+        featured_media_id: None,
         post_type,
         status,
         ..new_post(slug, title, content_md)

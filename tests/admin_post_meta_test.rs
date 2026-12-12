@@ -17,6 +17,7 @@ async fn setup_db() -> (TempDir, Database) {
 
 fn base_post(slug: &str) -> NewPost {
     NewPost {
+        featured_media_id: None,
         slug: slug.to_string(),
         post_type: PostType::Post,
         title: "Titulo".to_string(),

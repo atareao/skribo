@@ -82,12 +82,13 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
         tutorial_id: row.try_get("tutorial_id").ok().flatten(),
+        featured_media_id: row.try_get("featured_media_id").ok().flatten(),
         chapter_order: row.try_get("chapter_order").unwrap_or(0),
     }
 }
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, chapter_order";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.chapter_order";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order";
 
 /// Valida las reglas de negocio previas a persistir (slug ya normalizado).
 fn validate_new_post_fields(input: &NewPost, normalized_slug: &str) -> AppResult<()> {
@@ -145,8 +146,8 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     };
 
     let result = sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, chapter_order) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -162,6 +163,7 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     .bind(&now)
     .bind(&now)
     .bind(&input.tutorial_id)
+    .bind(&input.featured_media_id)
     .bind(input.chapter_order)
     .execute(pool)
     .await;
@@ -318,7 +320,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     };
 
     let result = sqlx::query(
-        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, chapter_order = ? WHERE id = ?",
+        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, featured_media_id = ?, chapter_order = ? WHERE id = ?",
     )
     .bind(&slug)
     .bind(input.post_type.as_str())
@@ -332,6 +334,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     .bind(&published_at)
     .bind(&now)
     .bind(&input.tutorial_id)
+    .bind(&input.featured_media_id)
     .bind(input.chapter_order)
     .bind(id)
     .execute(pool)
@@ -643,11 +646,24 @@ pub async fn get_admin_post(pool: &SqlitePool, id: &str) -> AppResult<AdminPostR
     let podcast = get_podcast_meta(pool, id).await?;
     let software = get_software_meta(pool, id).await?;
     let term_slugs = get_term_slugs(pool, id).await?;
+    let featured_image_url = match &post.featured_media_id {
+        Some(media_id) => {
+            let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
+                .bind(media_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(AppError::Database)?;
+            row.and_then(|r| r.try_get::<String, _>("filename").ok())
+                .map(|filename| format!("/media/{filename}"))
+        }
+        None => None,
+    };
 
     Ok(AdminPostResponse {
         post,
         podcast,
         software,
+        featured_image_url,
         term_slugs,
     })
 }

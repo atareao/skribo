@@ -47,6 +47,8 @@ pub struct MediaVariant {
     pub width: u32,
     pub height: u32,
     pub path: String,
+    #[serde(default)]
+    pub url: String,
     pub size_bytes: u64,
 }
 
@@ -77,7 +79,13 @@ impl MediaFileResponse {
 
 impl MediaFile {
     pub fn into_response(self) -> MediaFileResponse {
-        let variants: Vec<MediaVariant> = serde_json::from_str(&self.variants).unwrap_or_default();
+        let mut variants: Vec<MediaVariant> =
+            serde_json::from_str(&self.variants).unwrap_or_default();
+        for v in &mut variants {
+            if v.url.is_empty() {
+                v.url = format!("/media/{}", v.path);
+            }
+        }
         let url = format!("/media/{}", self.filename);
         MediaFileResponse {
             id: self.id,
@@ -309,6 +317,7 @@ pub async fn store_media(
             variants.push(MediaVariant {
                 width: vw,
                 height: vh,
+                url: format!("/media/{}", vrel),
                 path: vrel,
                 size_bytes: vsize,
             });
@@ -394,6 +403,100 @@ fn chrono_now_parts() -> (i32, u32) {
     let year = if m <= 2 { y + 1 } else { y };
     let _ = d;
     (year as i32, m as u32)
+}
+
+const MEDIA_COLUMNS: &str = "id, filename, original_name, mime_type, size_bytes, width, height, alt_text, caption, post_id, sha256, variants, created_at, updated_at";
+
+/// Obtiene un media por id; `404` estable si no existe.
+pub async fn get_media_file(db: &Database, id: &str) -> AppResult<MediaFile> {
+    let sql = format!("SELECT {MEDIA_COLUMNS} FROM media_files WHERE id = ?");
+    let row = sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(&db.read_pool)
+        .await?;
+    match row {
+        Some(r) => Ok(row_to_media_file(&r)),
+        None => Err(AppError::NotFound(format!("media {id} no encontrado"))),
+    }
+}
+
+/// Lista media paginada (created_at DESC, id DESC). Devuelve (items, total).
+pub async fn list_media_files(
+    db: &Database,
+    limit: i64,
+    offset: i64,
+) -> AppResult<(Vec<MediaFile>, i64)> {
+    let limit = if limit <= 0 { 20 } else { limit };
+    let offset = offset.max(0);
+    let total_row = sqlx::query("SELECT COUNT(*) as c FROM media_files")
+        .fetch_one(&db.read_pool)
+        .await?;
+    let total: i64 = total_row.get("c");
+    let sql = format!(
+        "SELECT {MEDIA_COLUMNS} FROM media_files ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&db.read_pool)
+        .await?;
+    Ok((rows.iter().map(row_to_media_file).collect(), total))
+}
+
+/// Actualiza alt_text/caption y `updated_at`; devuelve la fila actualizada.
+pub async fn update_media_file(
+    db: &Database,
+    id: &str,
+    alt_text: &Option<String>,
+    caption: &Option<String>,
+) -> AppResult<MediaFile> {
+    let result = sqlx::query(
+        "UPDATE media_files SET alt_text = ?, caption = ?, updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(alt_text)
+    .bind(caption)
+    .bind(id)
+    .execute(&db.write_pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("media {id} no encontrado")));
+    }
+    get_media_file(db, id).await
+}
+
+/// Borra el original y todas las variantes del disco (best-effort).
+/// Las rutas se resuelven dentro de `media_dir` (anti-traversal); los
+/// ficheros ya ausentes se ignoran.
+pub fn delete_media_files_on_disk(media_dir: &Path, file: &MediaFile) {
+    let mut rels: Vec<String> = vec![file.filename.clone()];
+    let variants: Vec<MediaVariant> = serde_json::from_str(&file.variants).unwrap_or_default();
+    rels.extend(variants.into_iter().map(|v| v.path));
+    for rel in rels {
+        match resolve_media_path(media_dir, &rel) {
+            Some(path) => {
+                if let Err(e) = fs::remove_file(&path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        tracing::warn!(path = %path.display(), error = %e, "no se pudo borrar fichero de media");
+                    }
+                }
+            }
+            None => {
+                tracing::warn!(rel, "ruta de media no resoluble al borrar; se omite");
+            }
+        }
+    }
+}
+
+/// Borra la fila de un media (la FK deja `featured_media_id` a NULL en posts).
+pub async fn delete_media_row(db: &Database, id: &str) -> AppResult<()> {
+    let result = sqlx::query("DELETE FROM media_files WHERE id = ?")
+        .bind(id)
+        .execute(&db.write_pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("media {id} no encontrado")));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

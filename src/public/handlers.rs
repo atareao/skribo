@@ -244,6 +244,26 @@ async fn render_post_detail(
     };
     let _ = tutorial_slug;
 
+    // Imagen destacada → og:image absoluto (solo tipos genéricos abajo en JSON-LD).
+    let og_image: Option<String> = match &post.featured_media_id {
+        Some(media_id) => {
+            let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
+                .bind(media_id)
+                .fetch_optional(&state.db.read_pool)
+                .await;
+            match row {
+                Ok(Some(r)) => {
+                    use sqlx::Row;
+                    r.try_get::<String, _>("filename").ok().map(|filename| {
+                        seo::absolute_url(&cfg.general.site_url, &format!("/media/{filename}"))
+                    })
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    };
+
     let json_ld = match post.post_type.as_str() {
         "podcast" => seo::json_ld_for_podcast(
             post,
@@ -257,6 +277,7 @@ async fn render_post_detail(
             &cfg.general.site_url,
             &cfg.general.author_name,
             &canonical,
+            og_image.as_deref(),
         ),
     };
 
@@ -269,6 +290,7 @@ async fn render_post_detail(
         "og_type": seo::post_og_type(&post.post_type),
         "og_title": post.title,
         "og_description": description,
+        "og_image": og_image,
         "json_ld": json_ld,
         "post": {
             "title": post.title,

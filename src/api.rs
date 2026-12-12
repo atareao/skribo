@@ -1198,7 +1198,16 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
                 .put(crate::api::posts::update_post)
                 .delete(crate::api::posts::delete_post),
         )
-        .route("/media", post(crate::api::media::upload_media))
+        .route(
+            "/media",
+            get(crate::api::media::list_media).post(crate::api::media::upload_media),
+        )
+        .route(
+            "/media/{id}",
+            get(crate::api::media::get_media)
+                .patch(crate::api::media::update_media)
+                .delete(crate::api::media::delete_media),
+        )
 }
 
 pub fn public_routes() -> Router<Arc<AppState>> {

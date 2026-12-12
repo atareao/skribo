@@ -135,7 +135,13 @@ fn base_doc(
     doc
 }
 
-pub fn json_ld_for_post(post: &Post, site_url: &str, author_name: &str, canonical: &str) -> String {
+pub fn json_ld_for_post(
+    post: &Post,
+    site_url: &str,
+    author_name: &str,
+    canonical: &str,
+    image_url: Option<&str>,
+) -> String {
     let (type_name, name_field, og_type) = match post.post_type.as_str() {
         "post" => ("Article", "headline", "article"),
         "page" => ("WebPage", "name", "website"),
@@ -146,7 +152,7 @@ pub fn json_ld_for_post(post: &Post, site_url: &str, author_name: &str, canonica
         "software" => ("SoftwareApplication", "name", "website"),
         _ => ("WebPage", "name", "website"),
     };
-    let doc = base_doc(
+    let mut doc = base_doc(
         post,
         site_url,
         author_name,
@@ -154,6 +160,9 @@ pub fn json_ld_for_post(post: &Post, site_url: &str, author_name: &str, canonica
         type_name,
         name_field,
     );
+    if let Some(image) = image_url {
+        doc["image"] = Value::String(image.to_string());
+    }
     let _ = og_type;
     json_ld_to_html_string(&doc)
 }
@@ -316,6 +325,7 @@ mod tests {
             created_at: "2026-01-01 00:00:00".into(),
             updated_at: "2026-01-01 00:00:00".into(),
             tutorial_id: None,
+            featured_media_id: None,
             chapter_order: 0,
         }
     }
@@ -336,6 +346,7 @@ mod tests {
             "https://example.com",
             "Lorenzo",
             "https://example.com/post/hola/",
+            None,
         );
         let v: Value = serde_json::from_str(&ld).expect("JSON válido");
         assert_eq!(v["@type"], "Article");
@@ -358,7 +369,13 @@ mod tests {
         ];
         for (pt, expected) in cases {
             let post = sample_post(pt);
-            let ld = json_ld_for_post(&post, "https://example.com", "A", "https://example.com/x/");
+            let ld = json_ld_for_post(
+                &post,
+                "https://example.com",
+                "A",
+                "https://example.com/x/",
+                None,
+            );
             let v: Value = serde_json::from_str(&ld).unwrap();
             assert_eq!(v["@type"], expected, "tipo para {pt}");
         }

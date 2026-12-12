@@ -5,8 +5,8 @@ use sqlx::{Row, SqlitePool};
 use crate::content::models::Post;
 use crate::error::{AppError, AppResult};
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, chapter_order";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.chapter_order";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order";
 
 fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
     Post {
@@ -24,6 +24,7 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
         tutorial_id: row.try_get("tutorial_id").ok().flatten(),
+        featured_media_id: row.try_get("featured_media_id").ok().flatten(),
         chapter_order: row.try_get("chapter_order").unwrap_or(0),
     }
 }
