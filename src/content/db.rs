@@ -147,8 +147,8 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     };
 
     let result = sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -166,6 +166,7 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     .bind(&input.tutorial_id)
     .bind(&input.featured_media_id)
     .bind(input.chapter_order)
+    .bind(&input.external_id)
     .execute(pool)
     .await;
 

@@ -4,6 +4,7 @@
 //! (`WxrItem`) que capas posteriores persistirán en BD.
 
 pub mod content;
+pub mod persist;
 pub mod wxr;
 
 use std::path::PathBuf;

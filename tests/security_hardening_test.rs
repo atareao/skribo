@@ -86,6 +86,7 @@ async fn auth_cookie(server: &mut TestServer) {
 fn base_post(slug: &str, title: &str) -> NewPost {
     NewPost {
         featured_media_id: None,
+        external_id: None,
         slug: slug.to_string(),
         post_type: PostType::Post,
         title: title.to_string(),
