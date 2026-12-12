@@ -150,22 +150,16 @@ async fn test_post_test_umami_returns_json_response() {
 }
 
 #[tokio::test]
-async fn test_post_test_smtp_returns_json_response() {
+async fn test_post_test_mail_returns_json_response() {
     let (server, _dir) = create_test_server().await;
 
     let payload = json!({
-        "host": "smtp.example.com",
-        "port": 587,
-        "username": "user@example.com",
-        "password": "invalid_pass",
-        "from_email": "from@example.com",
-        "from_name": "Test",
-        "use_tls": false,
-        "use_starttls": true
+        "api_url": "http://127.0.0.1:9",
+        "api_key": "invalid_key"
     });
 
     let response = server
-        .post("/api/admin/settings/test/smtp")
+        .post("/api/admin/settings/test/mail")
         .json(&payload)
         .await;
     assert_eq!(response.status_code(), 200);

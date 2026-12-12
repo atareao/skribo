@@ -213,7 +213,7 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
 
     // Primero establece un secreto real via PUT
     let payload1 = json!({
-        "smtp.password": "secreto-real-123"
+        "mail.api_key": "secreto-real-123"
     });
     let response1 = server.put("/api/admin/settings").json(&payload1).await;
     response1.assert_status_ok();
@@ -221,7 +221,7 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
     // Verifica en BD que se guardó
     let db = Database::new(&_dir.path().join("test.db")).await.unwrap();
     let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
-        .bind("smtp.password")
+        .bind("mail.api_key")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();
@@ -230,14 +230,14 @@ async fn test_put_settings_secret_preserved_when_masked_asserts_db() {
 
     // Ahora envía la máscara exacta (12 bullets)
     let payload2 = json!({
-        "smtp.password": "••••••••••••"
+        "mail.api_key": "••••••••••••"
     });
     let response2 = server.put("/api/admin/settings").json(&payload2).await;
     response2.assert_status_ok();
 
     // Verifica en BD que el valor real se conservó (NO se sobrescribió con la máscara)
     let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
-        .bind("smtp.password")
+        .bind("mail.api_key")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();
@@ -329,22 +329,16 @@ async fn test_test_matrix_real_call_structure() {
 }
 
 #[tokio::test]
-async fn test_test_smtp_real_call_structure() {
+async fn test_test_mail_real_call_structure() {
     let (server, _dir) = create_test_server().await;
 
     let payload = json!({
-        "host": "",
-        "port": 0,
-        "username": "",
-        "password": "",
-        "from_email": "invalid",
-        "from_name": "",
-        "use_tls": false,
-        "use_starttls": true
+        "api_url": "",
+        "api_key": ""
     });
 
     let response = server
-        .post("/api/admin/settings/test/smtp")
+        .post("/api/admin/settings/test/mail")
         .json(&payload)
         .await;
     assert_eq!(response.status_code(), 200);

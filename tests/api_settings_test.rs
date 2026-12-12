@@ -72,7 +72,7 @@ async fn test_get_settings_returns_grouped_by_category() {
     assert!(categories.contains_key("mastodon"));
     assert!(categories.contains_key("opengist"));
     assert!(categories.contains_key("umami"));
-    assert!(categories.contains_key("smtp"));
+    assert!(categories.contains_key("mail"));
 }
 
 #[tokio::test]

@@ -42,8 +42,8 @@ pub struct RuntimeConfig {
     pub opengist: OpenGistSettings,
     /// Configuración Umami Analytics
     pub umami: UmamiSettings,
-    /// Configuración SMTP
-    pub smtp: SmtpSettings,
+    /// Configuración de correo vía API apimail
+    pub mail: MailSettings,
 }
 
 // Debug manual para NO filtrar secretos en logs/traces
@@ -58,7 +58,7 @@ impl std::fmt::Debug for RuntimeConfig {
             .field("mastodon", &self.mastodon)
             .field("opengist", &self.opengist)
             .field("umami", &self.umami)
-            .field("smtp", &self.smtp)
+            .field("mail", &self.mail)
             .finish()
     }
 }
@@ -359,48 +359,36 @@ impl std::fmt::Debug for UmamiSettings {
     }
 }
 
-/// Configuración SMTP
+/// Configuración de correo vía API apimail (sin SMTP directo).
 #[derive(Clone, Serialize, Deserialize)]
-pub struct SmtpSettings {
+pub struct MailSettings {
     pub enabled: bool,
-    pub host: String,
-    pub port: u16,
-    pub username: String,
-    pub password: String,
+    pub api_url: String,
+    pub api_key: String,
     pub from_email: String,
     pub from_name: String,
-    pub use_tls: bool,
-    pub use_starttls: bool,
 }
 
-impl Default for SmtpSettings {
+impl Default for MailSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            host: "".to_string(),
-            port: 587,
-            username: "".to_string(),
-            password: "".to_string(),
+            api_url: "".to_string(),
+            api_key: "".to_string(),
             from_email: "".to_string(),
             from_name: "".to_string(),
-            use_tls: false,
-            use_starttls: true,
         }
     }
 }
 
-impl std::fmt::Debug for SmtpSettings {
+impl std::fmt::Debug for MailSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SmtpSettings")
+        f.debug_struct("MailSettings")
             .field("enabled", &self.enabled)
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("username", &self.username)
-            .field("password", &"<REDACTED>")
+            .field("api_url", &self.api_url)
+            .field("api_key", &"<REDACTED>")
             .field("from_email", &self.from_email)
             .field("from_name", &self.from_name)
-            .field("use_tls", &self.use_tls)
-            .field("use_starttls", &self.use_starttls)
             .finish()
     }
 }
@@ -686,19 +674,6 @@ impl SettingsStore {
             }
         };
 
-        let parse_u16_or_default = |key: &str, raw: Option<String>, default: u16| -> u16 {
-            match raw {
-                Some(v) => match v.parse() {
-                    Ok(n) => n,
-                    Err(_) => {
-                        warn!(key, value = %v, default, "u16 inválido en settings, usando default");
-                        default
-                    }
-                },
-                None => default,
-            }
-        };
-
         // General
         config.general.site_title =
             get_raw("general.site_title").unwrap_or_else(|| GeneralSettings::default().site_title);
@@ -793,21 +768,16 @@ impl SettingsStore {
         config.umami.website_id =
             get_raw("umami.website_id").unwrap_or_else(|| UmamiSettings::default().website_id);
 
-        // SMTP
-        config.smtp.enabled = parse_bool_or_default("smtp.enabled", get_raw("smtp.enabled"), false);
-        config.smtp.host = get_raw("smtp.host").unwrap_or_else(|| SmtpSettings::default().host);
-        config.smtp.port = parse_u16_or_default("smtp.port", get_raw("smtp.port"), 587);
-        config.smtp.username =
-            get_raw("smtp.username").unwrap_or_else(|| SmtpSettings::default().username);
-        config.smtp.password =
-            get_raw("smtp.password").unwrap_or_else(|| SmtpSettings::default().password);
-        config.smtp.from_email =
-            get_raw("smtp.from_email").unwrap_or_else(|| SmtpSettings::default().from_email);
-        config.smtp.from_name =
-            get_raw("smtp.from_name").unwrap_or_else(|| SmtpSettings::default().from_name);
-        config.smtp.use_tls = parse_bool_or_default("smtp.use_tls", get_raw("smtp.use_tls"), false);
-        config.smtp.use_starttls =
-            parse_bool_or_default("smtp.use_starttls", get_raw("smtp.use_starttls"), true);
+        // Correo (apimail)
+        config.mail.enabled = parse_bool_or_default("mail.enabled", get_raw("mail.enabled"), false);
+        config.mail.api_url =
+            get_raw("mail.api_url").unwrap_or_else(|| MailSettings::default().api_url);
+        config.mail.api_key =
+            get_raw("mail.api_key").unwrap_or_else(|| MailSettings::default().api_key);
+        config.mail.from_email =
+            get_raw("mail.from_email").unwrap_or_else(|| MailSettings::default().from_email);
+        config.mail.from_name =
+            get_raw("mail.from_name").unwrap_or_else(|| MailSettings::default().from_name);
     }
 }
 
@@ -937,7 +907,7 @@ mod tests {
         assert!(!config.mastodon.enabled);
         assert!(!config.opengist.enabled);
         assert!(!config.umami.enabled);
-        assert!(!config.smtp.enabled);
+        assert!(!config.mail.enabled);
     }
 
     #[tokio::test]

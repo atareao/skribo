@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::info;
 use url::Url;
 
 use crate::config::settings::{SettingValue, MASKED_SECRET};
@@ -83,11 +83,6 @@ fn all_settings_meta() -> Vec<SettingMeta> {
         v.parse::<u32>()
             .map(|_| ())
             .map_err(|_| format!("'{}' no es un entero positivo válido", v))
-    };
-    let validate_u16 = |v: &str| -> Result<(), String> {
-        v.parse::<u16>()
-            .map(|_| ())
-            .map_err(|_| format!("'{}' no es un puerto válido (1-65535)", v))
     };
     let validate_bool = |v: &str| -> Result<(), String> {
         match v {
@@ -339,60 +334,36 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             is_secret: false,
             validator: None,
         },
-        // SMTP
+        // Correo vía API apimail
         SettingMeta {
-            key: "smtp.enabled",
-            category: "smtp",
+            key: "mail.enabled",
+            category: "mail",
             is_secret: false,
             validator: Some(validate_bool),
         },
         SettingMeta {
-            key: "smtp.host",
-            category: "smtp",
+            key: "mail.api_url",
+            category: "mail",
             is_secret: false,
-            validator: None,
+            validator: Some(validate_url),
         },
         SettingMeta {
-            key: "smtp.port",
-            category: "smtp",
-            is_secret: false,
-            validator: Some(validate_u16),
-        },
-        SettingMeta {
-            key: "smtp.username",
-            category: "smtp",
-            is_secret: false,
-            validator: None,
-        },
-        SettingMeta {
-            key: "smtp.password",
-            category: "smtp",
+            key: "mail.api_key",
+            category: "mail",
             is_secret: true,
             validator: None,
         },
         SettingMeta {
-            key: "smtp.from_email",
-            category: "smtp",
+            key: "mail.from_email",
+            category: "mail",
             is_secret: false,
             validator: Some(validate_email),
         },
         SettingMeta {
-            key: "smtp.from_name",
-            category: "smtp",
+            key: "mail.from_name",
+            category: "mail",
             is_secret: false,
             validator: None,
-        },
-        SettingMeta {
-            key: "smtp.use_tls",
-            category: "smtp",
-            is_secret: false,
-            validator: Some(validate_bool),
-        },
-        SettingMeta {
-            key: "smtp.use_starttls",
-            category: "smtp",
-            is_secret: false,
-            validator: Some(validate_bool),
         },
     ]
 }
@@ -503,16 +474,12 @@ fn extract_config_value(
         "umami.script_url" => config.umami.script_url.clone(),
         "umami.website_id" => config.umami.website_id.clone(),
 
-        // SMTP
-        "smtp.enabled" => config.smtp.enabled.to_string(),
-        "smtp.host" => config.smtp.host.clone(),
-        "smtp.port" => config.smtp.port.to_string(),
-        "smtp.username" => config.smtp.username.clone(),
-        "smtp.password" => config.smtp.password.clone(),
-        "smtp.from_email" => config.smtp.from_email.clone(),
-        "smtp.from_name" => config.smtp.from_name.clone(),
-        "smtp.use_tls" => config.smtp.use_tls.to_string(),
-        "smtp.use_starttls" => config.smtp.use_starttls.to_string(),
+        // Correo vía API apimail
+        "mail.enabled" => config.mail.enabled.to_string(),
+        "mail.api_url" => config.mail.api_url.clone(),
+        "mail.api_key" => config.mail.api_key.clone(),
+        "mail.from_email" => config.mail.from_email.clone(),
+        "mail.from_name" => config.mail.from_name.clone(),
 
         _ => String::new(),
     };
@@ -646,8 +613,7 @@ fn http_client_with_timeout(
 
 /// Resuelve un secreto recibido en un payload de test: si es EXACTAMENTE la
 /// máscara (`MASKED_SECRET`), devuelve el valor persistido en la BD según la
-/// clave; en caso contrario devuelve el valor recibido tal cual. Reutilizable
-/// por SMTP (`smtp.password`) cuando se implemente su prueba real.
+/// clave; en caso contrario devuelve el valor recibido tal cual.
 fn resolve_secret(
     config: &crate::config::settings::RuntimeConfig,
     key: &str,
@@ -662,7 +628,7 @@ fn resolve_secret(
         "mastodon.client_secret" => config.mastodon.client_secret.clone(),
         "mastodon.access_token" => config.mastodon.access_token.clone(),
         "opengist.api_token" => config.opengist.api_token.clone(),
-        "smtp.password" => config.smtp.password.clone(),
+        "mail.api_key" => config.mail.api_key.clone(),
         _ => String::new(),
     }
 }
@@ -855,62 +821,42 @@ async fn test_umami(
     }
 }
 
-/// Payload local para test SMTP (evita dead_code en struct sin usar)
+/// Payload para test de correo vía API apimail
 #[derive(Deserialize)]
-struct TestSmtpPayloadLocal {
-    host: String,
-    port: u16,
-    username: String,
-    password: String,
-    from_email: String,
-    #[allow(dead_code)]
-    from_name: String,
-    #[allow(dead_code)]
-    use_tls: bool,
-    #[allow(dead_code)]
-    use_starttls: bool,
+struct TestMailPayload {
+    api_url: String,
+    api_key: String,
 }
 
-/// POST /api/admin/settings/test/smtp - Prueba conexión SMTP REAL con timeout
-async fn test_smtp(
-    State(_state): State<Arc<AppState>>,
-    Json(payload): Json<TestSmtpPayloadLocal>,
-) -> Json<ApiResponse> {
-    // Validación básica de formato
-    if payload.host.is_empty()
-        || payload.port == 0
-        || payload.username.is_empty()
-        || payload.password.is_empty()
-        || payload.from_email.is_empty()
-        || !payload.from_email.contains('@')
+async fn run_test_mail(
+    client: &reqwest::Client,
+    config: &crate::config::settings::RuntimeConfig,
+    payload: &TestMailPayload,
+) -> ApiResponse {
+    if payload.api_url.is_empty()
+        || payload.api_key.is_empty()
+        || !payload.api_url.starts_with("http")
     {
-        return Json(ApiResponse::error(
-            "Credenciales SMTP inválidas o incompletas".to_string(),
-        ));
+        return ApiResponse::error("Credenciales de correo inválidas o incompletas".to_string());
     }
+    let api_key = resolve_secret(config, "mail.api_key", &payload.api_key);
+    if api_key.is_empty() {
+        return ApiResponse::error("Credenciales de correo inválidas o incompletas".to_string());
+    }
+    let url = format!("{}/api/whoami", payload.api_url.trim_end_matches('/'));
+    let result = client.get(&url).bearer_auth(&api_key).send().await;
+    http_test_response("Mail", result).await
+}
 
-    // TODO: Implementar conexión SMTP REAL con timeout (ej. 10s) usando lettre
-    // use lettre::{AsyncSmtpTransport, AsyncTransport, Message};
-    // let creds = Credentials::new(payload.username.clone(), payload.password.clone());
-    // let mailer = AsyncSmtpTransport::<lettre::Tokio1Executor>::relay(&payload.host)
-    //     .unwrap()
-    //     .port(payload.port)
-    //     .credentials(creds)
-    //     .build();
-    // let email = Message::builder()
-    //     .from(format!("{} <{}>", payload.from_name, payload.from_email).parse().unwrap())
-    //     .to(payload.from_email.parse().unwrap())
-    //     .subject("Test SMTP desde Skribo")
-    //     .body("Esta es una prueba de conexión SMTP desde Skribo.".to_string())
-    //     .unwrap();
-    // let result = timeout(Duration::from_secs(10), mailer.send(email)).await;
-
-    // Degradación explícita: por ahora solo validación de formato
-    warn!("test_smtp: conexión real NO implementada (TODO); solo validación de formato");
-    Json(ApiResponse::error(
-        "Test SMTP: validación de formato OK, pero conexión real no implementada (TODO)"
-            .to_string(),
-    ))
+/// POST /api/admin/settings/test/mail - Prueba la API apimail REAL con timeout
+async fn test_mail(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<TestMailPayload>,
+) -> Json<ApiResponse> {
+    match http_client() {
+        Ok(client) => Json(run_test_mail(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test Mail: {e}"))),
+    }
 }
 
 /// Payload para POST /admin/setup (7 claves sin prefijo) - tipado con validación estricta
@@ -1197,7 +1143,7 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/settings/test/mastodon", post(test_mastodon))
         .route("/settings/test/opengist", post(test_opengist))
         .route("/settings/test/umami", post(test_umami))
-        .route("/settings/test/smtp", post(test_smtp))
+        .route("/settings/test/mail", post(test_mail))
         .route("/search", get(crate::api::posts::search_posts))
         .route(
             "/posts",
@@ -1271,10 +1217,10 @@ mod settings_test_integrations_tests {
     #[test]
     fn settings_test_resolve_secret_keeps_non_masked_value() {
         let mut config = RuntimeConfig::default();
-        config.smtp.password = "persisted".to_string();
-        assert_eq!(resolve_secret(&config, "smtp.password", "typed"), "typed");
+        config.mail.api_key = "persisted".to_string();
+        assert_eq!(resolve_secret(&config, "mail.api_key", "typed"), "typed");
         assert_eq!(
-            resolve_secret(&config, "smtp.password", MASKED_SECRET),
+            resolve_secret(&config, "mail.api_key", MASKED_SECRET),
             "persisted"
         );
     }
@@ -1411,5 +1357,68 @@ mod settings_test_integrations_tests {
         )
         .await;
         assert!(!resp.ok);
+    }
+
+    #[tokio::test]
+    async fn settings_test_mail_success_on_2xx() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::ZERO, Some("key-123")).await;
+        let payload = TestMailPayload {
+            api_url: base,
+            api_key: "key-123".to_string(),
+        };
+        let resp = run_test_mail(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(resp.ok, "error: {:?}", resp.error);
+    }
+
+    #[tokio::test]
+    async fn settings_test_mail_http_error_on_401() {
+        let base = spawn_stub_server(StatusCode::UNAUTHORIZED, Duration::ZERO, None).await;
+        let payload = TestMailPayload {
+            api_url: base,
+            api_key: "bad-key".to_string(),
+        };
+        let resp = run_test_mail(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert!(resp.error.expect("error msg").contains("401"));
+    }
+
+    #[tokio::test]
+    async fn settings_test_mail_timeout_is_reported_as_error() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::from_secs(5), None).await;
+        let payload = TestMailPayload {
+            api_url: base,
+            api_key: "key-123".to_string(),
+        };
+        let resp = run_test_mail(
+            &client(Duration::from_millis(100)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert!(resp.error.is_some_and(|e| !e.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn settings_test_mail_masked_api_key_uses_persisted_secret() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::ZERO, Some("persisted-key")).await;
+        let mut config = RuntimeConfig::default();
+        config.mail.api_key = "persisted-key".to_string();
+        let payload = TestMailPayload {
+            api_url: base,
+            api_key: MASKED_SECRET.to_string(),
+        };
+        let resp = run_test_mail(&client(Duration::from_secs(5)), &config, &payload).await;
+        assert!(resp.ok, "error: {:?}", resp.error);
     }
 }
