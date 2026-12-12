@@ -22,6 +22,7 @@ async fn test_reindex_rebuilds_content_html_for_all_posts() {
     db.migrate().await.unwrap();
 
     let input = NewPost {
+        featured_media_id: None,
         slug: "hola".to_string(),
         post_type: PostType::Post,
         title: "Hola".to_string(),

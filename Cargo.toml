@@ -19,8 +19,9 @@ repository = "https://github.com/atareao/skribo"
 mcp = ["dep:rmcp", "dep:schemars"]
 
 [dependencies]
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
 tokio = { version = "1.42", features = ["full", "macros", "rt-multi-thread", "signal"] }
+tokio-util = { version = "0.7", features = ["io"] } # ReaderStream para servir media en streaming
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "compression-full", "add-extension", "fs"] }
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "migrate", "chrono", "uuid", "json"] }
@@ -60,7 +61,14 @@ parking_lot = "0.12"
 dashmap = "6.1"
 
 
+
+# Media: decodificación de imágenes y generación de miniaturas (avif añade coste de build por el codec)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "avif"] }
+sha2 = "0.10"
+httpdate = "1"
+
 [dev-dependencies]
+bytes = "1"
 tempfile = "3.10"
 pretty_assertions = "1.4"
 wiremock = "0.5"

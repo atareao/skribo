@@ -26,6 +26,7 @@ export default function AdminLayout() {
   const menuItems = [
     { key: '/admin', label: 'Dashboard' },
     { key: '/admin/posts', label: 'Posts' },
+    { key: '/admin/media', label: 'Medios' },
     { key: '/admin/settings', label: 'Settings' },
   ];
 

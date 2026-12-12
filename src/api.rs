@@ -20,6 +20,7 @@ use crate::error::AppResult;
 use crate::web::AppState;
 
 pub mod auth;
+pub mod media;
 pub mod posts;
 
 /// Respuesta agrupada por categoría para GET /api/admin/settings
@@ -83,6 +84,17 @@ fn all_settings_meta() -> Vec<SettingMeta> {
         v.parse::<u32>()
             .map(|_| ())
             .map_err(|_| format!("'{}' no es un entero positivo válido", v))
+    };
+    let validate_positive_u32 = |v: &str| -> Result<(), String> {
+        match v.parse::<u32>() {
+            Ok(n) if n > 0 => Ok(()),
+            _ => Err(format!("'{}' debe ser un entero mayor que 0", v)),
+        }
+    };
+    let validate_thumbnail_widths = |v: &str| -> Result<(), String> {
+        crate::media::parse_thumbnail_widths(v)
+            .map(|_| ())
+            .map_err(|e| format!("'{}' no es una lista válida de anchos (>0, CSV): {}", v, e))
     };
     let validate_bool = |v: &str| -> Result<(), String> {
         match v {
@@ -220,6 +232,25 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             category: "mcp",
             is_secret: true,
             validator: None,
+        },
+        // Media
+        SettingMeta {
+            key: "media.max_size_mb",
+            category: "media",
+            is_secret: false,
+            validator: Some(validate_positive_u32),
+        },
+        SettingMeta {
+            key: "media.allowed_mime_types",
+            category: "media",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "media.thumbnail_widths",
+            category: "media",
+            is_secret: false,
+            validator: Some(validate_thumbnail_widths),
         },
         // Matrix
         SettingMeta {
@@ -445,6 +476,11 @@ fn extract_config_value(
         "mcp.transport" => config.mcp.transport.clone(),
         "mcp.http_path" => config.mcp.http_path.clone(),
         "mcp.bearer_token" => config.mcp.bearer_token.clone(),
+
+        // Media
+        "media.max_size_mb" => config.media.max_size_mb.to_string(),
+        "media.allowed_mime_types" => config.media.allowed_mime_types.clone(),
+        "media.thumbnail_widths" => config.media.thumbnail_widths.clone(),
 
         // Matrix
         "matrix.enabled" => config.matrix.enabled.to_string(),
@@ -1172,6 +1208,21 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             get(crate::api::posts::get_post)
                 .put(crate::api::posts::update_post)
                 .delete(crate::api::posts::delete_post),
+        )
+        .route(
+            "/media",
+            // El 2 MiB por defecto de axum bloquearía subidas válidas según
+            // media.max_size_mb; se desactiva SOLO aquí y el handler aplica
+            // su propio límite incremental (413 PayloadTooLarge).
+            get(crate::api::media::list_media)
+                .post(crate::api::media::upload_media)
+                .layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/media/{id}",
+            get(crate::api::media::get_media)
+                .patch(crate::api::media::update_media)
+                .delete(crate::api::media::delete_media),
         )
 }
 

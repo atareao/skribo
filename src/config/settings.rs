@@ -44,6 +44,8 @@ pub struct RuntimeConfig {
     pub umami: UmamiSettings,
     /// Configuración de correo vía API apimail
     pub mail: MailSettings,
+    /// Configuración de medios (subidas)
+    pub media: MediaSettings,
 }
 
 // Debug manual para NO filtrar secretos en logs/traces
@@ -59,6 +61,7 @@ impl std::fmt::Debug for RuntimeConfig {
             .field("opengist", &self.opengist)
             .field("umami", &self.umami)
             .field("mail", &self.mail)
+            .field("media", &self.media)
             .finish()
     }
 }
@@ -206,6 +209,36 @@ impl std::fmt::Debug for McpSettings {
             .field("transport", &self.transport)
             .field("http_path", &self.http_path)
             .field("bearer_token", &"<REDACTED>")
+            .finish()
+    }
+}
+
+/// Configuración de medios (subidas)
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MediaSettings {
+    pub max_size_mb: i64,
+    pub allowed_mime_types: String,
+    pub thumbnail_widths: String,
+}
+
+impl Default for MediaSettings {
+    fn default() -> Self {
+        Self {
+            max_size_mb: 25,
+            allowed_mime_types:
+                "image/jpeg,image/png,image/webp,image/gif,image/avif,audio/mpeg,audio/ogg,application/pdf"
+                    .to_string(),
+            thumbnail_widths: "320,768,1280".to_string(),
+        }
+    }
+}
+
+impl std::fmt::Debug for MediaSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaSettings")
+            .field("max_size_mb", &self.max_size_mb)
+            .field("allowed_mime_types", &self.allowed_mime_types)
+            .field("thumbnail_widths", &self.thumbnail_widths)
             .finish()
     }
 }
@@ -721,6 +754,30 @@ impl SettingsStore {
             get_raw("mcp.http_path").unwrap_or_else(|| McpSettings::default().http_path);
         config.mcp.bearer_token =
             get_raw("mcp.bearer_token").unwrap_or_else(|| McpSettings::default().bearer_token);
+
+        // Media
+        config.media.max_size_mb = match get_raw("media.max_size_mb") {
+            Some(v) => match v.parse::<i64>() {
+                Ok(n) if n > 0 => n,
+                _ => {
+                    warn!(key = "media.max_size_mb", value = %v, default = MediaSettings::default().max_size_mb, "max_size_mb inválido (debe ser > 0) en settings, usando default");
+                    MediaSettings::default().max_size_mb
+                }
+            },
+            None => MediaSettings::default().max_size_mb,
+        };
+        config.media.allowed_mime_types = get_raw("media.allowed_mime_types")
+            .unwrap_or_else(|| MediaSettings::default().allowed_mime_types);
+        config.media.thumbnail_widths = match get_raw("media.thumbnail_widths") {
+            Some(v) => match crate::media::parse_thumbnail_widths(&v) {
+                Ok(_) => v,
+                Err(e) => {
+                    warn!(key = "media.thumbnail_widths", value = %v, error = %e, default = MediaSettings::default().thumbnail_widths, "thumbnail_widths inválido en settings, usando default");
+                    MediaSettings::default().thumbnail_widths
+                }
+            },
+            None => MediaSettings::default().thumbnail_widths,
+        };
 
         // Matrix
         config.matrix.enabled =

@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { buildMediaMarkdown } from '../utils/markdown';
 import PostNew from './PostNew.tsx';
 import PostEdit from './PostEdit.tsx';
-import type { Post } from '../types/content';
+import type { MediaFile, Post } from '../types/content';
 
 function jsonResponse(status: number, body: unknown) {
   return {
@@ -601,3 +602,164 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 });
 
+
+describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
+  const mediaItem: MediaFile = {
+    id: 'm1',
+    filename: '2026/12/foto.png',
+    original_name: 'foto.png',
+    mime_type: 'image/png',
+    size_bytes: 2048,
+    width: 800,
+    height: 600,
+    alt_text: 'Alt previo',
+    caption: null,
+    post_id: null,
+    sha256: 'deadbeef',
+    variants: [
+      { width: 320, height: 240, path: '2026/12/foto-320.webp', url: '/media/2026/12/foto-320.webp', size_bytes: 1000 },
+    ],
+    url: '/media/2026/12/foto.png',
+    created_at: '2026-12-12T10:00:00Z',
+    updated_at: '2026-12-12T10:00:00Z',
+  };
+
+  const mediaList = { items: [mediaItem], total: 1, limit: 8, offset: 0 };
+
+  function makeFetchMock(postResponse: Post = existingPost) {
+    return vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/admin/media')) return jsonResponse(200, mediaList);
+      if (init?.method === 'POST') return jsonResponse(201, postResponse);
+      if (init?.method === 'PUT') return jsonResponse(200, postResponse);
+      return jsonResponse(200, postResponse);
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('inserta una imagen en la posición del cursor desde el selector de medios', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Post con imagen');
+    await user.type(screen.getByLabelText(/slug/i), 'post-con-imagen');
+
+    const content = screen.getByLabelText(/contenido/i) as HTMLTextAreaElement;
+    await user.type(content, 'Hola mundo');
+    content.setSelectionRange(4, 4);
+
+    await user.click(screen.getByRole('button', { name: /insertar imagen/i }));
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /seleccionar foto\.png/i }));
+
+    await waitFor(() => {
+      expect(content).toHaveValue('Hola![Alt previo](/media/2026/12/foto.png) mundo');
+    });
+  });
+
+  it('elige la imagen destacada y envía featured_media_id al guardar', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Post destacado');
+    await user.type(screen.getByLabelText(/slug/i), 'post-destacado');
+
+    await user.click(screen.getByRole('button', { name: /seleccionar imagen destacada/i }));
+    await user.click(await screen.findByRole('button', { name: /seleccionar foto\.png/i }));
+
+    expect(
+      await screen.findByRole('img', { name: /imagen destacada seleccionada/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    expect(postCall).toBeDefined();
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.featured_media_id).toBe('m1');
+  });
+
+  it('carga la imagen destacada existente y la conserva al guardar', async () => {
+    const user = userEvent.setup();
+    const postWithFeatured: Post = {
+      ...existingPost,
+      featured_media_id: 'm9',
+      featured_image_url: '/media/2026/12/destacada.png',
+    };
+    const fetchMock = makeFetchMock(postWithFeatured);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+
+    const preview = await screen.findByRole('img', { name: /imagen destacada seleccionada/i });
+    expect(preview).toHaveAttribute('src', '/media/2026/12/destacada.png');
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall).toBeDefined();
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.featured_media_id).toBe('m9');
+  });
+
+  it('permite quitar la imagen destacada y envía featured_media_id nulo', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Post sin destacada');
+    await user.type(screen.getByLabelText(/slug/i), 'post-sin-destacada');
+
+    await user.click(screen.getByRole('button', { name: /seleccionar imagen destacada/i }));
+    await user.click(await screen.findByRole('button', { name: /seleccionar foto\.png/i }));
+    expect(
+      await screen.findByRole('img', { name: /imagen destacada seleccionada/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /quitar imagen destacada/i }));
+    expect(screen.queryByRole('img', { name: /imagen destacada seleccionada/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).toHaveProperty('featured_media_id', null);
+  });
+});
+
+describe('buildMediaMarkdown (F1: inserción Markdown saneada)', () => {
+  it('sanea un alt/nombre problemático con corchetes y paréntesis', () => {
+    const md = buildMediaMarkdown('foto (1) [ver].png', '/media/2026/12/foto (1).png');
+    expect(md).toBe('![foto (1) ver.png](/media/2026/12/foto%20%281%29.png)');
+  });
+
+  it('colapsa saltos de línea a espacios en el alt', () => {
+    const md = buildMediaMarkdown('línea uno\nlínea dos\r\ntres', '/media/x.png');
+    expect(md).toBe('![línea uno línea dos tres](/media/x.png)');
+  });
+
+  it('limita la longitud del alt a 200 caracteres', () => {
+    const md = buildMediaMarkdown('a'.repeat(300), '/media/x.png');
+    const alt = md.slice(2, md.indexOf(']'));
+    expect(alt.length).toBeLessThanOrEqual(200);
+    expect(md).toContain('](/media/x.png)');
+  });
+
+  it('codifica los paréntesis de la URL para no romper la etiqueta', () => {
+    expect(buildMediaMarkdown('alt', '/media/a(1).png')).toBe('![alt](/media/a%281%29.png)');
+  });
+});

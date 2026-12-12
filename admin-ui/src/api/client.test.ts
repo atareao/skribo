@@ -254,3 +254,67 @@ describe('apiSend', () => {
     }
   });
 });
+
+describe('uploadMedia', () => {
+  it('usa FormData y no fija Content-Type manualmente', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 201,
+        json: () => Promise.resolve({ id: 'm1' }),
+      } as Response),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { uploadMedia } = await import('./client');
+    const file = new File(['contenido'], 'foto.png', { type: 'image/png' });
+    await uploadMedia(file);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = (fetchMock.mock.calls[0] as unknown as [unknown, RequestInit] | undefined)?.[1];
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBeInstanceOf(FormData);
+    const form = init?.body as FormData;
+    expect(form.get('file')).toBeInstanceOf(File);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    expect(Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')).toBe(false);
+  });
+
+  it('lanza ApiErrorClass 413 con el mensaje del servidor', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 413,
+        statusText: 'Payload Too Large',
+        text: () => Promise.resolve(JSON.stringify({ error: 'Fichero demasiado grande' })),
+        json: () => Promise.resolve({ error: 'Fichero demasiado grande' }),
+      } as Response),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { uploadMedia } = await import('./client');
+    const file = new File(['x'], 'grande.png', { type: 'image/png' });
+    await expect(uploadMedia(file)).rejects.toMatchObject({ status: 413 });
+  });
+});
+
+describe('deleteMedia', () => {
+  it('maneja 204 sin lanzar y usa DELETE', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 204,
+        json: () => Promise.resolve({}),
+      } as Response),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { deleteMedia } = await import('./client');
+    await expect(deleteMedia('id-1')).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(call[0]).toContain('/api/admin/media/id-1');
+    expect(call[1].method).toBe('DELETE');
+  });
+});

@@ -47,6 +47,7 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/series/{slug}/", get(series_detail))
         .route("/search/", get(search_page))
         .route("/static/{*path}", get(serve_static))
+        .route("/media/{*path}", get(serve_media))
 }
 
 fn per_page(state: &AppState) -> i64 {
@@ -243,6 +244,26 @@ async fn render_post_detail(
     };
     let _ = tutorial_slug;
 
+    // Imagen destacada → og:image absoluto (solo tipos genéricos abajo en JSON-LD).
+    let og_image: Option<String> = match &post.featured_media_id {
+        Some(media_id) => {
+            let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
+                .bind(media_id)
+                .fetch_optional(&state.db.read_pool)
+                .await;
+            match row {
+                Ok(Some(r)) => {
+                    use sqlx::Row;
+                    r.try_get::<String, _>("filename").ok().map(|filename| {
+                        seo::absolute_url(&cfg.general.site_url, &format!("/media/{filename}"))
+                    })
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    };
+
     let json_ld = match post.post_type.as_str() {
         "podcast" => seo::json_ld_for_podcast(
             post,
@@ -256,6 +277,7 @@ async fn render_post_detail(
             &cfg.general.site_url,
             &cfg.general.author_name,
             &canonical,
+            og_image.as_deref(),
         ),
     };
 
@@ -268,6 +290,7 @@ async fn render_post_detail(
         "og_type": seo::post_og_type(&post.post_type),
         "og_title": post.title,
         "og_description": description,
+        "og_image": og_image,
         "json_ld": json_ld,
         "post": {
             "title": post.title,
@@ -690,4 +713,94 @@ pub async fn serve_static(Path(path): Path<String>) -> Response {
         }
         None => (StatusCode::NOT_FOUND, "No encontrado").into_response(),
     }
+}
+
+// ── Media subida (disco) ────────────────────────────────────────────────────
+// Hand-rolled (no ServeDir): necesitamos control exacto de traversal, 404,
+// Content-Type por extensión y cabeceras de caché/ETag/304.
+pub async fn serve_media(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<String>,
+) -> Response {
+    let Some(full) = crate::media::resolve_media_path(&state.config.media_dir, &path) else {
+        return (StatusCode::NOT_FOUND, "No encontrado").into_response();
+    };
+    let meta = match tokio::fs::metadata(&full).await {
+        Ok(m) if m.is_file() => m,
+        _ => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
+    };
+    let ct = mime_guess::from_path(&full)
+        .first_or_octet_stream()
+        .to_string();
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let etag = {
+        let secs = mtime
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("\"{:x}-{:x}\"", len, secs)
+    };
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if inm.trim() == etag {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(header::CONTENT_DISPOSITION, "inline")
+                .body(axum::body::Body::empty())
+                .unwrap();
+        }
+    }
+    if let Some(ims) = headers
+        .get(header::IF_MODIFIED_SINCE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let (Some(mtime), Ok(since)) = (mtime, httpdate::parse_http_date(ims)) {
+            // Comparación a resolución de segundo (HTTP-date no tiene subsegundos).
+            let msecs = mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let ssecs = since
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if msecs <= ssecs {
+                return Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(header::ETAG, &etag)
+                    .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                    .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                    .header(header::CONTENT_DISPOSITION, "inline")
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+            }
+        }
+    }
+    // Streaming: no cargar el fichero entero en memoria.
+    let file = match tokio::fs::File::open(&full).await {
+        Ok(f) => f,
+        Err(_) => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
+    };
+    let stream = tokio_util::io::ReaderStream::new(file);
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, ct)
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(header::ETAG, &etag)
+        .header(header::CONTENT_LENGTH, len.to_string())
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_DISPOSITION, "inline");
+    if let Some(mtime) = mtime {
+        builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(mtime));
+    }
+    builder
+        .body(axum::body::Body::from_stream(stream))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }

@@ -346,3 +346,54 @@ async fn test_test_mail_real_call_structure() {
     assert_eq!(json["ok"], false);
     assert!(json["error"].is_string());
 }
+
+#[tokio::test]
+async fn settings_media_rejects_zero_max_and_garbage_thumbnail_widths() {
+    let (server, _dir) = create_test_server().await;
+
+    // max_size_mb = 0  -> 400, not persisted
+    let r = server
+        .put("/api/admin/settings")
+        .json(&serde_json::json!({"media.max_size_mb": "0"}))
+        .await;
+    r.assert_status(axum::http::StatusCode::BAD_REQUEST);
+
+    // thumbnail_widths = "abc,-1,0" -> 400
+    let r = server
+        .put("/api/admin/settings")
+        .json(&serde_json::json!({"media.thumbnail_widths": "abc,-1,0"}))
+        .await;
+    r.assert_status(axum::http::StatusCode::BAD_REQUEST);
+
+    // verify values unchanged (still defaults)
+    let r = server.get("/api/admin/settings").await;
+    r.assert_status_ok();
+    let body: serde_json::Value = r.json();
+    let media = &body["categories"]["media"];
+    let get_val = |k: &str| -> String {
+        media
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == k)
+            .and_then(|s| s["value"].as_str().map(|v| v.to_string()))
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        get_val("media.max_size_mb"),
+        "25",
+        "must not persist 0: {body}"
+    );
+    assert_eq!(
+        get_val("media.thumbnail_widths"),
+        "320,768,1280",
+        "must not persist garbage: {body}"
+    );
+
+    // valid values still accepted
+    let r = server
+        .put("/api/admin/settings")
+        .json(&serde_json::json!({"media.max_size_mb": "7"}))
+        .await;
+    r.assert_status_ok();
+}

@@ -244,6 +244,7 @@ mod enabled {
             };
             let visibility = parse_visibility(self.visibility)?;
             Ok(NewPost {
+                featured_media_id: None,
                 slug: self.slug,
                 post_type,
                 title: self.title,

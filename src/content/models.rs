@@ -149,6 +149,8 @@ pub struct Post {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tutorial_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub featured_media_id: Option<String>,
     pub chapter_order: i64,
 }
 
@@ -172,6 +174,8 @@ pub struct NewPost {
     pub chapter_order: i64,
     #[serde(default)]
     pub password_hash: Option<String>,
+    #[serde(default)]
+    pub featured_media_id: Option<String>,
 
     // ── Metadatos 1:1 (opcionales en este alcance; se persisten si vienen) ──
     #[serde(default)]
@@ -234,6 +238,8 @@ pub struct AdminPostResponse {
     pub podcast: Option<PodcastMeta>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub software: Option<SoftwareMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub featured_image_url: Option<String>,
     pub term_slugs: Vec<String>,
 }
 /// Filtros de búsqueda full-text.

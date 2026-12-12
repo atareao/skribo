@@ -16,7 +16,7 @@ el Setup Wizard (Grupo 2). Hoy las rutas admin existen sin middleware de auth.
 
 | Fichero | Rol |
 |---|---|
-| `src/config/settings.rs` | `RuntimeConfig` + 9 structs por categoría, `SettingsStore` (`ArcSwap`, `load`/`reload`/`get`, `set_key`, `set_many` transaccional), `SettingValue` (contrato de máscara), `MASKED_SECRET`, `populate_config()`, tests unitarios |
+| `src/config/settings.rs` | `RuntimeConfig` + 10 structs por categoría, `SettingsStore` (`ArcSwap`, `load`/`reload`/`get`, `set_key`, `set_many` transaccional), `SettingValue` (contrato de máscara), `MASKED_SECRET`, `populate_config()`, tests unitarios |
 | `src/api.rs` | Handlers `get_settings`/`put_settings`, allowlist `all_settings_meta()` + validadores, endpoints `test/{matrix,valet,mastodon,opengist,umami,mail}`, `admin_routes()` |
 | `src/web.rs` | `AppState { db, config, settings }`; monta `admin_routes()` en `/api/admin` (`nest("/api/admin", …)`) |
 | `src/main.rs` | `serve`: `Database::new` → `migrate()` → `SettingsStore::new(&db)` → router |
@@ -59,7 +59,7 @@ cambia. `set_key()` es la variante unitaria (upsert + reload) usada por tests.
 
 ## Categorías y claves (allowlist)
 
-Fuente única de verdad: `all_settings_meta()` en `src/api.rs` (41 claves).
+Fuente única de verdad: `all_settings_meta()` en `src/api.rs` (44 claves).
 Cada clave es `<categoria>.<campo>`; el cliente no puede inventar claves ni
 falsear `category`/`is_secret`/`description`: se derivan del meta server-side.
 
@@ -74,6 +74,7 @@ falsear `category`/`is_secret`/`description`: se derivan del meta server-side.
 | `opengist` | `enabled`, `instance_url` | `api_token` |
 | `umami` | `enabled`, `script_url`, `website_id` | — |
 | `mail` | `enabled`, `api_url`, `from_email`, `from_name` | `api_key` |
+| `media` | `max_size_mb`, `allowed_mime_types`, `thumbnail_widths` | — |
 
 Total: 9 secretos marcados `is_secret = 1` en BD.
 

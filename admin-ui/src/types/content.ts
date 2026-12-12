@@ -32,6 +32,8 @@ export interface Post {
   updated_at: string;
   tutorial_id?: string | null;
   chapter_order: number;
+  featured_media_id?: string | null;
+  featured_image_url?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -70,6 +72,7 @@ export interface NewPost {
   tutorial_id?: string | null;
   chapter_order?: number;
   password_hash?: string;
+  featured_media_id?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -102,5 +105,38 @@ export interface SettingsResponse {
 export interface SettingsTestResult {
   ok: boolean;
   error?: string;
+}
+
+export interface MediaVariant {
+  width: number;
+  height: number;
+  path: string;
+  url: string;
+  size_bytes: number;
+}
+
+export interface MediaFile {
+  id: string;
+  filename: string;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  alt_text: string | null;
+  caption: string | null;
+  post_id: string | null;
+  sha256?: string | null;
+  variants: MediaVariant[];
+  url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MediaListResponse {
+  items: MediaFile[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 

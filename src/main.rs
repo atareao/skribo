@@ -8,6 +8,7 @@ mod error;
 mod integrations;
 mod markdown;
 mod mcp;
+mod media;
 mod migrate;
 mod notifications;
 mod public;

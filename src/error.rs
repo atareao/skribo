@@ -32,6 +32,9 @@ pub enum AppError {
     #[error("Validación fallida: {0}")]
     Validation(String),
 
+    #[error("Payload demasiado grande: {0}")]
+    PayloadTooLarge(String),
+
     #[error("Conflicto: {0}")]
     Conflict(String),
 
@@ -47,6 +50,7 @@ impl AppError {
             AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::Validation(_) => StatusCode::BAD_REQUEST,
+            AppError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }

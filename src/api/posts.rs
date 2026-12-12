@@ -59,13 +59,31 @@ pub async fn list_posts(
     })))
 }
 
+/// Valida que `featured_media_id` (si viene) exista en `media_files`.
+async fn validate_featured_media(state: &AppState, payload: &NewPost) -> AppResult<()> {
+    if let Some(media_id) = &payload.featured_media_id {
+        let row = sqlx::query("SELECT 1 as one FROM media_files WHERE id = ?")
+            .bind(media_id)
+            .fetch_optional(&state.db.read_pool)
+            .await?;
+        if row.is_none() {
+            return Err(AppError::Validation(format!(
+                "featured_media_id no existe: {media_id}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub async fn create_post(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
+    validate_featured_media(&state, &payload).await?;
     let post = content::create_post(&state.db.write_pool, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;
-    Ok((StatusCode::CREATED, Json(post)))
+    let admin = content::get_admin_post(&state.db.read_pool, &post.id).await?;
+    Ok((StatusCode::CREATED, Json(admin)))
 }
 
 pub async fn get_post(
@@ -81,9 +99,11 @@ pub async fn update_post(
     Path(id): Path<String>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
+    validate_featured_media(&state, &payload).await?;
     let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;
-    Ok(Json(post))
+    let admin = content::get_admin_post(&state.db.read_pool, &post.id).await?;
+    Ok(Json(admin))
 }
 
 pub async fn delete_post(
