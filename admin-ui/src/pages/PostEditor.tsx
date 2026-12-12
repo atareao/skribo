@@ -1,8 +1,11 @@
 import { Alert, Button, Input, InputNumber, Select, Spin, Switch } from 'antd';
-import { useEffect, useMemo, useState, useDeferredValue } from 'react';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
+import MediaPicker from '../components/MediaPicker';
 import type {
+  MediaFile,
   NewPost,
   PodcastMeta,
   Post,
@@ -142,6 +145,12 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [visibility, setVisibility] = useState<Visibility>('public');
   const [tutorialId, setTutorialId] = useState('');
   const [chapterOrder, setChapterOrder] = useState<number>(0);
+  const [featuredMediaId, setFeaturedMediaId] = useState<string | null>(null);
+  const [featuredImageUrl, setFeaturedImageUrl] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerPurpose, setPickerPurpose] = useState<'insert' | 'featured'>('insert');
+  const contentRef = useRef<TextAreaRef | null>(null);
+  const insertCursorRef = useRef<{ start: number; end: number } | null>(null);
 
   // Metadatos 1:1
   const [podcastAudioUrl, setPodcastAudioUrl] = useState('');
@@ -177,6 +186,104 @@ export default function PostEditor({ postId }: PostEditorProps) {
 
   const deferredContent = useDeferredValue(contentMd);
 
+  function getContentTextarea(): HTMLTextAreaElement | null {
+    const fromRef = contentRef.current?.resizableTextArea?.textArea;
+    if (fromRef) return fromRef;
+    const native = contentRef.current?.nativeElement;
+    if (native instanceof HTMLTextAreaElement) return native;
+    const byId = document.getElementById('post-content');
+    return byId instanceof HTMLTextAreaElement ? byId : null;
+  }
+
+  function captureInsertCursor(): void {
+    const ta = getContentTextarea();
+    if (ta && typeof ta.selectionStart === 'number') {
+      insertCursorRef.current = {
+        start: ta.selectionStart,
+        end: typeof ta.selectionEnd === 'number' ? ta.selectionEnd : ta.selectionStart,
+      };
+    }
+  }
+
+  function openInsertPicker(): void {
+    captureInsertCursor();
+    setPickerPurpose('insert');
+    setPickerOpen(true);
+  }
+
+  function openFeaturedPicker(): void {
+    setPickerPurpose('featured');
+    setPickerOpen(true);
+  }
+
+  function closePicker(): void {
+    setPickerOpen(false);
+  }
+
+  function featuredThumbUrl(media: MediaFile): string {
+    if (media.variants.length === 0) return media.url;
+    let smallest = media.variants[0]!;
+    for (const variant of media.variants) {
+      if (variant.width < smallest.width) smallest = variant;
+    }
+    return smallest.url || media.url;
+  }
+
+  function handlePickerSelect(media: MediaFile): void {
+    if (pickerPurpose === 'featured') {
+      setFeaturedMediaId(media.id);
+      setFeaturedImageUrl(featuredThumbUrl(media));
+    } else {
+      const alt = media.alt_text && media.alt_text.trim() ? media.alt_text : media.original_name;
+      const markdown = `![${alt}](${media.url})`;
+      let start = contentMd.length;
+      let end = start;
+      const saved = insertCursorRef.current;
+      if (
+        saved &&
+        saved.start >= 0 &&
+        saved.start <= contentMd.length &&
+        saved.end >= saved.start &&
+        saved.end <= contentMd.length
+      ) {
+        start = saved.start;
+        end = saved.end;
+      } else {
+        const ta = getContentTextarea();
+        if (
+          ta &&
+          typeof ta.selectionStart === 'number' &&
+          typeof ta.selectionEnd === 'number' &&
+          ta.selectionStart <= contentMd.length &&
+          ta.selectionEnd <= contentMd.length
+        ) {
+          start = ta.selectionStart;
+          end = ta.selectionEnd;
+        }
+      }
+      const nextValue = contentMd.slice(0, start) + markdown + contentMd.slice(end);
+      setContentMd(nextValue);
+      const caret = start + markdown.length;
+      const restoreCursor = () => {
+        const ta = getContentTextarea();
+        if (ta) {
+          try {
+            ta.focus();
+            ta.setSelectionRange(caret, caret);
+          } catch {
+            // Sin cursor fiable: el contenido ya quedó insertado.
+          }
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(restoreCursor);
+      } else {
+        setTimeout(restoreCursor, 0);
+      }
+    }
+    setPickerOpen(false);
+  }
+
   useEffect(() => {
     if (!postId) return;
     let cancelled = false;
@@ -192,6 +299,8 @@ export default function PostEditor({ postId }: PostEditorProps) {
         setTitle(post.title ?? '');
         setSummary(post.summary ?? '');
         setContentMd(post.content_md ?? '');
+        setFeaturedMediaId(post.featured_media_id ?? null);
+        setFeaturedImageUrl(post.featured_image_url ?? null);
         setPostStatus(post.status ?? 'draft');
         setVisibility(post.visibility ?? 'public');
         setTutorialId(post.tutorial_id ?? '');
@@ -301,6 +410,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
       title: title.trim(),
       summary: summary.trim() || undefined,
       content_md: contentMd,
+      featured_media_id: featuredMediaId,
       status: postStatus,
       visibility,
       tutorial_id: tutorialId.trim() || undefined,
@@ -654,11 +764,83 @@ export default function PostEditor({ postId }: PostEditorProps) {
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
+          <span>Imagen destacada</span>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.5rem',
+              marginTop: '0.25rem',
+            }}
+          >
+            {featuredImageUrl ? (
+              <>
+                <img
+                  src={featuredImageUrl}
+                  alt="Imagen destacada seleccionada"
+                  style={{
+                    width: 160,
+                    height: 120,
+                    objectFit: 'cover',
+                    display: 'block',
+                    borderRadius: 4,
+                  }}
+                />
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <Button htmlType="button" onClick={openFeaturedPicker}>
+                    Cambiar imagen destacada
+                  </Button>
+                  <Button
+                    htmlType="button"
+                    danger
+                    onClick={() => {
+                      setFeaturedMediaId(null);
+                      setFeaturedImageUrl(null);
+                    }}
+                  >
+                    Quitar imagen destacada
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <Button
+                htmlType="button"
+                onClick={openFeaturedPicker}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                Seleccionar imagen destacada
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div style={{ marginBottom: '1rem' }}>
           <label htmlFor="post-content">Contenido (Markdown)</label>
+          <Button
+            htmlType="button"
+            onClick={openInsertPicker}
+            style={{ marginLeft: '0.5rem' }}
+          >
+            Insertar imagen
+          </Button>
           <Input.TextArea
+            ref={contentRef}
             id="post-content"
             value={contentMd}
             onChange={(e) => setContentMd(e.target.value)}
+            onSelect={(e) => {
+              const target = e.currentTarget;
+              insertCursorRef.current = {
+                start:
+                  typeof target.selectionStart === 'number'
+                    ? target.selectionStart
+                    : target.value.length,
+                end:
+                  typeof target.selectionEnd === 'number'
+                    ? target.selectionEnd
+                    : target.value.length,
+              };
+            }}
             rows={12}
             placeholder="# Escribe en Markdown"
           />
@@ -759,6 +941,13 @@ export default function PostEditor({ postId }: PostEditorProps) {
           </Button>
         </div>
       </form>
+
+      <MediaPicker
+        open={pickerOpen}
+        title={pickerPurpose === 'insert' ? 'Insertar imagen' : 'Seleccionar imagen destacada'}
+        onCancel={closePicker}
+        onSelect={handlePickerSelect}
+      />
     </div>
   );
 }
