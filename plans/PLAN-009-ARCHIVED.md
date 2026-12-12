@@ -3,7 +3,7 @@
 - **Issue:** #28 (https://github.com/atareao/skribo/issues/28)
 - **Change OpenSpec:** archivado en `openspec/changes/archive/2026-12-12-wp-migrator/`; spec consolidada en `openspec/specs/wordpress-migrator/spec.md` (9 requisitos)
 - **Rama:** `feature/wp-migrator`
-- **Estado:** COMPLETADO — pendiente de PR a `development`
+- **Estado:** COMPLETADO y mergeado en `development` (PR #29, merge `4d4fc8b`). Plan archivado.
 - **Docs:** `docs/wordpress-migrator.md`
 
 ## Objetivo
