@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MediaPicker from './MediaPicker';
 import type { MediaFile } from '../types/content';
@@ -78,5 +78,61 @@ describe('MediaPicker', () => {
   it('no carga cuando está cerrado', () => {
     render(<MediaPicker open={false} onCancel={vi.fn()} onSelect={vi.fn()} />);
     expect(mocks.listMedia).not.toHaveBeenCalled();
+  });
+
+  it('carga una sola vez al abrir (sin fetch duplicado)', async () => {
+    render(<MediaPicker open={true} onCancel={vi.fn()} onSelect={vi.fn()} />);
+
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    expect(mocks.listMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('muestra el error cuando falla la carga', async () => {
+    mocks.listMedia.mockRejectedValue(
+      new Error(JSON.stringify({ error: 'boom al cargar medios' })),
+    );
+
+    render(<MediaPicker open={true} onCancel={vi.fn()} onSelect={vi.fn()} />);
+
+    expect(await screen.findByText('boom al cargar medios')).toBeInTheDocument();
+  });
+
+  it('muestra el error cuando falla la subida y no recarga como éxito', async () => {
+    const user = userEvent.setup();
+    mocks.uploadMedia.mockRejectedValue(
+      new Error(JSON.stringify({ error: 'Fichero demasiado grande' })),
+    );
+
+    render(<MediaPicker open={true} onCancel={vi.fn()} onSelect={vi.fn()} />);
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+
+    const input = document.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(
+      input as HTMLInputElement,
+      new File(['contenido'], 'grande.png', { type: 'image/png' }),
+    );
+
+    expect(await screen.findByText('Fichero demasiado grande')).toBeInTheDocument();
+    expect(screen.queryByText(/Fichero subido correctamente/)).not.toBeInTheDocument();
+    expect(mocks.listMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('copia la URL de un medio desde el selector', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<MediaPicker open={true} onCancel={vi.fn()} onSelect={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: /Copiar URL de foto\.png/ }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).toContain('/media/2026/12/foto.png');
   });
 });

@@ -14,6 +14,7 @@ import type {
   SoftwareMeta,
   Visibility,
 } from '../types/content';
+import { buildMediaMarkdown } from '../utils/markdown';
 
 export interface PostEditorProps {
   postId?: string;
@@ -235,7 +236,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
       setFeaturedImageUrl(featuredThumbUrl(media));
     } else {
       const alt = media.alt_text && media.alt_text.trim() ? media.alt_text : media.original_name;
-      const markdown = `![${alt}](${media.url})`;
+      const markdown = buildMediaMarkdown(alt, media.url);
       let start = contentMd.length;
       let end = start;
       const saved = insertCursorRef.current;

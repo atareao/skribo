@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { buildMediaMarkdown } from '../utils/markdown';
 import PostNew from './PostNew.tsx';
 import PostEdit from './PostEdit.tsx';
 import type { MediaFile, Post } from '../types/content';
@@ -737,5 +738,28 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
     const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
     expect(body).toHaveProperty('featured_media_id', null);
+  });
+});
+
+describe('buildMediaMarkdown (F1: inserción Markdown saneada)', () => {
+  it('sanea un alt/nombre problemático con corchetes y paréntesis', () => {
+    const md = buildMediaMarkdown('foto (1) [ver].png', '/media/2026/12/foto (1).png');
+    expect(md).toBe('![foto (1) ver.png](/media/2026/12/foto%20%281%29.png)');
+  });
+
+  it('colapsa saltos de línea a espacios en el alt', () => {
+    const md = buildMediaMarkdown('línea uno\nlínea dos\r\ntres', '/media/x.png');
+    expect(md).toBe('![línea uno línea dos tres](/media/x.png)');
+  });
+
+  it('limita la longitud del alt a 200 caracteres', () => {
+    const md = buildMediaMarkdown('a'.repeat(300), '/media/x.png');
+    const alt = md.slice(2, md.indexOf(']'));
+    expect(alt.length).toBeLessThanOrEqual(200);
+    expect(md).toContain('](/media/x.png)');
+  });
+
+  it('codifica los paréntesis de la URL para no romper la etiqueta', () => {
+    expect(buildMediaMarkdown('alt', '/media/a(1).png')).toBe('![alt](/media/a%281%29.png)');
   });
 });
