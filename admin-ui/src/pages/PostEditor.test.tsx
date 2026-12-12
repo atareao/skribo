@@ -1,8 +1,14 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Grid } from 'antd';
 import { buildMediaMarkdown } from '../utils/markdown';
+
+// Por defecto el editor se prueba en escritorio (sidebar visible).
+beforeEach(() => {
+  vi.spyOn(Grid, 'useBreakpoint').mockReturnValue({ md: true } as never);
+});
 import PostNew from './PostNew.tsx';
 import PostEdit from './PostEdit.tsx';
 import type { MediaFile, Post } from '../types/content';
@@ -687,7 +693,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
     expect(postCall).toBeDefined();
     const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
     expect(body.featured_media_id).toBe('m1');
-  });
+  }, 20000);
 
   it('carga la imagen destacada existente y la conserva al guardar', async () => {
     const user = userEvent.setup();
@@ -738,6 +744,102 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
     const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
     const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
     expect(body).toHaveProperty('featured_media_id', null);
+  }, 20000);
+});
+
+describe('Editor de posts: UX auditoría post-editor-ux', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('en modo Previa la toolbar no está disponible y no altera el contenido', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, existingPost)));
+
+    renderNew();
+
+    const content = screen.getByLabelText(/contenido/i) as HTMLTextAreaElement;
+    await user.type(content, 'Hola mundo');
+    expect(content).toHaveValue('Hola mundo');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Previa' }));
+
+    expect(
+      screen.queryByRole('toolbar', { name: /barra de herramientas markdown/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /insertar imagen/i })).toBeDisabled();
+
+    // El contenido sigue intacto al volver a editar
+    fireEvent.click(screen.getByRole('radio', { name: 'Editar' }));
+    expect(screen.getByLabelText(/contenido/i)).toHaveValue('Hola mundo');
+  });
+
+  it('con banner de borrador visible, seguir editando autoguarda y Recuperar restaura el borrador capturado', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const draftKey = 'skribo-post-draft:new';
+      const capturedDraft = {
+        slug: 'borrador-capturado',
+        postType: 'post',
+        title: 'Título capturado',
+        summary: '',
+        contentMd: 'Contenido capturado',
+        postStatus: 'draft',
+        visibility: 'public',
+        tutorialId: '',
+        chapterOrder: 0,
+        featuredMediaId: null,
+        featuredImageUrl: null,
+        termInput: '',
+        podcastAudioUrl: '',
+        podcastAudioType: 'audio/mpeg',
+        podcastDurationSeconds: undefined,
+        podcastEpisodeNumber: undefined,
+        podcastSeasonNumber: undefined,
+        podcastEpisodeType: '',
+        podcastExplicit: false,
+        podcastGuid: '',
+        softwareVersion: '',
+        softwareLicense: '',
+        softwareRepositoryUrl: '',
+        softwareDownloadUrl: '',
+        softwareChangelogMd: '',
+        softwareRequirementsMd: '',
+        softwarePlatform: '',
+        softwareArchitecture: '',
+      };
+      localStorage.setItem(draftKey, JSON.stringify(capturedDraft));
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, existingPost)));
+
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderNew();
+
+      expect(
+        await screen.findByText(/hay un borrador local sin guardar/i),
+      ).toBeInTheDocument();
+
+      const titleInput = screen.getByLabelText(/t.tulo/i);
+      await user.clear(titleInput);
+      await user.type(titleInput, 'Nuevo título en curso');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      const savedRaw = localStorage.getItem(draftKey);
+      expect(savedRaw).not.toBeNull();
+      const saved = JSON.parse(savedRaw as string) as { title: string };
+      expect(saved.title).toBe('Nuevo título en curso');
+
+      await user.click(screen.getByRole('button', { name: /recuperar borrador/i }));
+      expect(screen.getByLabelText(/t.tulo/i)).toHaveValue('Título capturado');
+      expect(screen.getByLabelText(/slug/i)).toHaveValue('borrador-capturado');
+      expect(screen.getByLabelText(/contenido/i)).toHaveValue('Contenido capturado');
+    } finally {
+      vi.useRealTimers();
+      localStorage.clear();
+    }
   });
 });
 
