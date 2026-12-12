@@ -69,6 +69,11 @@ el manejo de 401/403 (logout automático) y errores.
   breadcrumbs; footer.
 - `PageHeader` común (título + acciones) en las páginas, con estados de vacío/carga consistentes.
 - **Espaciado de campos**: `components/FormField.tsx` centraliza etiqueta + control con separación etiqueta↔control y entre campos tomadas de `theme.useToken()`. `Settings`, el editor y `Media` lo usan; sin colores ni márgenes *hardcodeados*, y el icono de ayuda (accesible por teclado) va **fuera** del `<label>` para no activar el control al clic.
+- **Padding de página y ritmo**: las páginas se apoyan en el padding del `Content` del shell
+  (`AdminLayout`, `1.5rem`) y **no** añaden padding de página propio. La vista de lista de posts
+  (`Posts.tsx`) migró sus separaciones internas (cabecera, filtros, alertas y paginación) a tokens
+  del tema (`theme.useToken()`), como `Media`/`Settings`/`Dashboard`; sin valores sueltos por página
+  (issue #51).
 - **Accesibilidad/responsive**: `aria` (menú, breadcrumb, conmutador con `aria-label` dinámico),
   contraste ligado a tokens de tema, Drawer < 768px / Sider ≥ md.
 
@@ -81,6 +86,10 @@ el manejo de 401/403 (logout automático) y errores.
   El `content_html` lo precompila el backend al guardar (comrak + syntect + ammonia); el
   editor solo envía `content_md`. Errores: 409 → error de campo `slug`, 400 → alerta con el
   mensaje del backend, 404 → «Post no encontrado» con vuelta al listado.
+- **Espaciado de la vista**: la lista no impone padding propio (lo da el shell); cabecera,
+  buscador, filtros, alertas y paginación usan márgenes/gaps por token (`marginLG`/`margin`/
+  `marginXS`). Cubierto por un test que renderiza bajo `ConfigProvider` con tokens sobrescritos
+  y por tanto falla ante píxeles *hardcodeados*.
 - **Metadatos 1:1**: `GET /api/admin/posts/{id}` devuelve `AdminPostResponse`
   (`#[serde(flatten)] Post` + `podcast`/`software`/`term_slugs`). El editor muestra la sección
   condicionada por `post_type` (podcast/software) y pre-rellena en edición. Al actualizar,
@@ -162,3 +171,7 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 - **Listado**: `defaultValue` del input de búsqueda no se resincroniza con la URL en
   back/forward.
 - **Rendimiento**: `lazy()` por ruta (chunk único > 500 kB, preexistente).
+- **`PageHeader`**: encabezado compartido con rems *hardcoded* (`marginBottom: '1.5rem'` y gaps) →
+  alinear a tokens del tema en una pasada de consistencia (afecta a todo el panel; detectado en la
+  auditoría de #51).
+
