@@ -4,19 +4,23 @@
 //! de posts (con términos y redirecciones). Los errores por ítem se registran
 //! en el reporte y no abortan el resto de la importación (tarea 9.3). Con
 //! `dry_run` se analiza sin escribir: la transacción de posts se revierte
-//! (rollback) y no se importan medios.
+//! (rollback), no se copian medios, pero sí se resuelven los adjuntos para
+//! reportar los que se importarían y los ausentes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context};
 
 use crate::db::Database;
 use crate::import::content::convert_wordpress_html;
-use crate::import::media::{self, MediaImportConfig, MediaImportOutcome, MissingMedia};
+use crate::import::media::{
+    self, MediaImportConfig, MediaImportOutcome, MissingMedia, REASON_MEDIA_DIR_NOT_PROVIDED,
+    REASON_NOT_FOUND,
+};
 use crate::import::persist::{persist_post_tx_impl_public, PersistOutcome, SkippedItem};
 use crate::import::wxr::parse_wxr_file;
-use crate::import::{ImportOptions, WxrItem};
+use crate::import::{ImportError, ImportOptions, WxrItem};
 
 /// Tamaño máximo de lote para acotar el working set post-parseo.
 ///
@@ -104,10 +108,15 @@ fn load_custom_map(map_path: Option<&Path>) -> anyhow::Result<HashMap<String, St
     let Some(path) = map_path else {
         return Ok(HashMap::new());
     };
-    let bytes = std::fs::read(path)
-        .with_context(|| format!("no se pudo leer el mapa de tipos {}", path.display()))?;
-    let map: HashMap<String, String> = serde_json::from_slice(&bytes)
-        .with_context(|| format!("mapa de tipos inválido en {}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|source| ImportError::ReadInput {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let map: HashMap<String, String> =
+        serde_json::from_slice(&bytes).map_err(|source| ImportError::InvalidMap {
+            path: path.to_path_buf(),
+            source,
+        })?;
     Ok(map)
 }
 
@@ -158,11 +167,43 @@ where
         ..ImportReport::default()
     };
 
-    // 1) Medios (solo ejecución real): importa adjuntos y construye el mapa
-    //    wp_post_id -> media_file_id para resolver featured_media_id.
+    // 1) Medios: con ejecución real importa adjuntos y construye el mapa
+    //    wp_post_id -> media_file_id para resolver featured_media_id. En
+    //    dry-run solo resuelve (existencia confinada por basename, sin copiar
+    //    ni escribir) y puebla los contadores: presentes contarían como
+    //    importados (los repetidos, reutilizados) y ausentes como avisos.
     let mut attachment_media: HashMap<String, String> = HashMap::new();
-    if !dry_run {
-        if let Some(media_config) = media_config {
+    if let Some(media_config) = media_config {
+        if dry_run {
+            let mut seen: HashSet<String> = HashSet::new();
+            for item in &items {
+                let Some(url) = item
+                    .attachment_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if media::resolve_attachment(&media_config.source_dir, url)
+                    .await
+                    .is_some()
+                {
+                    if seen.insert(url.to_string()) {
+                        report.media_imported += 1;
+                    } else {
+                        report.media_skipped += 1;
+                    }
+                } else {
+                    report.media_missing.push(MissingMedia {
+                        external_id: external_id_for(item),
+                        reference: url.to_string(),
+                        basename: media::basename_from_url(url),
+                        reason: REASON_NOT_FOUND.to_string(),
+                    });
+                }
+            }
+        } else {
             for item in &items {
                 let Some(url) = item
                     .attachment_url
@@ -190,7 +231,7 @@ where
                             external_id: external_id_for(item),
                             reference,
                             basename,
-                            reason: "adjunto no encontrado en media_dir".to_string(),
+                            reason: REASON_NOT_FOUND.to_string(),
                         });
                     }
                     MediaImportOutcome::Failed { reference, reason } => {
@@ -203,24 +244,25 @@ where
                     }
                 }
             }
-        } else {
-            // Sin media_dir: los adjuntos referenciados se reportan como ausentes.
-            for item in &items {
-                let Some(url) = item
-                    .attachment_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                else {
-                    continue;
-                };
-                report.media_missing.push(MissingMedia {
-                    external_id: external_id_for(item),
-                    reference: url.to_string(),
-                    basename: media::basename_from_url(url),
-                    reason: "adjunto no encontrado en media_dir".to_string(),
-                });
-            }
+        }
+    } else {
+        // Sin media_dir: los adjuntos referenciados se reportan ausentes con
+        // el motivo distintivo (también en dry-run).
+        for item in &items {
+            let Some(url) = item
+                .attachment_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            report.media_missing.push(MissingMedia {
+                external_id: external_id_for(item),
+                reference: url.to_string(),
+                basename: media::basename_from_url(url),
+                reason: REASON_MEDIA_DIR_NOT_PROVIDED.to_string(),
+            });
         }
     }
 
@@ -469,6 +511,75 @@ mod tests {
         assert_eq!(count(&fx.db, "terms").await, 0);
         assert_eq!(count(&fx.db, "redirects").await, 0);
         assert_eq!(count(&fx.db, "media_files").await, 0);
+    }
+
+    #[tokio::test]
+    async fn dry_run_con_media_dir_reporta_medios_sin_copiar() {
+        let fx = fx().await;
+        let items = format!(
+            "{}{}",
+            r#"<item><title>foto.png</title><link>https://wp.example/?attachment_id=201</link><wp:post_name>foto</wp:post_name><wp:status>inherit</wp:status><wp:post_type>attachment</wp:post_type><wp:post_id>201</wp:post_id><wp:post_date>2020-03-01 10:00:00</wp:post_date><wp:attachment_url>https://wp.example/wp-content/uploads/foto.png</wp:attachment_url></item>"#,
+            r#"<item><title>no.png</title><link>https://wp.example/?attachment_id=202</link><wp:post_name>no</wp:post_name><wp:status>inherit</wp:status><wp:post_type>attachment</wp:post_type><wp:post_id>202</wp:post_id><wp:post_date>2020-03-01 10:00:00</wp:post_date><wp:attachment_url>https://wp.example/wp-content/uploads/no.png</wp:attachment_url></item>"#
+        );
+        let input = write_wxr(fx.dir.path(), &items);
+        let options = ImportOptions {
+            input,
+            media_dir: Some(fx.uploads.clone()),
+            map: None,
+            dry_run: true,
+        };
+
+        let report = run_import(&fx.db, &options, &fx.target)
+            .await
+            .expect("dry-run");
+
+        assert!(report.dry_run);
+        assert_eq!(report.media_imported, 1, "se resolvería 1 adjunto presente");
+        assert_eq!(report.media_missing.len(), 1, "1 adjunto ausente reportado");
+        assert_eq!(count(&fx.db, "media_files").await, 0, "no escribe en BD");
+        let target_entries: Vec<_> = std::fs::read_dir(&fx.target).unwrap().collect();
+        assert!(target_entries.is_empty(), "no copia ficheros");
+    }
+
+    #[tokio::test]
+    async fn sin_media_dir_el_motivo_es_media_dir_no_proporcionado() {
+        let fx = fx().await;
+        let items = r#"<item><title>foto.png</title><link>https://wp.example/?attachment_id=201</link><wp:post_name>foto</wp:post_name><wp:status>inherit</wp:status><wp:post_type>attachment</wp:post_type><wp:post_id>201</wp:post_id><wp:post_date>2020-03-01 10:00:00</wp:post_date><wp:attachment_url>https://wp.example/wp-content/uploads/foto.png</wp:attachment_url></item>"#;
+        let input = write_wxr(fx.dir.path(), items);
+        let options = ImportOptions {
+            input,
+            media_dir: None,
+            map: None,
+            dry_run: false,
+        };
+
+        let report = run_import(&fx.db, &options, &fx.target)
+            .await
+            .expect("import sin media_dir no aborta");
+
+        assert_eq!(report.media_missing.len(), 1);
+        assert!(
+            report.media_missing[0]
+                .reason
+                .contains("media_dir no proporcionado"),
+            "motivo distintivo: {}",
+            report.media_missing[0].reason
+        );
+    }
+
+    #[test]
+    fn mapa_invalido_usa_invalid_map() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("map.json");
+        std::fs::write(&path, "{no-json").expect("mapa");
+        let err = load_custom_map(Some(&path)).expect_err("mapa invalido debe fallar");
+        assert!(
+            matches!(
+                err.downcast_ref::<crate::import::ImportError>(),
+                Some(crate::import::ImportError::InvalidMap { .. })
+            ),
+            "debe ser InvalidMap, fue: {err:?}"
+        );
     }
 
     #[tokio::test]

@@ -49,10 +49,6 @@ pub enum ImportError {
         source: serde_json::Error,
     },
 
-    /// Un valor numérico/estructural esperado no estaba presente.
-    #[error("WXR malformado: {0}")]
-    Malformed(String),
-
     /// La conversión HTML→Markdown del contenido falló.
     #[error("error convirtiendo contenido HTML a Markdown: {0}")]
     Conversion(String),

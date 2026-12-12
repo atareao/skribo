@@ -17,6 +17,12 @@ pub const DEFAULT_ALLOWED_MIME_TYPES: &str =
 /// Anchos de miniatura por defecto (los mismos que `MediaSettings::default()`).
 pub const DEFAULT_THUMBNAIL_WIDTHS: &str = "320,768,1280";
 
+/// Motivo cuando el adjunto no se encuentra dentro de `media_dir`.
+pub const REASON_NOT_FOUND: &str = "adjunto no encontrado en media_dir";
+
+/// Motivo cuando no se proporcionó `--media-dir`.
+pub const REASON_MEDIA_DIR_NOT_PROVIDED: &str = "media_dir no proporcionado";
+
 /// Configuración de la importación de medios.
 #[derive(Debug, Clone)]
 pub struct MediaImportConfig {
@@ -94,20 +100,46 @@ pub fn basename_from_url(url: &str) -> Option<String> {
     }
 }
 
+/// `true` si `candidate`, tras resolver symlinks, queda dentro de `base`.
+fn is_within_base(candidate: &Path, base: &Path) -> bool {
+    let Ok(real) = candidate.canonicalize() else {
+        return false;
+    };
+    let Ok(base_real) = base.canonicalize() else {
+        return false;
+    };
+    real.starts_with(&base_real)
+}
+
 /// Busca (recursivo) un fichero con ese `basename` bajo `source_dir`.
 ///
-/// Búsqueda determinista (orden lexicográfico) para que el resultado sea
-/// estable cuando hubiera duplicados de nombre.
+/// Ignora entradas symlink (no las sigue ni las devuelve) y, tras localizar
+/// el candidato, exige que su ruta canónica quede dentro de la canónica de
+/// `source_dir`; si no, lo trata como no encontrado. Búsqueda determinista
+/// (orden lexicográfico) para que el resultado sea estable con duplicados.
 pub async fn find_file_by_basename(source_dir: &Path, basename: &str) -> Option<PathBuf> {
     if basename.is_empty() || basename == "." || basename == ".." {
         return None;
     }
     let dir = source_dir.to_path_buf();
+    let base = source_dir.to_path_buf();
     let name = basename.to_string();
-    tokio::task::spawn_blocking(move || find_file_by_basename_sync(&dir, &name))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || {
+        let found = find_file_by_basename_sync(&dir, &name)?;
+        is_within_base(&found, &base).then_some(found)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Resuelve (sin copiar ni leer contenido) un adjunto referenciado por URL.
+///
+/// Aplica el mismo confinamiento que [`find_file_by_basename`]. Usado en
+/// modo dry-run para reportar medios presentes/ausentes sin escribir.
+pub async fn resolve_attachment(source_dir: &Path, attachment_url: &str) -> Option<PathBuf> {
+    let name = basename_from_url(attachment_url)?;
+    find_file_by_basename(source_dir, &name).await
 }
 
 fn find_file_by_basename_sync(dir: &Path, basename: &str) -> Option<PathBuf> {
@@ -117,13 +149,22 @@ fn find_file_by_basename_sync(dir: &Path, basename: &str) -> Option<PathBuf> {
     };
     entries.sort();
     // Primero ficheros que coinciden en este nivel, luego directorios.
+    // Las entradas symlink se ignoran por completo (fichero o directorio):
+    // seguirlas permitiría leer/copiar ficheros fuera del árbol.
     let mut dirs = Vec::new();
     for path in entries {
-        if path.is_file() {
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_file() {
             if path.file_name().and_then(|n| n.to_str()) == Some(basename) {
                 return Some(path);
             }
-        } else if path.is_dir() {
+        } else if file_type.is_dir() {
             dirs.push(path);
         }
     }
@@ -167,6 +208,14 @@ pub async fn import_attachment(
             basename: Some(name.to_string()),
         });
     };
+    // Defensa en profundidad: revalidar el confinamiento antes de leer,
+    // por si el árbol cambió entre la búsqueda y la lectura.
+    if !is_within_base(&path, &config.source_dir) {
+        return Ok(MediaImportOutcome::Missing {
+            reference: attachment_url.to_string(),
+            basename: Some(name.to_string()),
+        });
+    }
 
     let bytes = tokio::fs::read(&path).await.map_err(AppError::Io)?;
     let sha = crate::media::sha256_hex(&bytes);
@@ -368,5 +417,42 @@ mod tests {
                 .await
                 .expect("post en bd");
         assert_eq!(row.get::<Option<String>, _>("f"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_fuera_del_media_dir_no_se_importa() {
+        let fx = fixture().await;
+        // Fichero real FUERA del árbol de source_dir.
+        let outside = fx._dir.path().join("outside-secret.png");
+        std::fs::write(&outside, make_png(16, 16)).expect("png fuera");
+
+        // Symlink dentro de source_dir que apunta fuera.
+        let link = fx.config.source_dir.join("foto.png");
+        std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+
+        let mut att = item("401", "attachment", "foto", "inherit");
+        att.attachment_url = Some("https://wp.example/wp-content/uploads/foto.png".to_string());
+        let map: HashMap<String, String> = HashMap::new();
+
+        let report = persist_posts_batch_with_media(&fx.db, &[att], &map, &fx.config)
+            .await
+            .expect("el lote no aborta por un symlink fuera del árbol");
+
+        assert_eq!(report.media_imported, 0, "no debe importar el symlink");
+        assert_eq!(media_count(&fx.db).await, 0, "no debe crear filas");
+        assert_eq!(
+            report.media_missing.len(),
+            1,
+            "debe reportarse como ausente/fuera"
+        );
+        // No debe haberse copiado nada al directorio destino.
+        let target_entries: Vec<_> = std::fs::read_dir(&fx.config.target_dir)
+            .expect("leer target")
+            .collect();
+        assert!(
+            target_entries.is_empty(),
+            "no debe copiar ficheros fuera del árbol: {target_entries:?}"
+        );
     }
 }
