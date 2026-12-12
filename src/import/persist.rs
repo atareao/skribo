@@ -5,6 +5,10 @@
 //! - Colisión de `(post_type, slug)` con otro `external_id`: no se sobrescribe;
 //!   se omite y se registra el motivo.
 //! - Escritura transaccional por lotes en el `write_pool`.
+//! - Grupos 7-8: términos (`category`/`post_tag`) reutilizados por slug y
+//!   redirecciones 301 desde el permalink WP a la ruta canónica de skribo.
+//!   Ambas se crean dentro de la misma transacción que el post; una fila
+//!   `redirects` preexistente nunca se sobrescribe.
 
 use std::collections::HashMap;
 
@@ -16,7 +20,7 @@ use crate::error::{AppError, AppResult};
 
 use super::content::ConvertedContent;
 use super::wxr::{map_post_type, map_status, mapped_status_to_post_status};
-use super::WxrItem;
+use super::{WxrItem, WxrTerm};
 
 /// Resultado de persistir un único ítem.
 #[derive(Debug, Clone)]
@@ -45,6 +49,10 @@ pub struct BatchReport {
     /// Avisos de adjuntos ausentes en disco o no resueltos. Su longitud es
     /// el contador de ausentes; el post asociado se importa igualmente.
     pub media_missing: Vec<super::media::MissingMedia>,
+    /// Términos nuevos creados en `terms` (los reutilizados por slug no cuentan).
+    pub terms_created: usize,
+    /// Redirecciones 301 nuevas insertadas en `redirects`.
+    pub redirects_created: usize,
 }
 
 /// Ítem omitido con motivo.
@@ -60,6 +68,187 @@ fn now_utc() -> String {
 
 fn external_id_for(item: &WxrItem) -> String {
     format!("wp:{}", item.post_id.trim())
+}
+
+/// Contadores laterales de un post creado (términos y redirección).
+#[derive(Debug, Clone, Copy, Default)]
+struct SideEffects {
+    terms_created: usize,
+    redirect_created: bool,
+}
+
+/// Mapea una taxonomía WP a la de skribo (`category`→`category`, `post_tag`→`tag`).
+/// Cualquier otra taxonomía devuelve `None` y el término se ignora.
+fn map_taxonomy(wp_taxonomy: &str) -> Option<&'static str> {
+    match wp_taxonomy.trim().to_ascii_lowercase().as_str() {
+        "category" => Some("category"),
+        "post_tag" => Some("tag"),
+        _ => None,
+    }
+}
+
+/// Resuelve el slug skribo de un término: el `nicename` del WXR o, si falta,
+/// el nombre normalizado. Devuelve `None` si no es un slug válido (el término
+/// se omite sin abortar la importación del post).
+fn skribo_term_slug(term: &WxrTerm) -> Option<String> {
+    let candidate = if term.slug.trim().is_empty() {
+        term.name.trim()
+    } else {
+        term.slug.trim()
+    };
+    normalize_and_validate_slug(candidate).ok()
+}
+
+/// Ruta de un permalink WordPress: path sin host/query/fragmento, normalizada
+/// con barra final cuando aplica (invariante público de skribo).
+fn permalink_path(link: &str) -> Option<String> {
+    let trimmed = link.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = if let Ok(url) = url::Url::parse(trimmed) {
+        url.path().to_string()
+    } else if trimmed.starts_with('/') {
+        let end = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+        trimmed[..end].to_string()
+    } else {
+        return None;
+    };
+    if path.is_empty() {
+        None
+    } else {
+        Some(ensure_trailing_slash(&path))
+    }
+}
+
+/// Añade barra final salvo raíz o último segmento con extensión (fichero).
+fn ensure_trailing_slash(path: &str) -> String {
+    if path == "/" || path.ends_with('/') {
+        return path.to_string();
+    }
+    let last = path.rsplit('/').next().unwrap_or(path);
+    if last.contains('.') {
+        path.to_string()
+    } else {
+        format!("{path}/")
+    }
+}
+
+/// Busca un término por slug (único global en `terms`); lo crea si falta y
+/// devuelve `(id, creado)`. Si ya existe se reutiliza tal cual, aunque su
+/// taxonomía difiera de la importada.
+async fn ensure_term(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    taxonomy: &str,
+    slug: &str,
+    name: &str,
+) -> AppResult<(String, bool)> {
+    let existing = sqlx::query("SELECT id FROM terms WHERE slug = ?")
+        .bind(slug)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(AppError::Database)?;
+    if let Some(row) = existing {
+        return Ok((row.try_get::<String, _>("id").unwrap_or_default(), false));
+    }
+    let id = uuid::Uuid::now_v7().to_string();
+    let now = now_utc();
+    let result = sqlx::query(
+        "INSERT INTO terms (id, slug, name, taxonomy, description, parent_id, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
+    )
+    .bind(&id)
+    .bind(slug)
+    .bind(name)
+    .bind(taxonomy)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut **tx)
+    .await
+    .map_err(AppError::Database)?;
+    if result.rows_affected() == 1 {
+        Ok((id, true))
+    } else {
+        // Carrera improbable dentro de la tx: releer por slug.
+        let row = sqlx::query("SELECT id FROM terms WHERE slug = ?")
+            .bind(slug)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(AppError::Database)?;
+        match row {
+            Some(r) => Ok((r.try_get::<String, _>("id").unwrap_or_default(), false)),
+            None => Err(AppError::Internal(format!(
+                "no se pudo crear el término {slug}"
+            ))),
+        }
+    }
+}
+
+/// Importa los términos de un ítem y crea las relaciones `post_terms`.
+/// Devuelve cuántos términos nuevos se crearon.
+async fn import_terms(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    post_id: &str,
+    terms: &[WxrTerm],
+) -> AppResult<usize> {
+    let mut created = 0usize;
+    for term in terms {
+        let Some(taxonomy) = map_taxonomy(&term.taxonomy) else {
+            continue;
+        };
+        let Some(slug) = skribo_term_slug(term) else {
+            continue;
+        };
+        let name = if term.name.trim().is_empty() {
+            slug.clone()
+        } else {
+            term.name.trim().to_string()
+        };
+        let (term_id, was_created) = ensure_term(tx, taxonomy, &slug, &name).await?;
+        if was_created {
+            created += 1;
+        }
+        sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
+            .bind(post_id)
+            .bind(&term_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(AppError::Database)?;
+    }
+    Ok(created)
+}
+
+/// Inserta la redirección 301 permalink WP → ruta canónica de skribo cuando
+/// difieren. Devuelve `true` solo si se insertó una fila nueva (una fila
+/// preexistente para el mismo `from_path` se conserva intacta).
+async fn import_redirect(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &WxrItem,
+    post: &crate::content::Post,
+) -> AppResult<bool> {
+    let Some(from_path) = permalink_path(&item.link) else {
+        return Ok(false);
+    };
+    // Ruta pública canónica: reutiliza el builder de URLs del front público.
+    let to_path = crate::public::handlers::post_url(post, None);
+    if from_path == to_path {
+        return Ok(false);
+    }
+    let id = uuid::Uuid::now_v7().to_string();
+    let now = now_utc();
+    let result = sqlx::query(
+        "INSERT OR IGNORE INTO redirects (id, from_path, to_path, status_code, created_at, updated_at) \
+         VALUES (?, ?, ?, 301, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&from_path)
+    .bind(&to_path)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut **tx)
+    .await
+    .map_err(AppError::Database)?;
+    Ok(result.rows_affected() == 1)
 }
 
 fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
@@ -210,39 +399,60 @@ pub async fn persist_post_tx_with_featured(
     custom_map: &HashMap<String, String>,
     featured_media_id: Option<String>,
 ) -> AppResult<PersistOutcome> {
+    let (outcome, _side) =
+        persist_post_tx_impl(tx, item, converted, custom_map, featured_media_id).await?;
+    Ok(outcome)
+}
+
+async fn persist_post_tx_impl(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &WxrItem,
+    converted: &ConvertedContent,
+    custom_map: &HashMap<String, String>,
+    featured_media_id: Option<String>,
+) -> AppResult<(PersistOutcome, SideEffects)> {
     let external_id = external_id_for(item);
 
     let mapped = map_status(&item.status);
     let Some(status) = mapped_status_to_post_status(mapped) else {
-        return Ok(PersistOutcome::Skipped {
-            external_id,
-            reason: format!("estado de WordPress omitido: {}", item.status),
-        });
+        return Ok((
+            PersistOutcome::Skipped {
+                external_id,
+                reason: format!("estado de WordPress omitido: {}", item.status),
+            },
+            SideEffects::default(),
+        ));
     };
 
     let post_type = map_post_type(&item.post_type, custom_map);
     let slug = normalize_imported_slug(&item.slug, &external_id)?;
 
     if let Some(existing_id) = find_by_external_id(tx, &external_id).await? {
-        return Ok(PersistOutcome::AlreadyImported {
-            external_id,
-            post_id: existing_id,
-        });
+        return Ok((
+            PersistOutcome::AlreadyImported {
+                external_id,
+                post_id: existing_id,
+            },
+            SideEffects::default(),
+        ));
     }
 
     if let Some((_existing_id, existing_external)) =
         find_by_type_and_slug(tx, post_type.as_str(), &slug).await?
     {
         let existing_external = existing_external.unwrap_or_else(|| "<none>".to_string());
-        return Ok(PersistOutcome::Skipped {
-            external_id,
-            reason: format!(
-                "colisión de slug ({}, {}) con otro post (external_id existente: {})",
-                post_type.as_str(),
-                slug,
-                existing_external
-            ),
-        });
+        return Ok((
+            PersistOutcome::Skipped {
+                external_id,
+                reason: format!(
+                    "colisión de slug ({}, {}) con otro post (external_id existente: {})",
+                    post_type.as_str(),
+                    slug,
+                    existing_external
+                ),
+            },
+            SideEffects::default(),
+        ));
     }
 
     let post = insert_post(
@@ -258,7 +468,18 @@ pub async fn persist_post_tx_with_featured(
         },
     )
     .await?;
-    Ok(PersistOutcome::Created(Box::new(post)))
+
+    // Grupos 7-8: términos y redirección en la misma transacción que el post.
+    let terms_created = import_terms(tx, &post.id, &item.terms).await?;
+    let redirect_created = import_redirect(tx, item, &post).await?;
+
+    Ok((
+        PersistOutcome::Created(Box::new(post)),
+        SideEffects {
+            terms_created,
+            redirect_created,
+        },
+    ))
 }
 
 /// Persiste un ítem WXR de forma idempotente (transacción propia, autocommit).
@@ -290,7 +511,12 @@ pub async fn persist_posts_batch(
     for item in items {
         let converted = super::content::convert_wordpress_html(&item.content_html_raw)
             .map_err(|e| AppError::Internal(format!("conversión de contenido falló: {e}")))?;
-        let outcome = persist_post_tx(&mut tx, item, &converted, custom_map).await?;
+        let (outcome, side) =
+            persist_post_tx_impl(&mut tx, item, &converted, custom_map, None).await?;
+        report.terms_created += side.terms_created;
+        if side.redirect_created {
+            report.redirects_created += 1;
+        }
         match outcome {
             PersistOutcome::Created(_) => report.created += 1,
             PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
@@ -388,9 +614,12 @@ pub async fn persist_posts_batch_with_media(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .and_then(|tid| attachment_media.get(tid).cloned());
-        let outcome =
-            persist_post_tx_with_featured(&mut tx, item, &converted, custom_map, featured_media_id)
-                .await?;
+        let (outcome, side) =
+            persist_post_tx_impl(&mut tx, item, &converted, custom_map, featured_media_id).await?;
+        report.terms_created += side.terms_created;
+        if side.redirect_created {
+            report.redirects_created += 1;
+        }
         match outcome {
             PersistOutcome::Created(_) => report.created += 1,
             PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
