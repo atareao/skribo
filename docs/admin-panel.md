@@ -21,6 +21,7 @@ Frontend (`admin-ui/src/`):
 - `api/client.ts` — `apiGet`/`apiSend`/`apiRequest` + `setUnauthorizedHandler` (propaga
   401/403 al logout). Acepta `init` (incl. `AbortSignal`).
 - `components/AdminLayout.tsx` — shell (Drawer/Sider, menú, logout, `Outlet`).
+- `components/FormField.tsx` — campo de formulario compartido (etiqueta + tooltip de ayuda opcional + control) con espaciado por tokens del tema.
 - `pages/Posts.tsx` — listado: filtros `post_type`/`status`, búsqueda, paginación.
 - `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar:
   layout dos columnas (contenido + sidebar de ajustes) en escritorio y pestañas
@@ -67,6 +68,7 @@ el manejo de 401/403 (logout automático) y errores.
   menú con iconos y sección activa según la ruta; dropdown de usuario (email + cerrar sesión);
   breadcrumbs; footer.
 - `PageHeader` común (título + acciones) en las páginas, con estados de vacío/carga consistentes.
+- **Espaciado de campos**: `components/FormField.tsx` centraliza etiqueta + control con separación etiqueta↔control y entre campos tomadas de `theme.useToken()`. `Settings`, el editor y `Media` lo usan; sin colores ni márgenes *hardcodeados*, y el icono de ayuda (accesible por teclado) va **fuera** del `<label>` para no activar el control al clic.
 - **Accesibilidad/responsive**: `aria` (menú, breadcrumb, conmutador con `aria-label` dinámico),
   contraste ligado a tokens de tema, Drawer < 768px / Sider ≥ md.
 
