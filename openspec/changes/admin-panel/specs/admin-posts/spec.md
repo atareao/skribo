@@ -54,3 +54,21 @@ El sistema SHALL manejar específicamente los errores 409 (slug duplicado), 400 
 - **GIVEN** Un post asociado a los términos `["rust", "sqlite"]`
 - **WHEN** El cliente envía `PUT /api/admin/posts/{id}` con `term_slugs = ["sqlite", "web"]`
 - **THEN** Tras la operación el post queda asociado exactamente a `["sqlite", "web"]` (se elimina `rust`, se añade `web`), ignorando slugs inexistentes.
+
+### Requirement: Admin Search Filters
+`GET /api/admin/search` SHALL aceptar los filtros opcionales `post_type` y `status`, además de `q`, `limit` y `offset`, y aplicarlos al conjunto de resultados de la búsqueda full-text. Los valores inválidos de `post_type`/`status` SHALL responder 400.
+
+#### Scenario: Búsqueda filtrada por tipo
+- **GIVEN** Existen posts de tipo `podcast` y `software` cuyo texto coincide con `q=rust`
+- **WHEN** El cliente llama a `GET /api/admin/search?q=rust&post_type=podcast`
+- **THEN** Solo se devuelven los hits de tipo `podcast`.
+
+#### Scenario: Búsqueda filtrada por estado
+- **GIVEN** Existen posts `draft` y `published` que coinciden con `q`
+- **WHEN** El cliente llama a `GET /api/admin/search?q=...&status=published`
+- **THEN** Solo se devuelven los hits con estado `published`.
+
+#### Scenario: post_type inválido
+- **GIVEN** Un cliente envía `post_type=basura`
+- **WHEN** Llama a `GET /api/admin/search`
+- **THEN** La respuesta es 400 con `{"error":"..."}`.

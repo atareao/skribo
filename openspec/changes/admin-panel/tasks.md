@@ -36,3 +36,10 @@
 - [ ] Ejecutar `npx vitest run` (Test Suite).
 - [ ] Ejecutar `npm run build` (Build).
 - [ ] Ejecutar `cargo test` (Backend verification).
+
+## admin-search-filters (backend)
+- [ ] Extender `SearchParams` (`src/api/posts.rs`) con `post_type: Option<String>` y `status: Option<String>`, validando ambos (inválidos → 400).
+- [ ] Extender `SearchPostsQuery` (`src/content/models.rs`) con `post_type: Option<PostType>` y `status: Option<PostStatus>`.
+- [ ] Aplicar los filtros en `search_posts` (`src/content/db.rs`) sobre el FTS, sin romper el ranking BM25 ni el `total`.
+- [ ] Tests de integración: búsqueda filtrada por `post_type`, por `status`, y `post_type` inválido → 400.
+- [ ] `cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check` en verde.
