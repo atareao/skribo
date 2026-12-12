@@ -183,7 +183,7 @@ pub struct NewPost {
     pub term_slugs: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PodcastMeta {
     pub audio_url: String,
     #[serde(default = "default_audio_type")]
@@ -206,7 +206,7 @@ fn default_audio_type() -> String {
     "audio/mpeg".to_string()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SoftwareMeta {
     pub version: String,
     #[serde(default)]
@@ -225,12 +225,25 @@ pub struct SoftwareMeta {
     pub architecture: Option<String>,
 }
 
+/// Respuesta enriquecida para el panel de admin (incluye Post + metadatos 1:1 + términos).
+#[derive(Debug, Clone, Serialize)]
+pub struct AdminPostResponse {
+    #[serde(flatten)]
+    pub post: Post,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub podcast: Option<PodcastMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub software: Option<SoftwareMeta>,
+    pub term_slugs: Vec<String>,
+}
 /// Filtros de búsqueda full-text.
 #[derive(Debug, Clone)]
 pub struct SearchPostsQuery {
     pub query: String,
     pub limit: i64,
     pub offset: i64,
+    pub post_type: Option<PostType>,
+    pub status: Option<PostStatus>,
 }
 
 /// Resultado de búsqueda: post + puntuación BM25 (menor = más relevante).

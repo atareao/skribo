@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::content::{self, ListPostsQuery, NewPost, PostStatus, PostType};
+use crate::content::{self, AdminPostResponse, ListPostsQuery, NewPost, PostStatus, PostType};
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 
@@ -72,7 +72,7 @@ pub async fn get_post(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> AppResult<impl IntoResponse> {
-    let post = content::get_post_by_id(&state.db.read_pool, &id).await?;
+    let post: AdminPostResponse = content::get_admin_post(&state.db.read_pool, &id).await?;
     Ok(Json(post))
 }
 
@@ -98,6 +98,8 @@ pub async fn delete_post(
 #[derive(Debug, Deserialize, Default)]
 pub struct SearchParams {
     pub q: Option<String>,
+    pub post_type: Option<String>,
+    pub status: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -111,10 +113,26 @@ pub async fn search_posts(
     if q.is_empty() {
         return Err(AppError::Validation("q es requerido".to_string()));
     }
+    let post_type = match params.post_type.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostType>()
+                .map_err(|_| AppError::Validation(format!("post_type inválido: {s}")))?,
+        ),
+        None => None,
+    };
+    let status = match params.status.as_deref() {
+        Some(s) => Some(
+            s.parse::<PostStatus>()
+                .map_err(|_| AppError::Validation(format!("status inválido: {s}")))?,
+        ),
+        None => None,
+    };
     let query = crate::content::SearchPostsQuery {
         query: q,
         limit: params.limit.unwrap_or(20),
         offset: params.offset.unwrap_or(0),
+        post_type,
+        status,
     };
     let (items, total) = crate::content::search_posts(&state.db.read_pool, &query).await?;
     Ok(Json(serde_json::json!({

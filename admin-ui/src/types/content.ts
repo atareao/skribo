@@ -32,6 +32,9 @@ export interface Post {
   updated_at: string;
   tutorial_id?: string | null;
   chapter_order: number;
+  podcast?: PodcastMeta | null;
+  software?: SoftwareMeta | null;
+  term_slugs?: string[];
 }
 
 export interface PodcastMeta {
@@ -66,6 +69,7 @@ export interface NewPost {
   visibility?: Visibility;
   tutorial_id?: string | null;
   chapter_order?: number;
+  password_hash?: string;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -77,3 +81,26 @@ export interface ListPostsResponse {
   limit: number;
   offset: number;
 }
+
+/** Máscara literal que usa el backend para secretos (12 bullets). */
+export const MASKED_SECRET = '••••••••••••';
+
+export interface SettingValue {
+  key: string;
+  value?: string;
+  is_secret: boolean;
+  category: string;
+  description?: string;
+  has_value?: boolean;
+  masked?: string;
+}
+
+export interface SettingsResponse {
+  categories: Record<string, SettingValue[]>;
+}
+
+export interface SettingsTestResult {
+  ok: boolean;
+  error?: string;
+}
+

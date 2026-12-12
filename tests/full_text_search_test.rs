@@ -45,6 +45,22 @@ fn query_term(term: &str) -> SearchPostsQuery {
         query: term.to_string(),
         limit: 20,
         offset: 0,
+        post_type: None,
+        status: None,
+    }
+}
+
+fn new_post_typed(
+    slug: &str,
+    title: &str,
+    content_md: &str,
+    post_type: PostType,
+    status: PostStatus,
+) -> NewPost {
+    NewPost {
+        post_type,
+        status,
+        ..new_post(slug, title, content_md)
     }
 }
 
@@ -217,6 +233,91 @@ async fn reindex_rebuilds_fts_index_after_desync() {
     assert_eq!(total_after, 1, "reindex debe reconstruir posts_fts");
 }
 
+#[tokio::test]
+async fn search_filters_by_post_type() {
+    let (_dir, db) = setup_db().await;
+    let as_post = create_post(
+        &db.write_pool,
+        &new_post_typed(
+            "filtro-post",
+            "Como post",
+            "contenido termofiltro",
+            PostType::Post,
+            PostStatus::Draft,
+        ),
+    )
+    .await
+    .unwrap();
+    let as_page = create_post(
+        &db.write_pool,
+        &new_post_typed(
+            "filtro-page",
+            "Como página",
+            "contenido termofiltro",
+            PostType::Page,
+            PostStatus::Draft,
+        ),
+    )
+    .await
+    .unwrap();
+
+    let page_query = SearchPostsQuery {
+        post_type: Some(PostType::Page),
+        ..query_term("termofiltro")
+    };
+    let (hits, total) = search_posts(&db.read_pool, &page_query).await.unwrap();
+    assert_eq!(total, 1, "filtrar por page debe dejar solo la página");
+    assert_eq!(hits[0].post.id, as_page.id);
+
+    let post_query = SearchPostsQuery {
+        post_type: Some(PostType::Post),
+        ..query_term("termofiltro")
+    };
+    let (hits, total) = search_posts(&db.read_pool, &post_query).await.unwrap();
+    assert_eq!(total, 1, "filtrar por post debe dejar solo el post");
+    assert_eq!(hits[0].post.id, as_post.id);
+}
+
+#[tokio::test]
+async fn search_filters_by_status() {
+    let (_dir, db) = setup_db().await;
+    create_post(
+        &db.write_pool,
+        &new_post_typed(
+            "filtro-borrador",
+            "En borrador",
+            "contenido termostatus",
+            PostType::Post,
+            PostStatus::Draft,
+        ),
+    )
+    .await
+    .unwrap();
+    let published = create_post(
+        &db.write_pool,
+        &new_post_typed(
+            "filtro-publicado",
+            "Publicado",
+            "contenido termostatus",
+            PostType::Post,
+            PostStatus::Published,
+        ),
+    )
+    .await
+    .unwrap();
+
+    let published_query = SearchPostsQuery {
+        status: Some(PostStatus::Published),
+        ..query_term("termostatus")
+    };
+    let (hits, total) = search_posts(&db.read_pool, &published_query).await.unwrap();
+    assert_eq!(
+        total, 1,
+        "filtrar por published debe dejar solo el publicado"
+    );
+    assert_eq!(hits[0].post.id, published.id);
+}
+
 // ── Endpoint HTTP admin ──────────────────────────────────────────────────────
 
 use axum_test::TestServer;
@@ -298,4 +399,27 @@ async fn search_endpoint_returns_hits_and_400_on_empty_query() {
 
     let blank = server.get("/api/admin/search?q=").await;
     assert_eq!(blank.status_code(), 400, "body: {}", blank.text());
+}
+
+#[tokio::test]
+async fn search_endpoint_rejects_invalid_filters() {
+    let (server, _dir, _settings) = create_test_server().await;
+
+    let bad_type = server
+        .get("/api/admin/search?q=algo&post_type=noexiste")
+        .await;
+    assert_eq!(
+        bad_type.status_code(),
+        400,
+        "post_type inválido debe dar 400; body: {}",
+        bad_type.text()
+    );
+
+    let bad_status = server.get("/api/admin/search?q=algo&status=noexiste").await;
+    assert_eq!(
+        bad_status.status_code(),
+        400,
+        "status inválido debe dar 400; body: {}",
+        bad_status.text()
+    );
 }

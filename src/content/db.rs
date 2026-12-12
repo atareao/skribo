@@ -5,7 +5,9 @@ use sqlx::{Row, SqlitePool};
 use crate::error::{AppError, AppResult};
 use crate::markdown::render_markdown;
 
-use super::models::{NewPost, Post, PostStatus, PostType};
+use super::models::{
+    AdminPostResponse, NewPost, PodcastMeta, Post, PostStatus, PostType, SoftwareMeta,
+};
 
 /// Filtros/paginación para el listado.
 #[derive(Debug, Clone, Default)]
@@ -222,12 +224,12 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
             .map_err(AppError::Database)?
         {
             let term_id: String = row.try_get("id").map_err(AppError::Database)?;
-            let _ =
-                sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
-                    .bind(&id)
-                    .bind(&term_id)
-                    .execute(pool)
-                    .await;
+            sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
+                .bind(&id)
+                .bind(&term_id)
+                .execute(pool)
+                .await
+                .map_err(AppError::Database)?;
         }
     }
 
@@ -386,6 +388,32 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
         .map_err(AppError::Database)?;
     }
 
+    // Sincronizar términos en transacción: borrar existentes e insertar los nuevos
+    // (si existen en terms). Ignora slugs inexistentes.
+    let mut tx = pool.begin().await.map_err(AppError::Database)?;
+    sqlx::query("DELETE FROM post_terms WHERE post_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
+    for slug in &input.term_slugs {
+        if let Some(row) = sqlx::query("SELECT id FROM terms WHERE slug = ?")
+            .bind(slug)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(AppError::Database)?
+        {
+            let term_id: String = row.try_get("id").map_err(AppError::Database)?;
+            sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(&term_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(AppError::Database)?;
+        }
+    }
+    tx.commit().await.map_err(AppError::Database)?;
+
     get_post_by_id(pool, id).await
 }
 
@@ -471,28 +499,54 @@ pub async fn search_posts(
     let limit = if q.limit <= 0 { 20 } else { q.limit };
     let offset = q.offset.max(0);
 
-    let count_row = sqlx::query(
+    // Filtros opcionales sobre la tabla `posts` (parámetros ligados, sin
+    // interpolación). Se aplican junto al MATCH de FTS para no romper el
+    // ranking BM25 ni el total.
+    let mut filter_clauses: Vec<&str> = Vec::new();
+    if q.post_type.is_some() {
+        filter_clauses.push("p.post_type = ?");
+    }
+    if q.status.is_some() {
+        filter_clauses.push("p.status = ?");
+    }
+    let filter_sql = if filter_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" AND {}", filter_clauses.join(" AND "))
+    };
+
+    let count_sql = format!(
         "SELECT COUNT(*) as c \
          FROM posts_fts \
          JOIN posts p ON p.rowid = posts_fts.rowid \
-         WHERE posts_fts MATCH ?",
-    )
-    .bind(query)
-    .fetch_one(pool)
-    .await
-    .map_err(AppError::Database)?;
+         WHERE posts_fts MATCH ?{filter_sql}"
+    );
+    let mut count_q = sqlx::query(&count_sql).bind(query);
+    if let Some(t) = q.post_type {
+        count_q = count_q.bind(t.as_str());
+    }
+    if let Some(s) = q.status {
+        count_q = count_q.bind(s.as_str());
+    }
+    let count_row = count_q.fetch_one(pool).await.map_err(AppError::Database)?;
     let total: i64 = count_row.try_get("c").unwrap_or(0);
 
     let sql = format!(
         "SELECT {POST_COLUMNS_P}, bm25(posts_fts) AS rank \
          FROM posts_fts \
          JOIN posts p ON p.rowid = posts_fts.rowid \
-         WHERE posts_fts MATCH ? \
+         WHERE posts_fts MATCH ?{filter_sql} \
          ORDER BY bm25(posts_fts) \
          LIMIT ? OFFSET ?"
     );
-    let rows = sqlx::query(&sql)
-        .bind(query)
+    let mut list_q = sqlx::query(&sql).bind(query);
+    if let Some(t) = q.post_type {
+        list_q = list_q.bind(t.as_str());
+    }
+    if let Some(s) = q.status {
+        list_q = list_q.bind(s.as_str());
+    }
+    let rows = list_q
         .bind(limit)
         .bind(offset)
         .fetch_all(pool)
@@ -508,6 +562,94 @@ pub async fn search_posts(
         .collect();
 
     Ok((hits, total))
+}
+
+/// Obtiene metadatos de podcast para un post (si existe).
+pub async fn get_podcast_meta(pool: &SqlitePool, post_id: &str) -> AppResult<Option<PodcastMeta>> {
+    let row = sqlx::query(
+        "SELECT audio_url, audio_type, duration_seconds, episode_number, season_number, episode_type, explicit, guid \
+         FROM podcast_episodes WHERE post_id = ?",
+    )
+    .bind(post_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::Database)?;
+
+    Ok(row.map(|r| PodcastMeta {
+        audio_url: r.try_get("audio_url").unwrap_or_default(),
+        audio_type: r
+            .try_get("audio_type")
+            .unwrap_or_else(|_| "audio/mpeg".to_string()),
+        duration_seconds: r.try_get("duration_seconds").unwrap_or(0),
+        episode_number: r.try_get("episode_number").ok().flatten(),
+        season_number: r.try_get("season_number").ok().flatten(),
+        episode_type: r.try_get("episode_type").ok().flatten(),
+        explicit: r
+            .try_get::<i64, _>("explicit")
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        guid: r.try_get("guid").ok().flatten(),
+    }))
+}
+
+/// Obtiene metadatos de software para un post (si existe).
+pub async fn get_software_meta(
+    pool: &SqlitePool,
+    post_id: &str,
+) -> AppResult<Option<SoftwareMeta>> {
+    let row = sqlx::query(
+        "SELECT version, license, repository_url, download_url, changelog_md, requirements_md, platform, architecture \
+         FROM software_profiles WHERE post_id = ?",
+    )
+    .bind(post_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::Database)?;
+
+    Ok(row.map(|r| SoftwareMeta {
+        version: r.try_get("version").unwrap_or_default(),
+        license: r.try_get("license").ok().flatten(),
+        repository_url: r.try_get("repository_url").ok().flatten(),
+        download_url: r.try_get("download_url").ok().flatten(),
+        changelog_md: r.try_get("changelog_md").ok().flatten(),
+        requirements_md: r.try_get("requirements_md").ok().flatten(),
+        platform: r.try_get("platform").ok().flatten(),
+        architecture: r.try_get("architecture").ok().flatten(),
+    }))
+}
+
+/// Obtiene slugs de términos asociados a un post (ordenados).
+pub async fn get_term_slugs(pool: &SqlitePool, post_id: &str) -> AppResult<Vec<String>> {
+    let rows = sqlx::query(
+        "SELECT t.slug FROM terms t \
+         JOIN post_terms pt ON pt.term_id = t.id \
+         WHERE pt.post_id = ? \
+         ORDER BY t.slug ASC",
+    )
+    .bind(post_id)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::Database)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| r.try_get("slug").unwrap_or_default())
+        .collect())
+}
+
+/// Obtiene respuesta admin completa: Post + metadatos 1:1 + términos.
+pub async fn get_admin_post(pool: &SqlitePool, id: &str) -> AppResult<AdminPostResponse> {
+    let post = get_post_by_id(pool, id).await?;
+    let podcast = get_podcast_meta(pool, id).await?;
+    let software = get_software_meta(pool, id).await?;
+    let term_slugs = get_term_slugs(pool, id).await?;
+
+    Ok(AdminPostResponse {
+        post,
+        podcast,
+        software,
+        term_slugs,
+    })
 }
 
 #[cfg(test)]

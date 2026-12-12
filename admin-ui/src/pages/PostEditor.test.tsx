@@ -1,0 +1,603 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import PostNew from './PostNew.tsx';
+import PostEdit from './PostEdit.tsx';
+import type { Post } from '../types/content';
+
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
+}
+
+const existingPost: Post = {
+  id: '123',
+  slug: 'post-existente',
+  post_type: 'post',
+  title: 'Post existente',
+  summary: 'Resumen existente',
+  content_md: '# Hola',
+  content_html: '<h1>Hola</h1>',
+  status: 'draft',
+  visibility: 'public',
+  password_hash: null,
+  published_at: null,
+  created_at: '2024-01-01',
+  updated_at: '2024-01-01',
+  tutorial_id: null,
+  chapter_order: 0,
+};
+
+function renderNew() {
+  return render(
+    <MemoryRouter initialEntries={['/admin/posts/new']}>
+      <Routes>
+        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
+        <Route path="/admin/posts/new" element={<PostNew />} />
+        <Route path="/admin/posts/:id" element={<PostEdit />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function renderEdit(id = '123') {
+  return render(
+    <MemoryRouter initialEntries={[`/admin/posts/${id}`]}>
+      <Routes>
+        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
+        <Route path="/admin/posts/new" element={<PostNew />} />
+        <Route path="/admin/posts/:id" element={<PostEdit />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('Editor de posts', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('carga el post en modo edición (GET por id)', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, existingPost));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+
+    expect(await screen.findByDisplayValue('Post existente')).toBeInTheDocument();
+    expect(screen.getByLabelText(/slug/i)).toHaveValue('post-existente');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/posts/123',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+  });
+
+  it('envía POST al crear un post', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      void input;
+      void init;
+      return jsonResponse(201, {
+        ...existingPost,
+        id: '999',
+        title: 'Mi post nuevo',
+        slug: 'mi-post-nuevo',
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post nuevo');
+    await user.type(screen.getByLabelText(/slug/i), 'mi-post-nuevo');
+    await user.type(screen.getByLabelText(/contenido/i), '# Hola mundo');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    expect(postCall).toBeDefined();
+    expect(postCall?.[0]).toBe('/api/admin/posts');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      slug: 'mi-post-nuevo',
+      title: 'Mi post nuevo',
+      post_type: 'post',
+      content_md: '# Hola mundo',
+      status: 'draft',
+      visibility: 'public',
+      chapter_order: 0,
+    });
+    expect(body).not.toHaveProperty('content_html');
+    expect(body).not.toHaveProperty('podcast');
+    expect(body).not.toHaveProperty('software');
+    expect(body.term_slugs).toEqual([]);
+    expect(body).not.toHaveProperty('password_hash');
+  });
+
+  it('envía PUT al editar un post', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, { ...existingPost, title: 'Título actualizado' });
+      }
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+
+    const titleInput = await screen.findByDisplayValue('Post existente');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Título actualizado');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall).toBeDefined();
+    expect(putCall?.[0]).toBe('/api/admin/posts/123');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({ title: 'Título actualizado', slug: 'post-existente' });
+  });
+
+  it('muestra error de campo en slug ante 409', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => jsonResponse(409, { error: 'slug duplicado' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post');
+    await user.type(screen.getByLabelText(/slug/i), 'slug-ocupado');
+    await user.type(screen.getByLabelText(/contenido/i), 'Texto');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/slug duplicado/i)).toBeInTheDocument();
+    expect(screen.queryByText('Listado de posts')).not.toBeInTheDocument();
+  });
+
+  it('muestra alerta con el mensaje ante 400', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(400, { error: 'Contenido inválido según validación' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post');
+    await user.type(screen.getByLabelText(/slug/i), 'mi-slug');
+    await user.type(screen.getByLabelText(/contenido/i), 'Texto');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/Contenido inválido según validación/i)).toBeInTheDocument();
+    expect(screen.queryByText('Listado de posts')).not.toBeInTheDocument();
+  });
+
+  it('muestra "post no encontrado" ante 404 al cargar', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(404, { error: 'not found' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('inexistente');
+
+    expect(await screen.findByText(/post no encontrado/i)).toBeInTheDocument();
+  });
+
+  it('previsualiza el Markdown de forma segura (sin HTML crudo)', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(201, existingPost));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderNew();
+
+    fireEvent.change(screen.getByLabelText(/contenido/i), {
+      target: { value: '# Encabezado preview\n\n<script>alert(1)</script>' },
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Encabezado preview' })).toBeInTheDocument();
+    // El HTML crudo se muestra como texto, no se ejecuta ni crea elementos script
+    expect(container.querySelector('script')).toBeNull();
+    expect(screen.getAllByText(/<script>alert\(1\)<\/script>/).length).toBeGreaterThan(0);
+  });
+});
+
+const podcastPost: Post = {
+  ...existingPost,
+  id: 'p1',
+  slug: 'episodio-1',
+  post_type: 'podcast',
+  podcast: {
+    audio_url: 'https://example.com/ep1.mp3',
+    audio_type: 'audio/mpeg',
+    duration_seconds: 1800,
+    episode_number: 7,
+    season_number: 2,
+    episode_type: 'full',
+    explicit: true,
+    guid: 'guid-123',
+  },
+  term_slugs: ['react', 'rust'],
+};
+
+const softwarePost: Post = {
+  ...existingPost,
+  id: 's1',
+  slug: 'mi-app',
+  post_type: 'software',
+  software: {
+    version: '1.2.3',
+    license: 'MIT',
+    repository_url: 'https://example.com/repo',
+    download_url: 'https://example.com/app.tar.gz',
+    changelog_md: '# Cambios',
+    requirements_md: 'Linux',
+    platform: 'linux',
+    architecture: 'x86_64',
+  },
+  term_slugs: ['utilidad'],
+};
+
+describe('Editor de posts: metadatos 1:1 y términos', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('muestra la sección de podcast y pre-rellena metadatos y términos en edición', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, podcastPost)),
+    );
+
+    renderEdit('p1');
+
+    expect(await screen.findByText(/metadatos de podcast/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/URL de audio/i)).toHaveValue('https://example.com/ep1.mp3');
+    expect(screen.getByLabelText(/tipo de audio/i)).toHaveValue('audio/mpeg');
+    expect(screen.getByLabelText(/duración/i)).toHaveValue('1800');
+    expect(screen.getByLabelText(/número de episodio/i)).toHaveValue('7');
+    expect(screen.getByLabelText(/número de temporada/i)).toHaveValue('2');
+    expect(screen.getByLabelText(/tipo de episodio/i)).toHaveValue('full');
+    expect(screen.getByLabelText(/guid/i)).toHaveValue('guid-123');
+    expect(screen.getByRole('switch', { name: /explícito/i })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByLabelText(/términos/i)).toHaveValue('react, rust');
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+  });
+
+  it('muestra la sección de software y pre-rellena metadatos y términos en edición', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, softwarePost)),
+    );
+
+    renderEdit('s1');
+
+    expect(await screen.findByText(/metadatos de software/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/versión/i)).toHaveValue('1.2.3');
+    expect(screen.getByLabelText(/licencia/i)).toHaveValue('MIT');
+    expect(screen.getByLabelText(/URL del repositorio/i)).toHaveValue('https://example.com/repo');
+    expect(screen.getByLabelText(/URL de descarga/i)).toHaveValue(
+      'https://example.com/app.tar.gz',
+    );
+    expect(screen.getByLabelText(/changelog/i)).toHaveValue('# Cambios');
+    expect(screen.getByLabelText(/requisitos/i)).toHaveValue('Linux');
+    expect(screen.getByLabelText(/plataforma/i)).toHaveValue('linux');
+    expect(screen.getByLabelText(/arquitectura/i)).toHaveValue('x86_64');
+    expect(screen.getByLabelText(/términos/i)).toHaveValue('utilidad');
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+  });
+
+  it('no muestra secciones de metadatos para un post normal, pero sí Términos', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, existingPost)),
+    );
+
+    renderEdit('123');
+
+    expect(await screen.findByDisplayValue('Post existente')).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/términos/i)).toBeInTheDocument();
+  });
+
+  it('envía term_slugs (trim, sin vacíos ni duplicados) al crear un post, sin podcast ni software', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return jsonResponse(201, existingPost);
+      }
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Post con términos');
+    await user.type(screen.getByLabelText(/slug/i), 'post-con-terminos');
+    await user.type(screen.getByLabelText(/términos/i), ' react, rust , react,, podcast ');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.term_slugs).toEqual(['react', 'rust', 'podcast']);
+    expect(body).not.toHaveProperty('podcast');
+    expect(body).not.toHaveProperty('software');
+  });
+
+  it('sincroniza software y términos al editar (PUT), sin podcast', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, softwarePost);
+      }
+      return jsonResponse(200, softwarePost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('s1');
+
+    const versionInput = await screen.findByLabelText(/versión/i);
+    await user.clear(versionInput);
+    await user.type(versionInput, '2.0.0');
+    const termsInput = screen.getByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.type(termsInput, 'utilidad{enter}cli');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall?.[0]).toBe('/api/admin/posts/s1');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.post_type).toBe('software');
+    expect(body.software).toMatchObject({
+      version: '2.0.0',
+      license: 'MIT',
+      repository_url: 'https://example.com/repo',
+      platform: 'linux',
+      architecture: 'x86_64',
+    });
+    expect(body).not.toHaveProperty('podcast');
+    expect(body.term_slugs).toEqual(['utilidad', 'cli']);
+  });
+
+  it('sincroniza podcast y términos al editar (PUT)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const termsInput = await screen.findByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.type(termsInput, 'nuevo, react');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall?.[0]).toBe('/api/admin/posts/p1');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.podcast).toMatchObject({
+      audio_url: 'https://example.com/ep1.mp3',
+      duration_seconds: 1800,
+      episode_number: 7,
+      season_number: 2,
+      explicit: true,
+    });
+    expect(body.term_slugs).toEqual(['nuevo', 'react']);
+    expect(body).not.toHaveProperty('software');
+  });
+
+  it('bloquea el guardado de un podcast sin URL de audio', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const audioInput = await screen.findByLabelText(/URL de audio/i);
+    await user.clear(audioInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/URL de audio es obligatoria/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
+  });
+
+  it('bloquea el guardado de un software sin versión', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, softwarePost);
+      }
+      return jsonResponse(200, softwarePost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('s1');
+
+    const versionInput = await screen.findByLabelText(/versión/i);
+    await user.clear(versionInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/versión es obligatoria/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
+  });
+
+  it('envía term_slugs como [] al editar cuando se borran todos los términos', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const termsInput = await screen.findByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.term_slugs).toEqual([]);
+  });
+});
+
+describe('Editor de posts: a11y, validación y contraseña retirada', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('no muestra campo de contraseña en edición y nunca envía password_hash', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, existingPost);
+      }
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+    await screen.findByDisplayValue('Post existente');
+
+    expect(screen.queryByLabelText(/contraseña/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).not.toHaveProperty('password_hash');
+  });
+
+  it('marca errores de campo con aria-invalid/aria-describedby y enfoca el primero', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => jsonResponse(201, existingPost));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    const titleInput = await screen.findByLabelText(/t.tulo/i);
+    const titleError = await screen.findByText('El título es obligatorio');
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleError).toHaveAttribute('id');
+    expect(titleInput).toHaveAttribute('aria-describedby', titleError.getAttribute('id'));
+    expect(document.activeElement).toBe(titleInput);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('la alerta 404 de carga ofrece acción para volver al listado', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => jsonResponse(404, { error: 'not found' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('inexistente');
+
+    expect(await screen.findByText(/post no encontrado/i)).toBeInTheDocument();
+    const back = screen.getByRole('button', { name: /volver al listado/i });
+    await user.click(back);
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+  });
+
+  it('bloquea guardado de capítulo sin tutorial_id con error de campo', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse(201, existingPost);
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Capítulo suelto');
+    await user.type(screen.getByLabelText(/slug/i), 'capitulo-suelto');
+
+    // Cambiar tipo a chapter via el onChange expuesto por AntD Select (combobox)
+    const typeInput = screen.getByLabelText(/tipo/i);
+    fireEvent.mouseDown(typeInput);
+    const option = await screen.findByTitle('chapter');
+    fireEvent.click(option);
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    const err = await screen.findByText(/tutorial.*obligatorio/i);
+    expect(err).toBeInTheDocument();
+    const tutorialInput = screen.getByLabelText(/tutorial id/i);
+    expect(tutorialInput).toHaveAttribute('aria-invalid', 'true');
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'POST')).toBe(false);
+  });
+
+  it('bloquea guardado con visibilidad password y muestra aviso (sin enviar password_hash)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse(201, existingPost);
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Secreto');
+    await user.type(screen.getByLabelText(/slug/i), 'secreto');
+
+    const visInput = screen.getByLabelText(/visibilidad/i);
+    fireEvent.mouseDown(visInput);
+    const option = await screen.findByTitle('password');
+    fireEvent.click(option);
+
+    // Debe mostrar aviso de que la gestión de contraseña llegará después
+    expect(await screen.findByText(/contrase.*fase posterior|contrase.*no disponible|gestión de contraseña/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    // Debe bloquearse con aviso claro (no enviar)
+    expect(await screen.findByText(/no se puede guardar|contrase.*no disponible|elige otra visibilidad/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'POST')).toBe(false);
+  });
+
+  it('cambia de tipo post->podcast y post->software y refleja secciones', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, existingPost)));
+
+    renderEdit('123');
+    await screen.findByDisplayValue('Post existente');
+
+    // post -> podcast
+    const typeInput = screen.getByLabelText(/tipo/i);
+    fireEvent.mouseDown(typeInput);
+    fireEvent.click(await screen.findByTitle('podcast'));
+    expect(await screen.findByText(/metadatos de podcast/i)).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+
+    // podcast -> software
+    fireEvent.mouseDown(screen.getByLabelText(/^tipo$/i));
+    fireEvent.click(await screen.findByTitle('software'));
+    expect(await screen.findByText(/metadatos de software/i)).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+  });
+});
+
