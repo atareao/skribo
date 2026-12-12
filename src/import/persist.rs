@@ -404,6 +404,20 @@ pub async fn persist_post_tx_with_featured(
     Ok(outcome)
 }
 
+/// Variante pública usada por el orquestador: devuelve `(outcome,
+/// terms_created, redirect_created)`.
+pub async fn persist_post_tx_impl_public(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &WxrItem,
+    converted: &ConvertedContent,
+    custom_map: &HashMap<String, String>,
+    featured_media_id: Option<String>,
+) -> AppResult<(PersistOutcome, usize, bool)> {
+    let (outcome, side) =
+        persist_post_tx_impl(tx, item, converted, custom_map, featured_media_id).await?;
+    Ok((outcome, side.terms_created, side.redirect_created))
+}
+
 async fn persist_post_tx_impl(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &WxrItem,

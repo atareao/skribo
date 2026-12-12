@@ -6,6 +6,7 @@
 pub mod content;
 pub mod media;
 pub mod persist;
+pub mod run;
 pub mod wxr;
 
 use std::path::PathBuf;

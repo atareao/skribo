@@ -16,6 +16,8 @@ mod notifications;
 mod public;
 mod web;
 
+use std::path::PathBuf;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::{fmt, EnvFilter};
@@ -60,6 +62,30 @@ enum Commands {
     McpStdio,
     /// Sincroniza comentarios con Mastodon
     SyncMastodon,
+    /// Importa contenido desde fuentes externas
+    Import {
+        #[command(subcommand)]
+        source: ImportSource,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ImportSource {
+    /// Importa un export WXR de WordPress
+    Wordpress {
+        /// Fichero WXR o directorio con exports (.wxr/.xml)
+        #[arg(long)]
+        input: PathBuf,
+        /// Directorio de uploads de WordPress para resolver adjuntos
+        #[arg(long)]
+        media_dir: Option<PathBuf>,
+        /// JSON de mapeo de tipos custom `{ "portfolio": "page" }`
+        #[arg(long)]
+        map: Option<PathBuf>,
+        /// Analiza y reporta sin escribir en la base de datos
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -198,6 +224,25 @@ async fn run_other(command: Commands, config: AppConfig) -> Result<()> {
         Commands::SyncMastodon => {
             tracing::info!("Sync Mastodon no implementado aún");
         }
+        Commands::Import { source } => match source {
+            ImportSource::Wordpress {
+                input,
+                media_dir,
+                map,
+                dry_run,
+            } => {
+                let db = Database::new(&config.database_path).await?;
+                db.migrate().await?;
+                let options = import::ImportOptions {
+                    input,
+                    media_dir,
+                    map,
+                    dry_run,
+                };
+                let report = import::run::run_import(&db, &options, &config.media_dir).await?;
+                print!("{}", import::run::format_report(&report));
+            }
+        },
     }
 
     Ok(())
@@ -226,4 +271,30 @@ async fn shutdown_signal() {
         _ = terminate => {},
     }
     tracing::info!("Señal de terminación recibida, apagando...");
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn import_wordpress_parsea_argumentos() {
+        let cli = Cli::try_parse_from([
+            "skribo",
+            "import",
+            "wordpress",
+            "--input",
+            "export.xml",
+            "--media-dir",
+            "uploads",
+            "--dry-run",
+        ])
+        .expect("los argumentos deben parsear");
+        assert!(matches!(cli.command, Commands::Import { .. }));
+    }
+
+    #[test]
+    fn import_wordpress_sin_input_falla() {
+        assert!(Cli::try_parse_from(["skribo", "import", "wordpress"]).is_err());
+    }
 }
