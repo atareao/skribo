@@ -24,6 +24,7 @@ import {
 } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { deleteMedia, listMedia, updateMedia, uploadMedia } from '../api/client';
+import { copyText } from '../utils/clipboard';
 import type { MediaFile } from '../types/content';
 
 const { Text } = Typography;
@@ -66,30 +67,6 @@ function thumbnailUrl(item: MediaFile): string {
     if (variant.width < smallest.width) smallest = variant;
   }
   return smallest.url || item.url;
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // cae al fallback
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export interface MediaCardProps {
@@ -292,13 +269,17 @@ export default function Media(props: MediaProps) {
       try {
         await deleteMedia(item.id);
         void message.success('Fichero borrado');
+        // Una sola fuente de refresco: si era el último elemento de una
+        // página no inicial, retroceder de página ya recarga la lista;
+        // en el resto de casos, bump de reloadKey.
         if (items.length === 1 && pagination.offset > 0) {
           setPagination((prev) => ({
             limit: prev.limit,
             offset: Math.max(0, prev.offset - prev.limit),
           }));
+        } else {
+          refresh();
         }
-        refresh();
       } catch (err) {
         void message.error(errorMessage(err, 'Error al borrar el fichero'));
       }

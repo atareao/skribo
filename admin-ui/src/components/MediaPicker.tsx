@@ -3,6 +3,7 @@ import type { UploadProps } from 'antd';
 import { FileOutlined, InboxOutlined } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { listMedia, uploadMedia } from '../api/client';
+import { copyText } from '../utils/clipboard';
 import type { MediaFile } from '../types/content';
 
 const { Text } = Typography;
@@ -43,6 +44,21 @@ interface PickerCardProps {
 
 const PickerCard = memo(function PickerCard({ item, onSelect }: PickerCardProps) {
   const isImage = item.mime_type.startsWith('image/');
+
+  const handleCopy = useCallback(async () => {
+    let absolute: string;
+    try {
+      absolute = new URL(item.url, window.location.origin).href;
+    } catch {
+      absolute = item.url;
+    }
+    const ok = await copyText(absolute);
+    if (ok) {
+      void message.success('URL copiada en el portapapeles');
+    } else {
+      void message.error(`No se pudo copiar la URL: ${absolute}`);
+    }
+  }, [item.url]);
   return (
     <div
       style={{
@@ -88,6 +104,15 @@ const PickerCard = memo(function PickerCard({ item, onSelect }: PickerCardProps)
         >
           Seleccionar
         </Button>
+        <Button
+          size="small"
+          aria-label={`Copiar URL de ${item.original_name}`}
+          onClick={() => {
+            void handleCopy();
+          }}
+        >
+          Copiar URL
+        </Button>
       </div>
     </div>
   );
@@ -106,6 +131,17 @@ export default function MediaPicker({
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Al abrir, normaliza a la primera página durante el render (patrón
+  // recomendado por React): el único efecto de carga de abajo se dispara
+  // una sola vez por apertura, sin fetch duplicado.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open && !prevOpen) {
+    setPrevOpen(true);
+    if (page !== 1) setPage(1);
+  } else if (!open && prevOpen) {
+    setPrevOpen(false);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -130,14 +166,6 @@ export default function MediaPicker({
       cancelled = true;
     };
   }, [open, page, pageSize, reloadKey]);
-
-  // Al abrir, resetea a la primera página y fuerza recarga.
-  useEffect(() => {
-    if (open) {
-      setPage(1);
-      setReloadKey((k) => k + 1);
-    }
-  }, [open]);
 
   const handleUpload = useCallback<NonNullable<UploadProps['customRequest']>>(
     async ({ file, onError, onProgress, onSuccess }) => {

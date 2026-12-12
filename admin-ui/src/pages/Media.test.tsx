@@ -204,4 +204,48 @@ describe('Media: biblioteca de medios', () => {
     expect(await screen.findByText('boom interno')).toBeInTheDocument();
     expect(screen.getByText(/Arrastra un fichero/)).toBeInTheDocument();
   });
+
+  it('muestra el error de una subida rechazada con 400 y no refresca como éxito', async () => {
+    const user = userEvent.setup();
+    mocks.uploadMedia.mockRejectedValue(
+      new Error(JSON.stringify({ error: 'Tipo de fichero no soportado' })),
+    );
+
+    const { container } = render(<Media />);
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    const callsAfterLoad = mocks.listMedia.mock.calls.length;
+
+    const input = container.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(
+      input as HTMLInputElement,
+      new File(['contenido'], 'mal.png', { type: 'image/png' }),
+    );
+
+    expect(await screen.findByText('Tipo de fichero no soportado')).toBeInTheDocument();
+    expect(screen.queryByText(/Fichero subido correctamente/)).not.toBeInTheDocument();
+    expect(mocks.listMedia.mock.calls.length).toBe(callsAfterLoad);
+  });
+
+  it('muestra el error de una subida rechazada con 413 y no refresca como éxito', async () => {
+    const user = userEvent.setup();
+    mocks.uploadMedia.mockRejectedValue(
+      new Error(JSON.stringify({ error: 'Fichero demasiado grande' })),
+    );
+
+    const { container } = render(<Media />);
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    const callsAfterLoad = mocks.listMedia.mock.calls.length;
+
+    const input = container.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    await user.upload(
+      input as HTMLInputElement,
+      new File(['contenido'], 'grande.png', { type: 'image/png' }),
+    );
+
+    expect(await screen.findByText('Fichero demasiado grande')).toBeInTheDocument();
+    expect(screen.queryByText(/Fichero subido correctamente/)).not.toBeInTheDocument();
+    expect(mocks.listMedia.mock.calls.length).toBe(callsAfterLoad);
+  });
 });

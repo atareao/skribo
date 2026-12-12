@@ -64,7 +64,7 @@ async function apiRequest<T>(
 }
 
 export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
-  return apiRequest<T>(path, init!);
+  return apiRequest<T>(path, init ?? {});
 }
 
 export async function apiSend<T>(path: string, init: RequestInit): Promise<T> {
