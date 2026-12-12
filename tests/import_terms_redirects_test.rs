@@ -58,7 +58,7 @@ async fn importa_categoria_y_etiqueta_y_asocia_al_post() {
         ],
     );
 
-    let report = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let report = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
 
@@ -114,7 +114,7 @@ async fn reutiliza_termino_existente_por_slug_sin_duplicar() {
         vec![term("category", "noticias", "Noticias")],
     );
 
-    let report = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let report = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
 
@@ -148,7 +148,7 @@ async fn crea_redirect_301_cuando_permalink_difiere_de_canonica() {
         vec![],
     );
 
-    let report = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let report = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
 
@@ -172,7 +172,7 @@ async fn no_crea_redirect_cuando_la_ruta_coincide() {
     // La ruta canónica de un post en skribo es /post/<slug>/
     let item = item_with_terms("40", "mi-post", "https://example.com/post/mi-post/", vec![]);
 
-    let report = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let report = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
 
@@ -206,7 +206,7 @@ async fn redirect_preexistente_no_se_sobrescribe() {
         vec![],
     );
 
-    let report = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let report = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
 
@@ -235,14 +235,14 @@ async fn segunda_importacion_no_duplica_terminos_ni_redirects() {
         ],
     );
 
-    let r1 = persist_posts_batch(&db.write_pool, std::slice::from_ref(&item), &empty_map())
+    let r1 = persist_posts_batch(&db, std::slice::from_ref(&item), &empty_map())
         .await
         .unwrap();
     assert_eq!(r1.created, 1);
     assert_eq!(r1.terms_created, 2);
     assert_eq!(r1.redirects_created, 1);
 
-    let r2 = persist_posts_batch(&db.write_pool, &[item], &empty_map())
+    let r2 = persist_posts_batch(&db, &[item], &empty_map())
         .await
         .unwrap();
     assert_eq!(r2.created, 0);

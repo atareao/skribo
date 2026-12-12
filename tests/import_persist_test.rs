@@ -185,7 +185,7 @@ async fn batch_persists_all_and_is_visible() {
     draft.status = "draft".to_string();
     let items = vec![wxr_item("42", "hola-wp", "Hola WP"), page, draft];
 
-    let report = persist_posts_batch(&db.write_pool, &items, &empty_map())
+    let report = persist_posts_batch(&db, &items, &empty_map())
         .await
         .unwrap();
 
@@ -273,4 +273,27 @@ async fn new_post_external_id_round_trips_through_create_post() {
     };
     let post2 = create_post(&db.write_pool, &sin_external).await.unwrap();
     assert_eq!(post2.external_id, None);
+}
+
+#[tokio::test]
+async fn item_con_error_no_aborta_el_lote() {
+    let (_dir, db) = setup_db().await;
+    let ok1 = wxr_item("70", "valido-uno", "Válido uno");
+    // Slug inválido (espacios): error aislado de conversión/validación del ítem.
+    let bad = wxr_item("71", "slug invalido", "Roto");
+    let ok2 = wxr_item("72", "valido-dos", "Válido dos");
+
+    let report = persist_posts_batch(&db, &[ok1, bad, ok2], &empty_map())
+        .await
+        .expect("un ítem con error no debe abortar el resto del lote");
+
+    assert_eq!(report.created, 2, "los ítems válidos deben importarse");
+    assert_eq!(count_posts(&db).await, 2);
+    assert_eq!(
+        report.errors.len(),
+        1,
+        "el ítem roto se registra como error"
+    );
+    assert_eq!(report.errors[0].external_id, "wp:71");
+    assert!(!report.errors[0].reason.is_empty());
 }

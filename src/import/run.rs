@@ -18,14 +18,15 @@ use crate::import::persist::{persist_post_tx_impl_public, PersistOutcome, Skippe
 use crate::import::wxr::parse_wxr_file;
 use crate::import::{ImportOptions, WxrItem};
 
-/// Error aislado de un único ítem (no aborta la importación global).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemError {
-    /// `external_id` (`wp:<post_id>`) del ítem con error.
-    pub external_id: String,
-    /// Descripción del error.
-    pub reason: String,
-}
+/// Tamaño máximo de lote para acotar el working set post-parseo.
+///
+/// El parser WXR (`parse_wxr_file`) materializa la lista completa de ítems
+/// (limitación documentada: no es un iterador puro). El procesamiento
+/// (importación de medios + conversión + persistencia) se hace drenando en
+/// trozos de este tamaño para no retener temporales de todos los ítems a la vez.
+const IMPORT_CHUNK_SIZE: usize = 100;
+
+pub use super::persist::ItemError;
 
 /// Reporte final de una importación (tarea 9.2).
 #[derive(Debug, Clone, Default)]
@@ -110,38 +111,58 @@ fn load_custom_map(map_path: Option<&Path>) -> anyhow::Result<HashMap<String, St
     Ok(map)
 }
 
-/// Ejecuta la importación completa y devuelve el reporte.
+/// Núcleo canónico de orquestación de la importación.
 ///
-/// Orden: resolver entrada y mapa -> parsear WXR -> importar medios ->
-/// persistir posts (con términos y redirecciones). Un error fatal previo a
-/// la escritura (entrada inexistente, WXR ilegible, mapa inválido) aborta
-/// con `Err`; los errores por ítem se acumulan en [`ImportReport::errors`].
-pub async fn run_import(
+/// Implementa en un único lugar: importación de medios + persistencia por ítem
+/// en transacción + contabilidad + política "error por ítem NO aborta el resto"
+/// (se registra en el reporte y se continúa) + dry-run con rollback.
+///
+/// Los ítems se drenan en lotes acotados de [`IMPORT_CHUNK_SIZE`] para limitar
+/// el working set post-parseo (el parser WXR materializa la lista completa;
+/// limitación documentada, no se reescribe `wxr.rs`).
+pub async fn import_items(
     db: &Database,
-    opts: &ImportOptions,
-    target_media_dir: &Path,
+    items: impl IntoIterator<Item = WxrItem>,
+    custom_map: &HashMap<String, String>,
+    media_config: Option<&MediaImportConfig>,
+    dry_run: bool,
 ) -> anyhow::Result<ImportReport> {
-    let files = resolve_input_files(&opts.input)?;
-    let custom_map = load_custom_map(opts.map.as_deref())?;
+    import_items_impl(
+        db,
+        items,
+        custom_map,
+        media_config,
+        dry_run,
+        convert_wordpress_html,
+    )
+    .await
+}
 
-    let mut items: Vec<WxrItem> = Vec::new();
-    for file in &files {
-        let mut parsed = parse_wxr_file(file)
-            .with_context(|| format!("no se pudo parsear el WXR {}", file.display()))?;
-        items.append(&mut parsed);
-    }
-
+async fn import_items_impl<F>(
+    db: &Database,
+    items: impl IntoIterator<Item = WxrItem>,
+    custom_map: &HashMap<String, String>,
+    media_config: Option<&MediaImportConfig>,
+    dry_run: bool,
+    convert: F,
+) -> anyhow::Result<ImportReport>
+where
+    F: Fn(&str) -> Result<crate::import::content::ConvertedContent, crate::import::ImportError>,
+{
+    // El parser ya materializa todos los ítems; se conserva la lista para la
+    // fase de medios (la destacada puede referenciar un adjunto posterior).
+    // La fase de posts drena en lotes acotados (ver IMPORT_CHUNK_SIZE).
+    let mut items: Vec<WxrItem> = items.into_iter().collect();
     let mut report = ImportReport {
-        dry_run: opts.dry_run,
+        dry_run,
         ..ImportReport::default()
     };
 
-    // 1) Medios: solo en ejecución real (dry-run no escribe ficheros ni BD).
+    // 1) Medios (solo ejecución real): importa adjuntos y construye el mapa
+    //    wp_post_id -> media_file_id para resolver featured_media_id.
     let mut attachment_media: HashMap<String, String> = HashMap::new();
-    if !opts.dry_run {
-        if let Some(source_dir) = opts.media_dir.as_ref() {
-            let media_config =
-                MediaImportConfig::new(source_dir.clone(), target_media_dir.to_path_buf());
+    if !dry_run {
+        if let Some(media_config) = media_config {
             for item in &items {
                 let Some(url) = item
                     .attachment_url
@@ -151,7 +172,7 @@ pub async fn run_import(
                 else {
                     continue;
                 };
-                let outcome = media::import_attachment(db, &media_config, url).await?;
+                let outcome = media::import_attachment(db, media_config, url).await?;
                 match outcome {
                     MediaImportOutcome::Imported(file) => {
                         attachment_media.insert(item.post_id.trim().to_string(), file.id);
@@ -204,65 +225,107 @@ pub async fn run_import(
     }
 
     // 2) Posts/términos/redirects en una única transacción. En dry-run se
-    // hace rollback explícito para no escribir nada.
+    //    hace rollback explícito para no escribir nada.
     let mut tx = db.write_pool.begin().await?;
-    for item in &items {
-        let external_id = external_id_for(item);
-        let converted = match convert_wordpress_html(&item.content_html_raw) {
-            Ok(c) => c,
-            Err(err) => {
-                report.errors.push(ItemError {
-                    external_id,
-                    reason: err.to_string(),
-                });
-                continue;
-            }
-        };
-        let featured_media_id = item
-            .thumbnail_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|tid| attachment_media.get(tid).cloned());
+    while !items.is_empty() {
+        let drain_to = items.len().min(IMPORT_CHUNK_SIZE);
+        let chunk: Vec<WxrItem> = items.drain(..drain_to).collect();
+        for item in &chunk {
+            let external_id = external_id_for(item);
+            let converted = match convert(&item.content_html_raw) {
+                Ok(c) => c,
+                Err(err) => {
+                    // Error aislado de conversión: se registra y se continúa.
+                    report.errors.push(ItemError {
+                        external_id,
+                        reason: err.to_string(),
+                    });
+                    continue;
+                }
+            };
+            let featured_media_id = item
+                .thumbnail_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|tid| attachment_media.get(tid).cloned());
 
-        match persist_post_tx_impl_public(&mut tx, item, &converted, &custom_map, featured_media_id)
+            match persist_post_tx_impl_public(
+                &mut tx,
+                item,
+                &converted,
+                custom_map,
+                featured_media_id,
+            )
             .await
-        {
-            Ok((outcome, terms_created, redirect_created)) => {
-                report.terms_created += terms_created;
-                if redirect_created {
-                    report.redirects_created += 1;
+            {
+                Ok((outcome, terms_created, redirect_created)) => {
+                    report.terms_created += terms_created;
+                    if redirect_created {
+                        report.redirects_created += 1;
+                    }
+                    match outcome {
+                        PersistOutcome::Created(_) => report.posts_imported += 1,
+                        PersistOutcome::AlreadyImported { .. } => {
+                            report.posts_already_imported += 1;
+                        }
+                        PersistOutcome::Skipped {
+                            external_id,
+                            reason,
+                        } => report.skipped.push(SkippedItem {
+                            external_id,
+                            reason,
+                        }),
+                    }
                 }
-                match outcome {
-                    PersistOutcome::Created(_) => report.posts_imported += 1,
-                    PersistOutcome::AlreadyImported { .. } => report.posts_already_imported += 1,
-                    PersistOutcome::Skipped {
+                Err(err) => {
+                    // Error aislado de ítem (p. ej. slug inválido): se registra y
+                    // se continúa con el resto. La transacción sigue viva.
+                    report.errors.push(ItemError {
                         external_id,
-                        reason,
-                    } => report.skipped.push(SkippedItem {
-                        external_id,
-                        reason,
-                    }),
+                        reason: err.to_string(),
+                    });
                 }
-            }
-            Err(err) => {
-                // Error aislado de ítem (p. ej. slug inválido): se registra y
-                // se continúa con el resto. La transacción sigue viva.
-                report.errors.push(ItemError {
-                    external_id,
-                    reason: err.to_string(),
-                });
             }
         }
+        // `chunk` se suelta aquí, liberando content_html_raw de este lote.
     }
 
-    if opts.dry_run {
+    if dry_run {
         tx.rollback().await?;
     } else {
         tx.commit().await?;
     }
 
     Ok(report)
+}
+
+/// Ejecuta la importación completa y devuelve el reporte.
+///
+/// Orden: resolver entrada y mapa -> parsear WXR -> delegar en
+/// [`import_items`] (núcleo canónico). Un error fatal previo a la
+/// escritura (entrada inexistente, WXR ilegible, mapa inválido) aborta
+/// con `Err`; los errores por ítem se acumulan en [`ImportReport::errors`].
+pub async fn run_import(
+    db: &Database,
+    opts: &ImportOptions,
+    target_media_dir: &Path,
+) -> anyhow::Result<ImportReport> {
+    let files = resolve_input_files(&opts.input)?;
+    let custom_map = load_custom_map(opts.map.as_deref())?;
+
+    let mut items: Vec<WxrItem> = Vec::new();
+    for file in &files {
+        let mut parsed = parse_wxr_file(file)
+            .with_context(|| format!("no se pudo parsear el WXR {}", file.display()))?;
+        items.append(&mut parsed);
+    }
+
+    let media_config = opts.media_dir.as_ref().map(|source_dir| {
+        MediaImportConfig::new(source_dir.clone(), target_media_dir.to_path_buf())
+    });
+
+    import_items(db, items, &custom_map, media_config.as_ref(), opts.dry_run).await
 }
 
 /// Formatea el reporte para stdout (una línea por contador y detalle de
@@ -529,6 +592,73 @@ mod tests {
             .await
             .expect("importación desde directorio");
         assert_eq!(report.posts_imported, 2);
+    }
+
+    #[tokio::test]
+    async fn contenido_no_convertible_no_aborta_el_resto() {
+        let fx = fx().await;
+        let items = vec![
+            WxrItem {
+                post_id: "701".to_string(),
+                post_type: "post".to_string(),
+                title: "Válido".to_string(),
+                slug: "valido".to_string(),
+                content_html_raw: "<p>Contenido válido.</p>".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/valido/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+            WxrItem {
+                post_id: "702".to_string(),
+                post_type: "post".to_string(),
+                title: "Roto".to_string(),
+                slug: "roto".to_string(),
+                content_html_raw: "CONTENIDO_NO_CONVERTIBLE".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/roto/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+            WxrItem {
+                post_id: "703".to_string(),
+                post_type: "post".to_string(),
+                title: "También válido".to_string(),
+                slug: "tambien-valido".to_string(),
+                content_html_raw: "<p>Otro contenido válido.</p>".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/tambien-valido/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+        ];
+
+        let report = import_items_impl(&fx.db, items, &HashMap::new(), None, false, |html| {
+            if html == "CONTENIDO_NO_CONVERTIBLE" {
+                return Err(crate::import::ImportError::Conversion(
+                    "contenido no convertible".to_string(),
+                ));
+            }
+            convert_wordpress_html(html)
+        })
+        .await
+        .expect("un ítem no convertible no debe abortar el lote");
+
+        assert_eq!(report.posts_imported, 2, "los válidos se importan");
+        assert_eq!(report.errors.len(), 1, "el roto se registra como error");
+        assert_eq!(report.errors[0].external_id, "wp:702");
+        assert!(
+            report.errors[0].reason.contains("no convertible"),
+            "motivo: {}",
+            report.errors[0].reason
+        );
+        assert_eq!(count(&fx.db, "posts").await, 2);
     }
 
     #[tokio::test]

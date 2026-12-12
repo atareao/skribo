@@ -53,12 +53,24 @@ pub struct BatchReport {
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
+    /// Errores por ítem (conversión de contenido, slug inválido, ...). Un
+    /// error de ítem nunca aborta el resto del lote.
+    pub errors: Vec<ItemError>,
 }
 
 /// Ítem omitido con motivo.
 #[derive(Debug, Clone)]
 pub struct SkippedItem {
     pub external_id: String,
+    pub reason: String,
+}
+
+/// Error aislado de un único ítem (no aborta la importación del resto).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemError {
+    /// `external_id` (`wp:<post_id>`) del ítem con error.
+    pub external_id: String,
+    /// Descripción del error.
     pub reason: String,
 }
 
@@ -509,144 +521,56 @@ pub async fn persist_post(
     Ok(outcome)
 }
 
-/// Persiste un lote de ítems WXR en una única transacción atómica.
+fn report_from_import(r: super::run::ImportReport) -> BatchReport {
+    BatchReport {
+        created: r.posts_imported,
+        already_imported: r.posts_already_imported,
+        skipped: r.skipped,
+        media_imported: r.media_imported,
+        media_skipped: r.media_skipped,
+        media_missing: r.media_missing,
+        terms_created: r.terms_created,
+        redirects_created: r.redirects_created,
+        errors: r.errors,
+    }
+}
+
+/// Persiste un lote de ítems WXR delegando en el núcleo canónico
+/// [`super::run::import_items`].
 ///
-/// Si cualquier error inesperado de BD ocurre, la transacción completa se
-/// revierte (rollback por drop). Los ítems omitidos por reglas de negocio
-/// (idempotencia/colisión/estado) se registran en el reporte, no abortan.
+/// Los errores por ítem (conversión, slug inválido, etc.) se registran en
+/// el reporte y NO abortan el resto del lote. Los omitidos por reglas de
+/// negocio (idempotencia/colisión/estado) también se registran.
 pub async fn persist_posts_batch(
-    pool: &SqlitePool,
+    db: &crate::db::Database,
     items: &[WxrItem],
     custom_map: &HashMap<String, String>,
 ) -> AppResult<BatchReport> {
-    let mut tx = pool.begin().await.map_err(AppError::Database)?;
-    let mut report = BatchReport::default();
-
-    for item in items {
-        let converted = super::content::convert_wordpress_html(&item.content_html_raw)
-            .map_err(|e| AppError::Internal(format!("conversión de contenido falló: {e}")))?;
-        let (outcome, side) =
-            persist_post_tx_impl(&mut tx, item, &converted, custom_map, None).await?;
-        report.terms_created += side.terms_created;
-        if side.redirect_created {
-            report.redirects_created += 1;
-        }
-        match outcome {
-            PersistOutcome::Created(_) => report.created += 1,
-            PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
-            PersistOutcome::Skipped {
-                external_id,
-                reason,
-            } => report.skipped.push(SkippedItem {
-                external_id,
-                reason,
-            }),
-        }
-    }
-
-    tx.commit().await.map_err(AppError::Database)?;
-    Ok(report)
+    let report = super::run::import_items(db, items.iter().cloned(), custom_map, None, false)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    Ok(report_from_import(report))
 }
 
-/// Persiste un lote importando también los medios adjuntos.
+/// Persiste un lote importando también los medios adjuntos, delegando en el
+/// núcleo canónico [`super::run::import_items`].
 ///
-/// Primero se importan los adjuntos (`wp:attachment_url`) resolviéndolos por
-/// basename en `media_config.source_dir` y almacenándolos con
-/// `crate::media::store_media` en `media_config.target_dir` (dedup `sha256`).
-/// Después se persisten los posts, asignando `featured_media_id` desde
-/// `_thumbnail_id` cuando el adjunto se importó. Un adjunto ausente genera
-/// un aviso en [`BatchReport::media_missing`], nunca aborta el lote.
+/// Un adjunto ausente genera un aviso en [`BatchReport::media_missing`], nunca
+/// aborta el lote. Un error por ítem tampoco aborta el resto.
 pub async fn persist_posts_batch_with_media(
     db: &crate::db::Database,
     items: &[WxrItem],
     custom_map: &HashMap<String, String>,
     media_config: &super::media::MediaImportConfig,
 ) -> AppResult<BatchReport> {
-    use super::media::{self, MediaImportOutcome};
-
-    // Mapa wp_post_id (del adjunto) -> id en media_files.
-    let mut attachment_media: HashMap<String, String> = HashMap::new();
-    let mut media_imported: usize = 0;
-    let mut media_skipped: usize = 0;
-    let mut media_missing: Vec<media::MissingMedia> = Vec::new();
-
-    for item in items {
-        let Some(url) = item
-            .attachment_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        let outcome = media::import_attachment(db, media_config, url).await?;
-        match outcome {
-            MediaImportOutcome::Imported(file) => {
-                attachment_media.insert(item.post_id.trim().to_string(), file.id);
-                media_imported += 1;
-            }
-            MediaImportOutcome::AlreadyPresent(file) => {
-                attachment_media.insert(item.post_id.trim().to_string(), file.id);
-                media_skipped += 1;
-            }
-            MediaImportOutcome::Missing {
-                reference,
-                basename,
-            } => {
-                media_missing.push(media::MissingMedia {
-                    external_id: external_id_for(item),
-                    reference,
-                    basename,
-                    reason: "adjunto no encontrado en media_dir".to_string(),
-                });
-            }
-            MediaImportOutcome::Failed { reference, reason } => {
-                media_missing.push(media::MissingMedia {
-                    external_id: external_id_for(item),
-                    reference,
-                    basename: media::basename_from_url(url),
-                    reason,
-                });
-            }
-        }
-    }
-
-    let mut tx = db.write_pool.begin().await.map_err(AppError::Database)?;
-    let mut report = BatchReport {
-        media_imported,
-        media_skipped,
-        media_missing,
-        ..BatchReport::default()
-    };
-
-    for item in items {
-        let converted = super::content::convert_wordpress_html(&item.content_html_raw)
-            .map_err(|e| AppError::Internal(format!("conversión de contenido falló: {e}")))?;
-        let featured_media_id = item
-            .thumbnail_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|tid| attachment_media.get(tid).cloned());
-        let (outcome, side) =
-            persist_post_tx_impl(&mut tx, item, &converted, custom_map, featured_media_id).await?;
-        report.terms_created += side.terms_created;
-        if side.redirect_created {
-            report.redirects_created += 1;
-        }
-        match outcome {
-            PersistOutcome::Created(_) => report.created += 1,
-            PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
-            PersistOutcome::Skipped {
-                external_id,
-                reason,
-            } => report.skipped.push(SkippedItem {
-                external_id,
-                reason,
-            }),
-        }
-    }
-
-    tx.commit().await.map_err(AppError::Database)?;
-    Ok(report)
+    let report = super::run::import_items(
+        db,
+        items.iter().cloned(),
+        custom_map,
+        Some(media_config),
+        false,
+    )
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+    Ok(report_from_import(report))
 }
