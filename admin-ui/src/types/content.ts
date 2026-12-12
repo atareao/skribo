@@ -99,3 +99,8 @@ export interface SettingsResponse {
   categories: Record<string, SettingValue[]>;
 }
 
+export interface SettingsTestResult {
+  ok: boolean;
+  error?: string;
+}
+

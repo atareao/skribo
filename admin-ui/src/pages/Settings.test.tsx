@@ -176,3 +176,84 @@ describe('Settings: formulario por categorías', () => {
     expect(screen.getByRole('button', { name: /guardar/i })).toBeInTheDocument();
   });
 });
+
+function stubTestFetch(postStatus: number, postBody: unknown) {
+  const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      return jsonResponse(postStatus, postBody);
+    }
+    return jsonResponse(200, fixture);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function postCall(fetchMock: ReturnType<typeof stubTestFetch>) {
+  const call = fetchMock.mock.calls.find((c) => c[1]?.method === 'POST');
+  expect(call).toBeDefined();
+  return call!;
+}
+
+describe('Settings: botones Probar de integración', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('Probar smtp hace POST a /test/smtp con los valores actuales del form (sin guardar) y muestra el error del backend', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubTestFetch(200, {
+      ok: false,
+      error: 'Validación de formato OK, pero llamada real no implementada (TODO)',
+    });
+    render(<Settings />);
+
+    const host = await screen.findByLabelText(/smtp\.host/);
+    await user.clear(host);
+    await user.type(host, 'nuevo.host');
+
+    // Solo smtp es categoría de integración en el fixture: un único botón Probar
+    expect(screen.getAllByRole('button', { name: /probar/i })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+
+    expect(
+      await screen.findByText(/llamada real no implementada/i),
+    ).toBeInTheDocument();
+
+    const [url, init] = postCall(fetchMock);
+    expect(url).toBe('/api/admin/settings/test/smtp');
+    const body = JSON.parse(init?.body as string) as Record<string, unknown>;
+    expect(body.host).toBe('nuevo.host');
+    expect(body.port).toBe(587);
+    expect(typeof body.port).toBe('number');
+    // Secreto no tocado: se envía la máscara tal cual está en el form
+    expect(body.password).toBe(MASKED_SECRET);
+    expect(body.use_tls).toBe(false);
+    expect(body.use_starttls).toBe(false);
+    // No se ha guardado nada (sin PUT)
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false);
+  });
+
+  it('muestra mensaje de éxito cuando la prueba devuelve ok:true', async () => {
+    const user = userEvent.setup();
+    stubTestFetch(200, { ok: true });
+    render(<Settings />);
+
+    await screen.findByLabelText(/smtp\.host/);
+    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+
+    expect(await screen.findByText(/conexión correcta/i)).toBeInTheDocument();
+  });
+
+  it('parsea el cuerpo {error} cuando el POST de prueba responde 400', async () => {
+    const user = userEvent.setup();
+    stubTestFetch(400, { error: 'Credenciales inválidas o incompletas' });
+    render(<Settings />);
+
+    await screen.findByLabelText(/smtp\.host/);
+    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+
+    expect(
+      await screen.findByText('Credenciales inválidas o incompletas'),
+    ).toBeInTheDocument();
+  });
+});

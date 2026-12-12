@@ -14,6 +14,7 @@ import {
   MASKED_SECRET,
   type SettingValue,
   type SettingsResponse,
+  type SettingsTestResult,
 } from '../types/content';
 
 const { Text, Title, Paragraph } = Typography;
@@ -62,6 +63,50 @@ function flatten(categories: Record<string, SettingValue[]>): SettingValue[] {
   return Object.values(categories).flat();
 }
 
+type IntegrationFieldType = 'string' | 'number' | 'boolean';
+
+const INTEGRATION_FIELDS: Record<string, Record<string, IntegrationFieldType>> = {
+  matrix: { homeserver: 'string', room_id: 'string', access_token: 'string' },
+  valet: { endpoint: 'string', api_key: 'string' },
+  mastodon: {
+    instance_url: 'string',
+    client_id: 'string',
+    client_secret: 'string',
+    access_token: 'string',
+  },
+  opengist: { instance_url: 'string', api_token: 'string' },
+  umami: { script_url: 'string', website_id: 'string' },
+  smtp: {
+    host: 'string',
+    port: 'number',
+    username: 'string',
+    password: 'string',
+    from_email: 'string',
+    from_name: 'string',
+    use_tls: 'boolean',
+    use_starttls: 'boolean',
+  },
+};
+
+function isIntegrationCategory(cat: string): boolean {
+  return Object.prototype.hasOwnProperty.call(INTEGRATION_FIELDS, cat);
+}
+
+function buildTestPayload(
+  cat: string,
+  values: Values,
+): Record<string, string | number | boolean> {
+  const spec = INTEGRATION_FIELDS[cat];
+  const payload: Record<string, string | number | boolean> = {};
+  for (const [field, kind] of Object.entries(spec)) {
+    const raw = values[`${cat}.${field}`] ?? '';
+    if (kind === 'boolean') payload[field] = raw === 'true';
+    else if (kind === 'number') payload[field] = raw === '' ? 0 : Number(raw);
+    else payload[field] = raw;
+  }
+  return payload;
+}
+
 export default function Settings() {
   const [categories, setCategories] = useState<Record<string, SettingValue[]>>({});
   const [values, setValues] = useState<Values>({});
@@ -71,6 +116,10 @@ export default function Settings() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveOk, setSaveOk] = useState(false);
+  const [testing, setTesting] = useState<Record<string, boolean>>({});
+  const [testResults, setTestResults] = useState<
+    Record<string, { ok: boolean; message: string } | null>
+  >({});
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +166,38 @@ export default function Settings() {
       return next;
     });
     setValue(key, val);
+  };
+
+  const handleTest = async (cat: string) => {
+    setTesting((prev) => ({ ...prev, [cat]: true }));
+    setTestResults((prev) => ({ ...prev, [cat]: null }));
+    try {
+      // Se envían los valores ACTUALES del formulario (sin guardar).
+      // Para secretos no tocados el valor en el form sigue siendo la máscara
+      // (MASKED_SECRET): se envía tal cual; el backend solo valida formato/no-vacío.
+      const payload = buildTestPayload(cat, values);
+      const res = await apiSend<SettingsTestResult>(`/api/admin/settings/test/${cat}`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const message = res.ok
+        ? 'Conexión correcta (validación de formato)'
+        : (res.error ?? 'Prueba fallida');
+      setTestResults((prev) => ({ ...prev, [cat]: { ok: res.ok, message } }));
+    } catch (err) {
+      let message = 'No se pudo ejecutar la prueba';
+      if (err instanceof ApiErrorClass) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string };
+          message = parsed.error ?? err.message;
+        } catch {
+          message = err.message;
+        }
+      }
+      setTestResults((prev) => ({ ...prev, [cat]: { ok: false, message } }));
+    } finally {
+      setTesting((prev) => ({ ...prev, [cat]: false }));
+    }
   };
 
   const handleSave = async () => {
@@ -247,6 +328,26 @@ export default function Settings() {
                       </div>
                     );
                   })}
+                  {isIntegrationCategory(cat) && (
+                    <div style={{ marginTop: 8 }}>
+                      <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+                        <Button
+                          onClick={() => void handleTest(cat)}
+                          loading={!!testing[cat]}
+                          disabled={loading}
+                        >
+                          {`Probar ${cat}`}
+                        </Button>
+                        {testResults[cat] && (
+                          <Alert
+                            type={testResults[cat]?.ok ? 'success' : 'error'}
+                            title={testResults[cat]?.message}
+                            showIcon
+                          />
+                        )}
+                      </Space>
+                    </div>
+                  )}
                 </Space>
               ),
             }))}
