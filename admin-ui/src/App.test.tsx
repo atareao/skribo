@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
@@ -41,7 +42,9 @@ describe('App (vista según sesión)', () => {
       vi.fn(() => new Promise<Response>(() => {})),
     );
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     expect(
       screen.getByRole('status', { name: /cargando sesión/i }),
@@ -61,7 +64,9 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     expect(
       await screen.findByRole('button', {
@@ -90,7 +95,9 @@ describe('App (vista según sesión)', () => {
       value: { ...originalLocation, href: '' },
     });
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     expect(
       await screen.findByText('admin@ejemplo.com'),
@@ -115,7 +122,9 @@ describe('App (vista según sesión)', () => {
       value: { ...originalLocation, href: '', pathname: '/admin/setup' },
     });
 
-    render(<App />);
+    render(
+      <MemoryRouter initialEntries={['/admin/setup']}><App /></MemoryRouter>,
+    );
 
     expect(
       await screen.findByRole('heading', { name: /configuración inicial/i }),
@@ -129,7 +138,9 @@ describe('App (vista según sesión)', () => {
       vi.fn(() => Promise.reject(new Error('sin conexión'))),
     );
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo comprobar la sesión/i);
     expect(screen.getByRole('button', { name: /reintentar/i })).toBeInTheDocument();
@@ -154,7 +165,9 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     const trigger = await screen.findByRole('button', { name: /abrir menú/i });
     expect(trigger).toBeInTheDocument();
@@ -179,7 +192,9 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(<App />);
+    render(
+      <MemoryRouter><App /></MemoryRouter>,
+    );
 
     expect(await screen.findByText('admin@ejemplo.com')).toBeInTheDocument();
     // Sin trigger de menú móvil en escritorio

@@ -1,12 +1,12 @@
 # Tasks Checklist (TDD)
 
 ## admin-shell
-- [ ] Investigar y fijar versión de react-router-dom compatible con React 19.
-- [ ] Implementar enrutamiento con react-router-dom.
-- [ ] Implementar layout responsivo (Drawer/Sider) con navegación.
-- [ ] Implementar guard de sesión usando AuthContext (redirigir a Login).
-- [ ] Implementar cliente API tipado con manejo de 401/403/5xx.
-- [ ] Ejecutar pruebas unitarias/integración (Vitest) para shell.
+- [x] Investigar y fijar versión de react-router-dom compatible con React 19.
+- [x] Implementar enrutamiento con react-router-dom.
+- [x] Implementar layout responsivo (Drawer/Sider) con navegación.
+- [x] Implementar guard de sesión usando AuthContext (redirigir a Login).
+- [x] Implementar cliente API tipado con manejo de 401/403/5xx.
+- [x] Ejecutar pruebas unitarias/integración (Vitest) para shell.
 
 ## admin-posts
 - [ ] Implementar listado con filtros (`post_type`, `status`), búsqueda y paginación.
