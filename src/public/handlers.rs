@@ -47,6 +47,7 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/series/{slug}/", get(series_detail))
         .route("/search/", get(search_page))
         .route("/static/{*path}", get(serve_static))
+        .route("/media/{*path}", get(serve_media))
 }
 
 fn per_page(state: &AppState) -> i64 {
@@ -690,4 +691,77 @@ pub async fn serve_static(Path(path): Path<String>) -> Response {
         }
         None => (StatusCode::NOT_FOUND, "No encontrado").into_response(),
     }
+}
+
+// ── Media subida (disco) ────────────────────────────────────────────────────
+// Hand-rolled (no ServeDir): necesitamos control exacto de traversal, 404,
+// Content-Type por extensión y cabeceras de caché/ETag/304.
+pub async fn serve_media(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<String>,
+) -> Response {
+    let Some(full) = crate::media::resolve_media_path(&state.config.media_dir, &path) else {
+        return (StatusCode::NOT_FOUND, "No encontrado").into_response();
+    };
+    let meta = match std::fs::metadata(&full) {
+        Ok(m) if m.is_file() => m,
+        _ => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
+    };
+    let ct = mime_guess::from_path(&full)
+        .first_or_octet_stream()
+        .to_string();
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let etag = {
+        let secs = mtime
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("\"{:x}-{:x}\"", len, secs)
+    };
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        if inm.trim() == etag {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .body(axum::body::Body::empty())
+                .unwrap();
+        }
+    }
+    if let Some(ims) = headers
+        .get(header::IF_MODIFIED_SINCE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let (Some(mtime), Ok(since)) = (mtime, httpdate::parse_http_date(ims)) {
+            if mtime <= since {
+                return Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(header::ETAG, &etag)
+                    .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+            }
+        }
+    }
+    let body = match std::fs::read(&full) {
+        Ok(b) => b,
+        Err(_) => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, ct)
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(header::ETAG, &etag)
+        .header(header::CONTENT_LENGTH, len.to_string());
+    if let Some(mtime) = mtime {
+        builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(mtime));
+    }
+    builder
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }

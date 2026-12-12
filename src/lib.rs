@@ -8,6 +8,7 @@ pub mod error;
 pub mod integrations;
 pub mod markdown;
 pub mod mcp;
+pub mod media;
 pub mod migrate;
 pub mod notifications;
 pub mod public;
