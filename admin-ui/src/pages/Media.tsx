@@ -8,8 +8,8 @@ import {
   Modal,
   Pagination,
   Popconfirm,
+  Skeleton,
   Space,
-  Spin,
   Typography,
   Upload,
   message,
@@ -23,6 +23,7 @@ import {
   InboxOutlined,
 } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
+import PageHeader from '../components/PageHeader.tsx';
 import { deleteMedia, listMedia, updateMedia, uploadMedia } from '../api/client';
 import { copyText } from '../utils/clipboard';
 import type { MediaFile } from '../types/content';
@@ -325,10 +326,10 @@ export default function Media(props: MediaProps) {
 
   return (
     <div style={{ padding: '2rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h2>Medios</h2>
-        <p>Sube, consulta y gestiona los ficheros de la biblioteca.</p>
-      </div>
+      <PageHeader
+        title="Medios"
+        description="Sube, consulta y gestiona los ficheros de la biblioteca."
+      />
 
       <div style={{ marginBottom: '1.5rem' }}>
         <Upload.Dragger
@@ -351,8 +352,8 @@ export default function Media(props: MediaProps) {
       ) : null}
 
       {loading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem 0' }}>
-          <Spin size="large" aria-label="Cargando medios" />
+        <div role="status" aria-label="Cargando medios" style={{ padding: '1rem 0' }}>
+          <Skeleton active paragraph={{ rows: 6 }} />
         </div>
       ) : (
         <List<MediaFile>

@@ -1,7 +1,8 @@
-import { Table, Input, Select, Pagination, Alert, Button } from 'antd';
+import { Table, Input, Select, Pagination, Alert, Button, Empty } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PageHeader from '../components/PageHeader.tsx';
 import { apiGet } from '../api/client';
 import type { ListPostsResponse, Post, PostStatus, PostType } from '../types/content';
 
@@ -166,10 +167,14 @@ export default function Posts(props: PostsProps) {
   return (
     <div style={{ padding: '2rem' }}>
       <div style={{ marginBottom: '1.5rem' }}>
-        <h2>Posts</h2>
-        <div style={{ marginBottom: '1rem' }}>
-          <Button type="primary" onClick={() => navigate('/admin/posts/new')}>Nuevo</Button>
-        </div>
+        <PageHeader
+          title="Posts"
+          extra={
+            <Button type="primary" onClick={() => navigate('/admin/posts/new')}>
+              Nuevo
+            </Button>
+          }
+        />
         <form onSubmit={(e) => e.preventDefault()}>
           <Input.Search
             placeholder="Buscar posts..."
@@ -204,6 +209,11 @@ export default function Posts(props: PostsProps) {
         dataSource={posts}
         columns={columns}
         pagination={false}
+        locale={{
+          emptyText: loading ? null : (
+            <Empty description="No hay posts que mostrar" />
+          ),
+        }}
       />
 
       <Pagination

@@ -9,6 +9,7 @@ import {
   Switch,
   Typography,
 } from 'antd';
+import PageHeader from '../components/PageHeader.tsx';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
 import {
   MASKED_SECRET,
@@ -17,7 +18,7 @@ import {
   type SettingsTestResult,
 } from '../types/content';
 
-const { Text, Title, Paragraph } = Typography;
+const { Text } = Typography;
 
 type Values = Record<string, string>;
 
@@ -257,14 +258,15 @@ export default function Settings() {
   return (
     <div>
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-        <div>
-          <Title level={2} style={{ marginBottom: 0 }}>
-            Configuración
-          </Title>
-          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            Ajustes del sitio agrupados por categoría. Los secretos se muestran enmascarados.
-          </Paragraph>
-        </div>
+        <PageHeader
+          title="Configuración"
+          description="Ajustes del sitio agrupados por categoría. Los secretos se muestran enmascarados."
+          extra={
+            <Button type="primary" onClick={handleSave} loading={saving} disabled={loading || saving}>
+              Guardar
+            </Button>
+          }
+        />
 
         {loadError && <Alert type="error" title={loadError} showIcon />}
         {saveError && <Alert type="error" title={saveError} showIcon />}
@@ -364,12 +366,6 @@ export default function Settings() {
         ) : (
           !loading && !loadError && <Text type="secondary">No hay ajustes disponibles.</Text>
         )}
-
-        <div>
-          <Button type="primary" onClick={handleSave} loading={saving} disabled={loading || saving}>
-            Guardar
-          </Button>
-        </div>
       </Space>
     </div>
   );

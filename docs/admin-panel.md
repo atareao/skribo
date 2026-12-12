@@ -47,6 +47,20 @@ Rutas: `/admin`, `/admin/posts[/new|/:id]`, `/admin/settings`, `/admin/media`; `
 `AdminLayout` actúa de guard: sin sesión redirige al login OIDC. El cliente API centraliza
 el manejo de 401/403 (logout automático) y errores.
 
+### Tema y apariencia
+- **Marca verde/teal** centralizada en `theme/tokens.ts` (`BRAND_COLOR = #0d9488`) y aplicada vía
+  `ConfigProvider theme` de antd (tokens globales + `components`), con `theme.darkAlgorithm` para
+  el modo oscuro.
+- **Modo oscuro por defecto**: el modo inicial es la preferencia guardada en `localStorage`
+  (clave `skribo-admin-theme`) si es válida; si no hay preferencia o es inválida, se usa
+  **oscuro**. El conmutador del header alterna claro/oscuro y persiste la elección.
+- **Shell con identidad**: header con `<Brand/>` (wordmark «Skribo» + icono) y conmutador de tema;
+  menú con iconos y sección activa según la ruta; dropdown de usuario (email + cerrar sesión);
+  breadcrumbs; footer.
+- `PageHeader` común (título + acciones) en las páginas, con estados de vacío/carga consistentes.
+- **Accesibilidad/responsive**: `aria` (menú, breadcrumb, conmutador con `aria-label` dinámico),
+  contraste ligado a tokens de tema, Drawer < 768px / Sider ≥ md.
+
 ### Posts
 - **Listado**: `GET /api/admin/posts?post_type&status&limit&offset` → `{items,total,limit,offset}`.
   Con búsqueda usa `GET /api/admin/search?q&post_type&status&limit&offset` (filtros validados
@@ -116,6 +130,7 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 - **Contraseñas de post**: el campo se retiró del editor (fuera del alcance del spec); la
   gestión real se difiere.
 - **Settings**: secretos enmascarados por contrato de máscara exacta; `Collapse` por categoría
+- **Tema**: tokens de marca teal en módulo único (`theme/tokens.ts`) + `ConfigProvider theme`; **oscuro por defecto**, con preferencia persistida en `localStorage`.
   (los `Tabs` de AntD no montan paneles inactivos en jsdom).
 
 ## Follow-ups (no bloqueantes)
