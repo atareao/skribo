@@ -147,6 +147,72 @@ async fn redirect_lookup_emits_status_and_target_from_table() {
     );
 }
 
+// ── Escenario: MCP http_path custom exento de barra final ───────────────────
+
+#[tokio::test]
+async fn mcp_custom_http_path_is_exempt_from_trailing_slash() {
+    let dir = Arc::new(TempDir::new().unwrap());
+    let db_path = dir.path().join("test.db");
+    let config = AppConfig {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        database_path: db_path.clone(),
+        media_dir: dir.path().join("media"),
+        log_level: "info".to_string(),
+        log_format: "json".to_string(),
+        trust_proxy: false,
+    };
+    std::fs::create_dir_all(&config.media_dir).unwrap();
+    let db = Database::new(&db_path).await.unwrap();
+    db.migrate().await.unwrap();
+    let settings = skribo::config::settings::SettingsStore::new(&db)
+        .await
+        .unwrap();
+    settings
+        .set_many(&[
+            ("auth.setup_completed", "true", false, "auth", None),
+            (
+                "general.site_url",
+                "https://skribo.example",
+                false,
+                "general",
+                None,
+            ),
+            ("general.site_title", "Skribo Test", false, "general", None),
+            (
+                "general.site_description",
+                "Sitio de prueba",
+                false,
+                "general",
+                None,
+            ),
+            ("mcp.http_path", "/mcp-alt", false, "mcp", None),
+        ])
+        .await
+        .unwrap();
+    settings.reload().await.unwrap();
+    let router = create_router(db.clone(), config, settings).await.unwrap();
+    let server = TestServer::new(router);
+
+    let res = server.get("/mcp-alt").await;
+    let loc = res
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert_ne!(
+        res.status_code(),
+        StatusCode::MOVED_PERMANENTLY,
+        "custom MCP path must not be normalized by trailing slash; location={loc} body={}",
+        res.text()
+    );
+    assert_ne!(
+        loc, "/mcp-alt/",
+        "must not redirect to trailing-slashed MCP path"
+    );
+}
+
 // ── Escenario: Exempted routes ──────────────────────────────────────────────
 
 #[tokio::test]

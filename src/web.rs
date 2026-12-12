@@ -87,7 +87,8 @@ pub async fn create_router(
             )
             .nest("/api", crate::api::public_routes())
             .fallback(crate::public::redirects::public_fallback)
-            .layer(middleware::from_fn(
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
                 crate::public::redirects::trailing_slash_middleware,
             ))
             .with_state(state.clone());
@@ -768,6 +769,256 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(feature = "mcp")]
+    async fn mcp_open_session(router: &Router, authorization: &str) -> String {
+        let response = post_mcp(
+            router,
+            Some(authorization),
+            None,
+            &mcp_initialize_request(1),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let session = response
+            .headers()
+            .get(MCP_SESSION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .expect("initialize must open a session")
+            .to_string();
+        let _ = read_sse_reply(response.into_body(), 1).await;
+        let notified = post_mcp(
+            router,
+            Some(authorization),
+            Some(&session),
+            &serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        )
+        .await;
+        assert_eq!(notified.status(), StatusCode::ACCEPTED);
+        session
+    }
+
+    #[cfg(feature = "mcp")]
+    async fn mcp_tools_call(
+        router: &Router,
+        authorization: &str,
+        session: &str,
+        id: i64,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        let response = post_mcp(
+            router,
+            Some(authorization),
+            Some(session),
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            }),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "tools/call {name} should return 200"
+        );
+        read_sse_reply(response.into_body(), id).await
+    }
+
+    #[cfg(feature = "mcp")]
+    #[tokio::test]
+    async fn mcp_http_tool_call_not_found_and_validation_are_is_error() {
+        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let authorization = format!("Bearer {MCP_TOKEN}");
+        let session = mcp_open_session(&router, &authorization).await;
+
+        let not_found = mcp_tools_call(
+            &router,
+            &authorization,
+            &session,
+            10,
+            "get_post",
+            serde_json::json!({ "id": "no-existe" }),
+        )
+        .await;
+        let result = mcp_result_of(&not_found, 10);
+        assert_eq!(
+            result["isError"], true,
+            "expected isError for not_found: {not_found}"
+        );
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(
+            text.starts_with("not_found:"),
+            "expected not_found code, got: {text}"
+        );
+
+        let invalid = mcp_tools_call(
+            &router,
+            &authorization,
+            &session,
+            11,
+            "search_posts",
+            serde_json::json!({ "q": "   " }),
+        )
+        .await;
+        let result = mcp_result_of(&invalid, 11);
+        assert_eq!(
+            result["isError"], true,
+            "expected isError for validation: {invalid}"
+        );
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(
+            text.starts_with("validation:"),
+            "expected validation code, got: {text}"
+        );
+    }
+
+    #[cfg(feature = "mcp")]
+    #[tokio::test]
+    async fn mcp_http_tool_call_success_returns_content() {
+        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let authorization = format!("Bearer {MCP_TOKEN}");
+        let session = mcp_open_session(&router, &authorization).await;
+
+        let listed = mcp_tools_call(
+            &router,
+            &authorization,
+            &session,
+            20,
+            "list_posts",
+            serde_json::json!({ "limit": 10, "offset": 0 }),
+        )
+        .await;
+        let result = mcp_result_of(&listed, 20);
+        assert_ne!(
+            result["isError"], true,
+            "list_posts should succeed: {listed}"
+        );
+        // structured content should include total
+        let structured = &result["structuredContent"];
+        assert_eq!(
+            structured["total"], 0,
+            "empty db should list 0 posts: {listed}"
+        );
+    }
+
+    #[cfg(feature = "mcp")]
+    #[tokio::test]
+    async fn mcp_http_create_and_delete_post_invalidates_sitemap() {
+        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let authorization = format!("Bearer {MCP_TOKEN}");
+        let session = mcp_open_session(&router, &authorization).await;
+
+        let created = mcp_tools_call(
+            &router,
+            &authorization,
+            &session,
+            30,
+            "create_post",
+            serde_json::json!({
+                "slug": "mcp-sitemap-post",
+                "post_type": "post",
+                "title": "MCP Sitemap",
+                "summary": "s",
+                "content_md": "# Hola\n\ncontenido",
+                "status": "published",
+                "visibility": "public",
+                "chapter_order": 0,
+                "term_slugs": []
+            }),
+        )
+        .await;
+        let result = mcp_result_of(&created, 30);
+        assert_ne!(
+            result["isError"], true,
+            "create_post should succeed: {created}"
+        );
+        let created_value: serde_json::Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().expect("text content"))
+                .expect("create_post result json");
+        let id = created_value["id"].as_str().expect("id").to_string();
+        assert_eq!(created_value["slug"], "mcp-sitemap-post");
+
+        let sitemap = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/sitemap.xml")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sitemap.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(sitemap.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        // sitemap index references children; fetch child 1
+        assert!(
+            body.contains("/sitemap/1.xml"),
+            "sitemap index should reference child: {body}"
+        );
+        let child = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/sitemap/1.xml")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(child.status(), StatusCode::OK);
+        let child_body = axum::body::to_bytes(child.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let child_body = String::from_utf8(child_body.to_vec()).unwrap();
+        assert!(
+            child_body.contains("/post/mcp-sitemap-post/"),
+            "created post should appear in sitemap: {child_body}"
+        );
+
+        let deleted = mcp_tools_call(
+            &router,
+            &authorization,
+            &session,
+            31,
+            "delete_post",
+            serde_json::json!({ "id": id }),
+        )
+        .await;
+        let result = mcp_result_of(&deleted, 31);
+        assert_ne!(
+            result["isError"], true,
+            "delete_post should succeed: {deleted}"
+        );
+
+        let child_after = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/sitemap/1.xml")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(child_after.status(), StatusCode::OK);
+        let child_after_body = axum::body::to_bytes(child_after.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let child_after_body = String::from_utf8(child_after_body.to_vec()).unwrap();
+        assert!(
+            !child_after_body.contains("/post/mcp-sitemap-post/"),
+            "deleted post must disappear from sitemap: {child_after_body}"
+        );
     }
 
     #[cfg(feature = "mcp")]

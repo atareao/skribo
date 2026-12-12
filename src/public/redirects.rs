@@ -17,27 +17,43 @@ use crate::web::AppState;
 use super::handlers::render_public_404;
 
 /// Devuelve true si la ruta está exenta de normalización de barra final.
-pub fn is_exempt(path: &str) -> bool {
+///
+/// `mcp_path` es el `http_path` efectivo del endpoint MCP (configurable en
+/// caliente). Cuando se pasa, se exime exactamente ese path además del `/mcp`
+/// por defecto, evitando que un path custom reciba un 301 de barra final.
+pub fn is_exempt_with_mcp(path: &str, mcp_path: Option<&str>) -> bool {
     if path.starts_with("/api") || path.starts_with("/admin") {
         return true;
     }
     // Endpoints operativos/estáticos bien conocidos sin barra final.
-    // `/mcp` es el endpoint operativo MCP (Streamable HTTP): sin la feature
-    // `mcp` debe responder 404 vía el fallback público, no un 301 a `/mcp/`.
+    // `/mcp` es el endpoint operativo MCP por defecto: sin la feature `mcp`
+    // debe responder 404 vía el fallback público, no un 301 a `/mcp/`.
     if path == "/health" || path == "/mcp" {
         return true;
+    }
+    // Exención dinámica del path MCP configurado (p. ej. `/mcp-alt`).
+    if let Some(configured) = mcp_path {
+        let configured = configured.trim();
+        if configured.len() > 1 && configured.starts_with('/') && path == configured {
+            return true;
+        }
     }
     // Extensión de fichero: el último segmento contiene un '.'
     let last = path.rsplit('/').next().unwrap_or(path);
     last.contains('.')
 }
 
+/// Devuelve true si la ruta está exenta de normalización de barra final.
+pub fn is_exempt(path: &str) -> bool {
+    is_exempt_with_mcp(path, None)
+}
+
 /// Normaliza una ruta añadiendo barra final si procede (sin tocar query).
-pub fn normalize_trailing_slash(path: &str) -> Option<String> {
+pub fn normalize_trailing_slash_with_mcp(path: &str, mcp_path: Option<&str>) -> Option<String> {
     if path == "/" || path.is_empty() {
         return None;
     }
-    if is_exempt(path) {
+    if is_exempt_with_mcp(path, mcp_path) {
         return None;
     }
     if path.ends_with('/') {
@@ -48,9 +64,17 @@ pub fn normalize_trailing_slash(path: &str) -> Option<String> {
 
 /// Middleware: redirige 301 a la versión con barra final para rutas públicas.
 /// Preserva la query string. Se aplica solo al router público.
-pub async fn trailing_slash_middleware(request: Request<Body>, next: Next) -> Response {
+///
+/// Lee el `mcp.http_path` vivo para eximir dinámicamente el endpoint MCP
+/// aunque esté configurado en una ruta distinta de `/mcp`.
+pub async fn trailing_slash_middleware(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
     let path = request.uri().path().to_string();
-    if let Some(normalized) = normalize_trailing_slash(&path) {
+    let mcp_path = state.settings.get().mcp.http_path.clone();
+    if let Some(normalized) = normalize_trailing_slash_with_mcp(&path, Some(&mcp_path)) {
         let location = match request.uri().query() {
             Some(q) if !q.is_empty() => format!("{normalized}?{q}"),
             _ => normalized,

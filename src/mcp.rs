@@ -5,7 +5,6 @@
 //! por defecto no arrastre `rmcp`/`schemars`.
 
 #[cfg(feature = "mcp")]
-#[allow(dead_code)]
 mod enabled {
     use std::sync::Arc;
 
@@ -831,5 +830,7 @@ mod enabled {
 }
 
 #[cfg(feature = "mcp")]
+// El binario compila `mod mcp` en privado y no nombra estos tipos: el
+// re-export solo se usa vía la lib. Alcance mínimo a esta línea.
 #[allow(unused_imports)]
 pub use enabled::{serve_stdio, streamable_http_service, McpServeError, SkriboMcp};
