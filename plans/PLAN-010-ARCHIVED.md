@@ -3,7 +3,7 @@
 - **Issue**: #40
 - **OpenSpec change**: `admin-theme` (capability nueva `admin-theme`)
 - **Rama**: `feature/admin-theme` (base `development`)
-- **Estado**: EN CURSO
+- **Estado**: COMPLETADO (PR #42 mergeado)
 
 ## Objetivo
 Dar al panel `/admin` (React 19 + Ant Design v6) un aspecto profesional: tema de marca verde/teal, modo claro/oscuro conmutable y persistido, shell con identidad (header/menú/dropdown/breadcrumbs) y encabezados de página consistentes. Solo frontend; sin cambios en backend.
