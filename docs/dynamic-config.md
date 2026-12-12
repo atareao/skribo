@@ -17,7 +17,7 @@ el Setup Wizard (Grupo 2). Hoy las rutas admin existen sin middleware de auth.
 | Fichero | Rol |
 |---|---|
 | `src/config/settings.rs` | `RuntimeConfig` + 9 structs por categoría, `SettingsStore` (`ArcSwap`, `load`/`reload`/`get`, `set_key`, `set_many` transaccional), `SettingValue` (contrato de máscara), `MASKED_SECRET`, `populate_config()`, tests unitarios |
-| `src/api.rs` | Handlers `get_settings`/`put_settings`, allowlist `all_settings_meta()` + validadores, endpoints `test/{matrix,valet,mastodon,opengist,umami,smtp}`, `admin_routes()` |
+| `src/api.rs` | Handlers `get_settings`/`put_settings`, allowlist `all_settings_meta()` + validadores, endpoints `test/{matrix,valet,mastodon,opengist,umami,mail}`, `admin_routes()` |
 | `src/web.rs` | `AppState { db, config, settings }`; monta `admin_routes()` en `/api/admin` (`nest("/api/admin", …)`) |
 | `src/main.rs` | `serve`: `Database::new` → `migrate()` → `SettingsStore::new(&db)` → router |
 | `src/db/mod.rs` | `Database { read_pool, write_pool }` |
@@ -34,7 +34,7 @@ y ejecuta `load()`: `SELECT key, value, is_secret, category FROM settings`
 vía **read_pool**, puebla un `RuntimeConfig` nuevo con `populate_config()` y lo
 publica con un único `config.store(Arc::new(config))`. Sin filas en BD se usan
 los defaults de cada struct (p. ej. `general.site_title = "Mi sitio Skribo"`,
-`smtp.port = 587`). Parseo defensivo en `populate_config()`: bool/u32/u16
+`mail.enabled = false`). Parseo defensivo en `populate_config()`: bool/u32/u16
 inválidos → `warn!` + default (nunca `unwrap_or` silencioso).
 
 ### Lectura en caliente
@@ -59,7 +59,7 @@ cambia. `set_key()` es la variante unitaria (upsert + reload) usada por tests.
 
 ## Categorías y claves (allowlist)
 
-Fuente única de verdad: `all_settings_meta()` en `src/api.rs` (45 claves).
+Fuente única de verdad: `all_settings_meta()` en `src/api.rs` (41 claves).
 Cada clave es `<categoria>.<campo>`; el cliente no puede inventar claves ni
 falsear `category`/`is_secret`/`description`: se derivan del meta server-side.
 
@@ -73,7 +73,7 @@ falsear `category`/`is_secret`/`description`: se derivan del meta server-side.
 | `mastodon` | `enabled`, `instance_url`, `client_id` | `client_secret`, `access_token` |
 | `opengist` | `enabled`, `instance_url` | `api_token` |
 | `umami` | `enabled`, `script_url`, `website_id` | — |
-| `smtp` | `enabled`, `host`, `port`, `username`, `from_email`, `from_name`, `use_tls`, `use_starttls` | `password` |
+| `mail` | `enabled`, `api_url`, `from_email`, `from_name` | `api_key` |
 
 Total: 9 secretos marcados `is_secret = 1` en BD.
 
@@ -104,7 +104,7 @@ Secreto con valor — nunca el real, solo máscara:
 Secreto sin valor en BD:
 
 ```json
-{ "key": "smtp.password", "is_secret": true, "category": "smtp", "has_value": false }
+{ "key": "mail.api_key", "is_secret": true, "category": "mail", "has_value": false }
 ```
 
 (`masked` se omite; `value` nunca se emite para secretos.)
@@ -114,7 +114,7 @@ Secreto sin valor en BD:
 Request: objeto plano clave→valor (strings; numéricos/booleanos como texto).
 
 ```json
-{ "general.site_title": "Mi sitio", "general.posts_per_page": "20", "smtp.password": "••••••••••••" }
+{ "general.site_title": "Mi sitio", "general.posts_per_page": "20", "mail.api_key": "••••••••••••" }
 ```
 
 - 200 → `{"ok": true}` (recarga ya aplicada, sin reiniciar).
@@ -125,26 +125,27 @@ Request: objeto plano clave→valor (strings; numéricos/booleanos como texto).
 - Secreto con valor `== MASKED_SECRET` → se salta (conserva el previo, ver abajo).
 - `general.log_level` se acepta pero su recarga en caliente es TODO (solo `info!`).
 
-### `POST /api/admin/settings/test/{matrix|valet|mastodon|opengist|umami|smtp}`
+### `POST /api/admin/settings/test/{matrix|valet|mastodon|opengist|umami|mail}`
 
-Valida credenciales del body **sin persistir nada** (200 siempre, cuerpo
-`{"ok": bool, "error"?: string}`). Estado actual: los seis están **degradados
-con TODO** — solo validación de formato; aun con formato válido devuelven
-`ok:false`, p. ej. `"Test Matrix: validación de formato OK, pero llamada real no
-implementada (TODO)"` (y `warn!` en log). Formato inválido →
+Verifica credenciales del body **sin persistir nada** (200 siempre, cuerpo
+`{"ok": bool, "error"?: string}`). Los seis endpoints hacen una **llamada real
+con timeout (~10 s)** vía `reqwest`; `ok:true` solo si la verificación responde
+2xx, si no `ok:false` con el status o el motivo del error de red/timeout.
+Formato inválido (validación previa, sin tocar la red) →
 `{"ok": false, "error": "Credenciales <X> inválidas o incompletas"}`.
 
-| Endpoint | Campos del body | Formato exigido |
+| Endpoint | Campos del body | Verificación real |
 |---|---|---|
-| `…/test/matrix` | `homeserver`, `room_id`, `access_token` | no vacíos; `homeserver` empieza por `http` |
-| `…/test/valet` | `endpoint`, `api_key` | no vacíos; `endpoint` empieza por `http` |
-| `…/test/mastodon` | `instance_url`, `client_id`, `client_secret`, `access_token` | no vacíos; `instance_url` empieza por `http` |
-| `…/test/opengist` | `instance_url`, `api_token` | no vacíos; `instance_url` empieza por `http` |
-| `…/test/umami` | `script_url`, `website_id` | no vacíos; `script_url` empieza por `http` |
-| `…/test/smtp` | `host`, `port`, `username`, `password`, `from_email`, `from_name`, `use_tls`, `use_starttls` | no vacíos, `port != 0`, `from_email` contiene `@` |
+| `…/test/matrix` | `homeserver`, `room_id`, `access_token` | `POST {homeserver}/_matrix/client/v3/rooms/{room_id}/send/m.room.message` (bearer; `room_id` percent-encoded) |
+| `…/test/valet` | `endpoint`, `api_key` | `POST {endpoint}` (bearer) |
+| `…/test/mastodon` | `instance_url`, `client_id`, `client_secret`, `access_token` | `GET {instance_url}/api/v1/accounts/verify_credentials` (bearer) |
+| `…/test/opengist` | `instance_url`, `api_token` | `GET {instance_url}/api/v1/gists` (bearer) |
+| `…/test/umami` | `script_url`, `website_id` | `GET {script_url}` (alcanzabilidad) |
+| `…/test/mail` | `api_url`, `api_key` | `GET {api_url}/api/whoami` (bearer) contra **apimail** |
 
-Pendiente en los TODO: llamada real con timeout ~10 s (Matrix vía API HTTP,
-SMTP vía `lettre`); luego `ok:true` solo si la conexión responde.
+Campos secretos (`access_token`, `api_key`, `client_secret`, `api_token`): si
+llegan con la máscara exacta (`MASKED_SECRET`), el backend usa el valor
+persistido en la BD (`resolve_secret`) en lugar de la máscara.
 
 ## Manejo de secretos y máscara
 
@@ -165,11 +166,11 @@ SMTP vía `lettre`); luego `ok:true` solo si la conexión responde.
 En orden, fail-fast antes de abrir transacción: (1) clave en
 `all_settings_meta()` o 400; (2) validador por clave si lo hay o 400;
 (3) salto de máscara. Validadores: `log_level ∈ {trace,debug,info,warn,error}`,
-`u32` (`posts_per_page`), `u16` puerto 1–65535 (`smtp.port`), `bool`
+`u32` (`posts_per_page`), `bool`
 (`true`/`false`), URL parseable (`*.site_url`, `auth.oidc_*` URL,
 `matrix.homeserver`, `valet.endpoint`, `mastodon/opengist.instance_url`,
-`umami.script_url`), email simple con `@` no extremos (`auth.admin_email`,
-`smtp.from_email`). Sin validador → texto libre (incluye vacío).
+`umami.script_url`, `mail.api_url`), email simple con `@` no extremos
+(`auth.admin_email`, `mail.from_email`). Sin validador → texto libre (incluye vacío).
 
 ## Variables / config
 
@@ -195,6 +196,7 @@ cargo fmt --check
   efecto **en caliente** (rutas protegidas leen estado vivo de BD; fail-closed; sin
   reiniciar).
 - **Grupo 3 (oidc-auth, tarea 3.7):** proteger `/api/admin/*` — hoy abierto.
-- **Test de conexión real** en los 6 endpoints `test/*` (TODOs con `warn!`).
+- **Envío real de correo** vía `POST {mail.api_url}/api/messages` (apimail): hoy
+  `mail.*` solo se configura y el botón «Probar» verifica auth con `/api/whoami`.
 - **Recarga de `log_level`** en caliente vía `tracing_subscriber::reload::Handle`
   (hoy solo se loguea; TODO en `reload_log_level_if_changed`).

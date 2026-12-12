@@ -76,16 +76,7 @@ const INTEGRATION_FIELDS: Record<string, Record<string, IntegrationFieldType>> =
   },
   opengist: { instance_url: 'string', api_token: 'string' },
   umami: { script_url: 'string', website_id: 'string' },
-  smtp: {
-    host: 'string',
-    port: 'number',
-    username: 'string',
-    password: 'string',
-    from_email: 'string',
-    from_name: 'string',
-    use_tls: 'boolean',
-    use_starttls: 'boolean',
-  },
+  mail: { api_url: 'string', api_key: 'string' },
 };
 
 function isIntegrationCategory(cat: string): boolean {

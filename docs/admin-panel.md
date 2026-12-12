@@ -66,7 +66,10 @@ el manejo de 401/403 (logout automático) y errores.
   un secreto modificado envía el valor nuevo. Tras guardar OK, el estado `has_value` local se
   resincroniza.
 - **Probar integraciones**: `POST /api/admin/settings/test/{matrix|valet|mastodon|opengist|
-  umami|smtp}` con los valores actuales del formulario. La UI muestra el resultado del backend.
+  umami|mail}` con los valores actuales del formulario. El backend hace una **verificación
+  real con timeout (~10 s)** y la UI muestra el resultado (`ok:true` / `error`). El correo se
+  envía vía la API de **apimail** (`mail.api_url` + `mail.api_key`); «Probar» verifica la auth
+  con `GET {api_url}/api/whoami`.
 
 ## Variables / configuración
 
@@ -75,7 +78,7 @@ No hay ficheros de configuración: solo las env de arranque `SKRIBO_*` (`HOST`, 
 en la tabla `settings` y se recarga en caliente vía `ArcSwap<RuntimeConfig>`.
 
 Categorías de settings: `general`, `auth`, `mcp`, `matrix`, `valet`, `mastodon`, `opengist`,
-`umami`, `smtp`.
+`umami`, `mail`.
 
 ## Cómo habilitar / desplegar
 
@@ -105,12 +108,11 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 
 ## Follow-ups (no bloqueantes)
 
-- **Integraciones reales**: los endpoints `/api/admin/settings/test/*` solo validan formato y
-  devuelven `ok:false` con mensaje TODO; ninguna llamada real → el escenario de «éxito» del
-  spec no es alcanzable hasta la fase de integraciones reales (no-goal de Fase 4).
-- **Contrato de máscara en test real**: cuando el backend implemente la prueba real, un secreto
-  no tocado se enviaría como máscara; definir que el backend use el valor guardado si recibe la
-  máscara exacta.
+- **Envío real de correo**: hoy `mail.*` solo se configura y el botón «Probar» verifica auth
+  (`GET /api/whoami`); el envío vía `POST {mail.api_url}/api/messages` (apimail) queda pendiente.
+- **Integraciones reales**: implementadas (`settings-integrations`, issue #17): los seis
+  endpoints `/settings/test/*` hacen verificación real con timeout y resuelven secretos
+  enmascarados desde la BD (`resolve_secret`).
 - **Contraseñas de post**: hash + preservar-en-ausencia en backend (hoy `password_hash` se
   persiste tal cual y el UPDATE lo sobreescribiría). UI ya bloquea `visibility=password`.
 - **Heurística numérica** de settings por sufijo (`*.port`, `*_per_page`): preferir metadato de
