@@ -1,4 +1,4 @@
-import { Table, Input, Select, Spin, Pagination, Alert } from 'antd';
+import { Table, Input, Select, Spin, Pagination, Alert, Button } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { apiGet } from '../api/client';
@@ -111,6 +111,12 @@ export default function Posts({ postType, status, search }: PostsProps) {
       <div style={{ marginBottom: '1.5rem' }}>
         <h2>Posts</h2>
 
+        <div style={{ marginBottom: '1rem' }}>
+          <Button type="primary" onClick={() => navigate('/admin/posts/new')}>
+            Nuevo
+          </Button>
+        </div>
+
         <form>
           <Input.Search
             placeholder="Buscar posts..."
@@ -171,6 +177,13 @@ export default function Posts({ postType, status, search }: PostsProps) {
             title: 'Fecha',
             dataIndex: 'created_at',
             key: 'created_at',
+          },
+          {
+            title: 'Acciones',
+            key: 'actions',
+            render: (_value: unknown, record: Post) => (
+              <Button onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
+            ),
           },
         ]}
       />

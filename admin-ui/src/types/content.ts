@@ -66,6 +66,7 @@ export interface NewPost {
   visibility?: Visibility;
   tutorial_id?: string | null;
   chapter_order?: number;
+  password_hash?: string;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
