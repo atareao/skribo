@@ -1,0 +1,135 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Grid } from 'antd';
+import AdminLayout from './AdminLayout.tsx';
+import { THEME_STORAGE_KEY } from '../theme/tokens.ts';
+import { renderWithProviders } from '../test/renderWithProviders.tsx';
+
+const { logout } = vi.hoisted(() => ({ logout: vi.fn() }));
+
+vi.mock('../context/AuthContext.tsx', () => ({
+  useAuth: () => ({
+    userEmail: 'admin@ejemplo.com',
+    loading: false,
+    error: null,
+    checkAuth: vi.fn(),
+    logout,
+  }),
+}));
+
+function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
+  vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
+}
+
+function mockMatchMedia(prefersDark = false) {
+  const mock = vi.fn().mockImplementation((query: string) => ({
+    matches: prefersDark && query === '(prefers-color-scheme: dark)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  Object.defineProperty(window, 'matchMedia', { writable: true, value: mock });
+  vi.stubGlobal('matchMedia', mock);
+}
+
+function renderLayout(initialEntry = '/admin/posts') {
+  return renderWithProviders(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<div>Dashboard page</div>} />
+          <Route path="posts" element={<div>Posts page</div>} />
+          <Route path="media" element={<div>Media page</div>} />
+          <Route path="settings" element={<div>Settings page</div>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('AdminLayout (shell admin-theme)', () => {
+  beforeEach(() => {
+    logout.mockClear();
+    window.localStorage.clear();
+    mockMatchMedia(false);
+    mockBreakpoint({ md: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('muestra el wordmark Skribo y el conmutador de tema', () => {
+    renderLayout();
+    expect(screen.getAllByText(/skribo/i).length).toBeGreaterThan(0);
+    // Sin preferencia guardada el modo inicial es oscuro.
+    expect(
+      screen.getByRole('button', { name: /cambiar a modo claro/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('alterna el tema y persiste la preferencia', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    const toggle = screen.getByRole('button', { name: /cambiar a modo claro/i });
+    await user.click(toggle);
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(
+      screen.getByRole('button', { name: /cambiar a modo oscuro/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('resalta la sección activa según la ruta', () => {
+    renderLayout('/admin/posts');
+    const menuitem = screen.getByRole('menuitem', { name: /posts/i });
+    expect(menuitem.closest('li')).toHaveClass('ant-menu-item-selected');
+  });
+
+  it('muestra breadcrumbs de la sección actual', () => {
+    renderLayout('/admin/posts');
+    const nav = screen.getByRole('navigation', { name: /breadcrumb/i });
+    expect(within(nav).getByText(/posts/i)).toBeInTheDocument();
+  });
+
+  it('dropdown de usuario muestra email y permite cerrar sesión', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    await user.click(screen.getByRole('button', { name: /admin@ejemplo.com/i }));
+    expect(
+      await screen.findByRole('menuitem', { name: /cerrar sesión/i }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /cerrar sesión/i }));
+    expect(logout).toHaveBeenCalled();
+  });
+
+  it('en móvil muestra Drawer al abrir menú y conserva aria-label', async () => {
+    const user = userEvent.setup();
+    mockBreakpoint({ md: false });
+    renderLayout();
+    const trigger = screen.getByRole('button', { name: /abrir menú/i });
+    expect(trigger).toHaveAttribute('aria-label', 'Abrir menú');
+    await user.click(trigger);
+    expect(await screen.findByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
+    // El cierre de sesión sigue accesible desde el dropdown de usuario.
+    await user.click(screen.getByRole('button', { name: /admin@ejemplo.com/i }));
+    expect(
+      await screen.findByRole('menuitem', { name: /cerrar sesión/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('cerrar el Drawer al seleccionar una sección navega', async () => {
+    const user = userEvent.setup();
+    mockBreakpoint({ md: false });
+    renderLayout('/admin');
+    await user.click(screen.getByRole('button', { name: /abrir menú/i }));
+    await user.click(screen.getByRole('menuitem', { name: /posts/i }));
+    expect(await screen.findByText('Posts page')).toBeInTheDocument();
+  });
+});

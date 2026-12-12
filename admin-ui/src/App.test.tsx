@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
 import App from './App.tsx';
+import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
   vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
@@ -42,7 +43,7 @@ describe('App (vista según sesión)', () => {
       vi.fn(() => new Promise<Response>(() => {})),
     );
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
@@ -64,7 +65,7 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
@@ -95,7 +96,7 @@ describe('App (vista según sesión)', () => {
       value: { ...originalLocation, href: '' },
     });
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
@@ -106,8 +107,12 @@ describe('App (vista según sesión)', () => {
       screen.getByRole('heading', { name: /dashboard/i }),
     ).toBeInTheDocument();
 
+    // El logout vive en el dropdown de usuario (cambio de UX admin-theme).
     await user.click(
-      screen.getByRole('button', { name: /cerrar sesión/i }),
+      screen.getByRole('button', { name: /admin@ejemplo.com/i }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: /cerrar sesión/i }),
     );
 
     expect(window.location.href).toBe('/auth/oidc/logout');
@@ -122,7 +127,7 @@ describe('App (vista según sesión)', () => {
       value: { ...originalLocation, href: '', pathname: '/admin/setup' },
     });
 
-    render(
+    renderWithProviders(
       <MemoryRouter initialEntries={['/admin/setup']}><App /></MemoryRouter>,
     );
 
@@ -138,7 +143,7 @@ describe('App (vista según sesión)', () => {
       vi.fn(() => Promise.reject(new Error('sin conexión'))),
     );
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
@@ -165,7 +170,7 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
@@ -174,10 +179,14 @@ describe('App (vista según sesión)', () => {
 
     await user.click(trigger);
 
+    // En móvil el menú lateral se abre y el logout sigue accesible en el
+    // dropdown de usuario del header (UX admin-theme).
+    expect(await screen.findByRole('menuitem', { name: /dashboard/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /admin@ejemplo.com/i }));
     expect(await screen.findByText('Cerrar sesión')).toBeInTheDocument();
   });
 
-  it('en escritorio no muestra navegación duplicada: sin trigger hamburguesa y un único logout', async () => {
+  it('en escritorio no muestra navegación duplicada: sin trigger hamburguesa y un único control de usuario', async () => {
     // Escritorio: breakpoint md=true
     mockBreakpoint({ md: true });
     vi.stubGlobal(
@@ -192,15 +201,15 @@ describe('App (vista según sesión)', () => {
       ),
     );
 
-    render(
+    renderWithProviders(
       <MemoryRouter><App /></MemoryRouter>,
     );
 
     expect(await screen.findByText('admin@ejemplo.com')).toBeInTheDocument();
     // Sin trigger de menú móvil en escritorio
     expect(screen.queryByRole('button', { name: /abrir menú/i })).not.toBeInTheDocument();
-    // Navegación no duplicada
-    expect(screen.getAllByRole('button', { name: /cerrar sesión/i })).toHaveLength(1);
+    // Navegación no duplicada: un único trigger de usuario (dropdown).
+    expect(screen.getAllByRole('button', { name: /admin@ejemplo.com/i })).toHaveLength(1);
     expect(screen.getAllByText('admin@ejemplo.com')).toHaveLength(1);
   });
 });

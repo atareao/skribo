@@ -157,4 +157,12 @@ describe('SetupWizard', () => {
     expect(await screen.findByText('Configuración inválida')).toBeInTheDocument();
     expect(messageErrorMock).toHaveBeenCalledWith('Configuración inválida');
   });
+
+  it('muestra la identidad de marca Skribo en teal', () => {
+    render(<SetupWizard />);
+    expect(screen.getByTestId('skribo-brand')).toBeInTheDocument();
+    expect(screen.getByTestId('skribo-brand-mark')).toHaveStyle({
+      backgroundColor: 'rgb(13, 148, 136)',
+    });
+  });
 });

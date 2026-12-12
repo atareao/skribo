@@ -1,9 +1,9 @@
-# Spec Delta
+# admin-theme Specification
 
 ## Purpose
 Dotar al panel de administración de un sistema de diseño propio (marca verde/teal), un conmutador de modo claro/oscuro y un shell/encabezados consistentes, mejorando su imagen profesional sin tocar el backend.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Tokens de tema de marca
 El panel SHALL definir los tokens de marca (color primario verde/teal, radios, tipografía y alturas de control) en un único módulo bajo `admin-ui/src/theme/` y aplicarlos mediante `ConfigProvider theme` de antd.
@@ -14,22 +14,27 @@ El panel SHALL definir los tokens de marca (color primario verde/teal, radios, t
 - **THEN** los componentes antd usan el color primario de marca y los tokens definidos en lugar de los valores por defecto de antd
 
 ### Requirement: Modo claro/oscuro conmutable
-El panel SHALL ofrecer un conmutador claro/oscuro en el shell; SHALL persistir la preferencia en `localStorage` y restaurarla en cargas posteriores; cuando no exista preferencia guardada el modo SHALL ser claro.
+El panel SHALL ofrecer un conmutador claro/oscuro en el shell; SHALL persistir la preferencia en `localStorage` y restaurarla en cargas posteriores; cuando no exista preferencia guardada el modo por defecto SHALL ser oscuro.
+
+#### Scenario: Arranque por defecto
+- **GIVEN** que no hay preferencia guardada en `localStorage`
+- **WHEN** el panel arranca
+- **THEN** se muestra en modo oscuro
 
 #### Scenario: Alternar tema
-- **GIVEN** el panel en modo claro
+- **GIVEN** el panel en modo oscuro
 - **WHEN** el usuario pulsa el conmutador de tema
-- **THEN** el tema cambia a oscuro sin recargar la página y la preferencia queda guardada en `localStorage`
+- **THEN** el tema cambia a claro sin recargar la página y la preferencia queda guardada en `localStorage`
 
 #### Scenario: Restaurar preferencia
-- **GIVEN** una preferencia guardada en oscuro
+- **GIVEN** una preferencia guardada en claro
 - **WHEN** el usuario recarga la página
-- **THEN** el panel arranca en modo oscuro
+- **THEN** el panel arranca en modo claro
 
 #### Scenario: Preferencia inválida
 - **GIVEN** un valor inválido en la clave de `localStorage` del tema
 - **WHEN** el panel arranca
-- **THEN** se usa el modo claro por defecto sin errores
+- **THEN** se usa el modo oscuro por defecto sin errores
 
 ### Requirement: Shell de navegación con identidad
 El shell SHALL mostrar un header con el wordmark «Skribo» y un icono, un menú con iconos y resaltado de la sección activa según la ruta, un dropdown de usuario con el email y la acción de cerrar sesión, y breadcrumbs de la sección actual.

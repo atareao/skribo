@@ -235,6 +235,15 @@ describe('Posts listing', () => {
     expect(lastUrl).toContain('limit=10');
   });
 
+  it('muestra el estado vacío cuando no hay posts', async () => {
+    const fetchMock = mockFetchOk({ items: [], total: 0, limit: 10, offset: 0 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+
+    expect(await screen.findByText('No hay posts que mostrar')).toBeInTheDocument();
+  });
+
   it('mantiene los controles montados ante error y muestra el mensaje del backend', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,

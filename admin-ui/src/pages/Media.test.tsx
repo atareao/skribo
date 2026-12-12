@@ -248,4 +248,10 @@ describe('Media: biblioteca de medios', () => {
     expect(screen.queryByText(/Fichero subido correctamente/)).not.toBeInTheDocument();
     expect(mocks.listMedia.mock.calls.length).toBe(callsAfterLoad);
   });
+
+  it('muestra un skeleton accesible mientras carga', () => {
+    mocks.listMedia.mockReturnValue(new Promise(() => {}));
+    render(<Media />);
+    expect(screen.getByRole('status', { name: /cargando medios/i })).toBeInTheDocument();
+  });
 });

@@ -1,17 +1,18 @@
-import { render, screen, act } from '@testing-library/react';
+import { screen, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App.tsx';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
 import type { ReactNode } from 'react';
+import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
   vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
 }
 
 function renderWithRouter(ui: ReactNode) {
-  return render(
+  return renderWithProviders(
     <MemoryRouter initialEntries={['/admin']}>
       {ui}
     </MemoryRouter>,
@@ -39,9 +40,9 @@ describe('App router (sesión y navegación)', () => {
 
     renderWithRouter(<App />);
 
-    // Shell rendered con email y logout
+    // Shell rendered con email y control de usuario (logout dentro del dropdown).
     await screen.findByText('admin@ejemplo.com');
-    expect(screen.getByRole('button', { name: /cerrar sesión/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /admin@ejemplo.com/i })).toBeInTheDocument();
 
     // Navegar a Posts sin recarga - el Sider usa Menu antd con role="menuitem"
     await user.click(screen.getByRole('menuitem', { name: /posts/i }));
@@ -66,8 +67,8 @@ describe('App router (sesión y navegación)', () => {
       name: /iniciar sesión con pocket id/i,
     });
     expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
-    // Sin sesión → NO aparece el botón Cerrar sesión
-    expect(screen.queryByRole('button', { name: /cerrar sesión/i })).not.toBeInTheDocument();
+    // Sin sesión → NO aparece el control de usuario ni Cerrar sesión
+    expect(screen.queryByRole('button', { name: /admin@ejemplo.com/i })).not.toBeInTheDocument();
   });
 
   it('401 durante uso vuelve a Login', async () => {
