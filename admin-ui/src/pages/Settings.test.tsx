@@ -1,0 +1,178 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import Settings from './Settings.tsx';
+import { MASKED_SECRET, type SettingsResponse } from '../types/content';
+
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
+}
+
+const fixture: SettingsResponse = {
+  categories: {
+    general: [
+      {
+        key: 'general.site_title',
+        value: 'Mi blog',
+        is_secret: false,
+        category: 'general',
+        description: 'Título del sitio',
+      },
+      {
+        key: 'general.posts_per_page',
+        value: '10',
+        is_secret: false,
+        category: 'general',
+      },
+      {
+        key: 'general.comments_enabled',
+        value: 'true',
+        is_secret: false,
+        category: 'general',
+      },
+    ],
+    smtp: [
+      {
+        key: 'smtp.host',
+        value: 'mail.example.com',
+        is_secret: false,
+        category: 'smtp',
+      },
+      {
+        key: 'smtp.port',
+        value: '587',
+        is_secret: false,
+        category: 'smtp',
+      },
+      {
+        key: 'smtp.password',
+        is_secret: true,
+        category: 'smtp',
+        has_value: true,
+        masked: MASKED_SECRET,
+      },
+      {
+        key: 'smtp.api_key',
+        is_secret: true,
+        category: 'smtp',
+        has_value: false,
+      },
+    ],
+  },
+};
+
+function stubFetch(putStatus = 200, putBody: unknown = {}) {
+  const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      return jsonResponse(putStatus, putBody);
+    }
+    return jsonResponse(200, fixture);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function putBody(fetchMock: ReturnType<typeof stubFetch>): Record<string, string> {
+  const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+  expect(putCall).toBeDefined();
+  return JSON.parse(putCall?.[1]?.body as string) as Record<string, string>;
+}
+
+describe('Settings: formulario por categorías', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renderiza los ajustes agrupados por categoría con sus controles', async () => {
+    stubFetch();
+    render(<Settings />);
+
+    // Encabezados de categoría
+    expect(await screen.findByText('general')).toBeInTheDocument();
+    expect(screen.getByText('smtp')).toBeInTheDocument();
+
+    // Texto con descripción
+    expect(screen.getByLabelText(/general\.site_title/)).toHaveValue('Mi blog');
+    expect(screen.getByText('Título del sitio')).toBeInTheDocument();
+    expect(screen.getByLabelText(/smtp\.host/)).toHaveValue('mail.example.com');
+
+    // Numérico conocido → InputNumber con el valor
+    expect(screen.getByLabelText(/general\.posts_per_page/)).toHaveValue('10');
+    expect(screen.getByLabelText(/smtp\.port/)).toHaveValue('587');
+
+    // Booleano → Switch activado
+    const sw = screen.getByRole('switch', { name: /general\.comments_enabled/ });
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('muestra los secretos enmascarados y nunca el valor real', async () => {
+    stubFetch();
+    render(<Settings />);
+
+    const password = await screen.findByLabelText(/smtp\.password/);
+    expect(password).toHaveValue(MASKED_SECRET);
+    expect(password).toHaveAttribute('type', 'password');
+    expect(MASKED_SECRET).toHaveLength(12);
+
+    // Sin valor guardado: campo vacío, sin máscara previa
+    const apiKey = screen.getByLabelText(/smtp\.api_key/);
+    expect(apiKey).toHaveValue('');
+  });
+
+  it('al guardar sin tocar el secreto envía la máscara literal (el backend la ignora)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch();
+    render(<Settings />);
+
+    await screen.findByLabelText(/smtp\.password/);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+    const body = putBody(fetchMock);
+    expect(body['smtp.password']).toBe(MASKED_SECRET);
+    expect(body['smtp.api_key']).toBe(MASKED_SECRET);
+    // Las no secretas se envían con su valor actual
+    expect(body['general.site_title']).toBe('Mi blog');
+    expect(body['general.comments_enabled']).toBe('true');
+    expect(body['smtp.port']).toBe('587');
+  });
+
+  it('un secreto modificado envía el valor nuevo, no la máscara', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch();
+    render(<Settings />);
+
+    const password = await screen.findByLabelText(/smtp\.password/);
+    await user.clear(password);
+    await user.type(password, 'nueva-clave');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+    expect(putBody(fetchMock)['smtp.password']).toBe('nueva-clave');
+  });
+
+  it('muestra el error 400 del backend al guardar', async () => {
+    const user = userEvent.setup();
+    stubFetch(400, { error: 'Puerto SMTP inválido' });
+    render(<Settings />);
+
+    await screen.findByLabelText(/smtp\.port/);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Puerto SMTP inválido')).toBeInTheDocument();
+  });
+
+  it('mantiene los controles montados ante error de carga', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(500, { error: 'boom' }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Settings />);
+
+    expect(await screen.findByText(/error interno del servidor/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /guardar/i })).toBeInTheDocument();
+  });
+});

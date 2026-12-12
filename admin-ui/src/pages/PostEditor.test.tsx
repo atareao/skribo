@@ -442,7 +442,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
     expect(await screen.findByText(/versión es obligatoria/i)).toBeInTheDocument();
     expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
   });
-});
+
   it('envía term_slugs como [] al editar cuando se borran todos los términos', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
@@ -464,6 +464,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
     const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
     expect(body.term_slugs).toEqual([]);
   });
+});
 
 describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   afterEach(() => {

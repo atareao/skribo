@@ -81,3 +81,21 @@ export interface ListPostsResponse {
   limit: number;
   offset: number;
 }
+
+/** Máscara literal que usa el backend para secretos (12 bullets). */
+export const MASKED_SECRET = '••••••••••••';
+
+export interface SettingValue {
+  key: string;
+  value?: string;
+  is_secret: boolean;
+  category: string;
+  description?: string;
+  has_value?: boolean;
+  masked?: string;
+}
+
+export interface SettingsResponse {
+  categories: Record<string, SettingValue[]>;
+}
+
