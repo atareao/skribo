@@ -5,7 +5,7 @@ CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de WordPr
 
 ## Estado
 - Fases 1–3 **cerradas, mergeadas y archivadas**.
-- **Fase 4 `admin-panel` (issue #14) COMPLETA — PR #15 abierto a `development`** (rama `feature/admin-panel`, push hecho).
+- **Fase 4 `admin-panel` (issue #14) COMPLETA y MERGEADA en `development`** (PR #15, merge commit `7b383ca`).
   - **admin-shell** — react-router-dom v7, `AdminLayout` (Drawer/Sider, guard de sesión), cliente API tipado con propagación 401/403. Auditado ✅.
   - **admin-posts** — listado (filtros + búsqueda real `/api/admin/search` + paginación con `total` real), editor crear/editar (previsualización Markdown, errores 409/400/404), metadatos 1:1 (podcast/software) + términos.
   - **admin-settings** — formulario por categorías, secretos enmascarados, botones «Probar» por integración.
@@ -25,7 +25,7 @@ cd .. && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --
 ```
 
 ## Tarea pendiente
-**Mergear PR #15 a `development`** (tras revisión) y, a continuación, iniciar la **Fase 5** (integraciones reales y MCP, subida de media, migrador WordPress — ver no-goals de Fase 4 y follow-ups de `docs/admin-panel.md`).
+Iniciar la **Fase 5** (integraciones reales y MCP, subida de media, migrador WordPress — ver no-goals de Fase 4 y follow-ups de `docs/admin-panel.md`).
 
 ## APIs admin (backend, `src/api.rs` `admin_routes`)
 `GET /api/admin/me` · `GET|PUT /api/admin/settings` · `POST /api/admin/settings/test/{matrix,valet,mastodon,opengist,umami,smtp}` · `GET /api/admin/search` (acepta `q`,`post_type`,`status`,`limit`,`offset`) · `GET|POST /api/admin/posts` · `GET|PUT|DELETE /api/admin/posts/{id}` (`GET` devuelve `AdminPostResponse`). Auth por cookie `skribo_session`.
