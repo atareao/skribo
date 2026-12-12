@@ -211,18 +211,36 @@ export default function Settings() {
         body: JSON.stringify(payload),
       });
       setSaveOk(true);
-      // Tras guardar, los secretos modificados pasan a considerarse "no tocados"
-      // pero mantenemos la máscara como representación si había valor.
+      // Tras guardar, los secretos pasan a "no tocados" y se representan con la
+      // máscara si hay valor, o vacío si se borraron. Además resincronizamos
+      // categories[*].has_value/masked (antes solo se fijaban al cargar) para que
+      // el placeholder no quede obsoleto (p. ej. un secreto borrado).
       setTouchedSecrets(new Set());
       setValues((prev) => {
         const next = { ...prev };
         for (const s of allSettings) {
           if (s.is_secret) {
             // Si el usuario lo dejó vacío, queda vacío; si escribió algo, ahora
-            // está guardado pero no conocemos la máscara real del server: mostramos máscara.
+            // está guardado pero no conocemos el valor real: mostramos máscara.
             const current = prev[s.key] ?? '';
             next[s.key] = current === '' ? '' : MASKED_SECRET;
           }
+        }
+        return next;
+      });
+      setCategories((prev) => {
+        const next: Record<string, SettingValue[]> = {};
+        for (const [cat, items] of Object.entries(prev)) {
+          next[cat] = items.map((s) => {
+            if (!s.is_secret) return s;
+            const current = values[s.key] ?? '';
+            const hasValue = current !== '';
+            return {
+              ...s,
+              has_value: hasValue,
+              masked: hasValue ? MASKED_SECRET : undefined,
+            };
+          });
         }
         return next;
       });
@@ -357,7 +375,7 @@ export default function Settings() {
         )}
 
         <div>
-          <Button type="primary" onClick={handleSave} loading={saving} disabled={loading}>
+          <Button type="primary" onClick={handleSave} loading={saving} disabled={loading || saving}>
             Guardar
           </Button>
         </div>

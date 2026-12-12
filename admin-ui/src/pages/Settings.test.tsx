@@ -142,7 +142,7 @@ describe('Settings: formulario por categorías', () => {
     expect(body['smtp.port']).toBe('587');
   });
 
-  it('un secreto modificado envía el valor nuevo, no la máscara', async () => {
+  it('un secreto modificado envía el valor nuevo y los otros secretos no tocados siguen en máscara', async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch();
     render(<Settings />);
@@ -153,7 +153,10 @@ describe('Settings: formulario por categorías', () => {
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
-    expect(putBody(fetchMock)['smtp.password']).toBe('nueva-clave');
+    const body = putBody(fetchMock);
+    expect(body['smtp.password']).toBe('nueva-clave');
+    // Otro secreto no tocado en la misma petición conserva la máscara literal.
+    expect(body['smtp.api_key']).toBe(MASKED_SECRET);
   });
 
   it('muestra el error 400 del backend al guardar', async () => {
@@ -174,6 +177,68 @@ describe('Settings: formulario por categorías', () => {
 
     expect(await screen.findByText(/error interno del servidor/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /guardar/i })).toBeInTheDocument();
+  });
+
+  it('cambiar un Switch booleano y guardar envía el valor correcto como "true"/"false"', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch();
+    render(<Settings />);
+
+    const sw = await screen.findByRole('switch', { name: /general\.comments_enabled/ });
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+    await user.click(sw);
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+    expect(putBody(fetchMock)['general.comments_enabled']).toBe('false');
+  });
+
+  it('deshabilita Guardar mientras la petición de guardado está en vuelo', async () => {
+    const user = userEvent.setup();
+    let resolvePut!: (r: Response) => void;
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return await new Promise<Response>((resolve) => {
+          resolvePut = resolve;
+        });
+      }
+      return jsonResponse(200, fixture);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Settings />);
+
+    await screen.findByLabelText(/smtp\.host/);
+    const save = screen.getByRole('button', { name: /guardar/i });
+    expect(save).not.toBeDisabled();
+
+    await user.click(save);
+    const savingBtn = screen.getByRole('button', { name: /guardar/i });
+    expect(savingBtn).toHaveClass('ant-btn-loading');
+
+    resolvePut(jsonResponse(200, {}));
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /guardar/i })).not.toHaveClass('ant-btn-loading');
+  });
+
+  it('al borrar un secreto y guardar, el placeholder pasa a "Sin valor" (has_value resincronizado)', async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<Settings />);
+
+    const password = await screen.findByLabelText(/smtp\.password/);
+    expect(password).toHaveAttribute('placeholder', MASKED_SECRET);
+
+    await user.clear(password);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+
+    // Tras guardar vacío, no debe quedar la máscara como placeholder obsoleto.
+    expect(screen.getByLabelText(/smtp\.password/)).toHaveValue('');
+    expect(screen.getByLabelText(/smtp\.password/)).toHaveAttribute(
+      'placeholder',
+      'Sin valor',
+    );
   });
 });
 
