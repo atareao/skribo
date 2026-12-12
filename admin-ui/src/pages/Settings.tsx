@@ -2,15 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
-  Collapse,
+  Grid,
   Input,
   InputNumber,
   Space,
   Switch,
+  Tabs,
+  Tooltip,
   Typography,
 } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader.tsx';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
+import { categoryLabel, labelFor, tooltipFor } from '../settings/catalog';
 import {
   MASKED_SECRET,
   type SettingValue,
@@ -100,6 +104,7 @@ function buildTestPayload(
 }
 
 export default function Settings() {
+  const screens = Grid.useBreakpoint();
   const [categories, setCategories] = useState<Record<string, SettingValue[]>>({});
   const [values, setValues] = useState<Values>({});
   const [touchedSecrets, setTouchedSecrets] = useState<Set<string>>(new Set());
@@ -253,7 +258,20 @@ export default function Settings() {
     }
   };
 
-  const categoryNames = Object.keys(categories);
+  const sortedCategoryNames = useMemo(
+    () =>
+      [...Object.keys(categories)].sort((a, b) =>
+        categoryLabel(a).localeCompare(categoryLabel(b), 'es'),
+      ),
+    [categories],
+  );
+
+  // antd v6: `tabPosition` está deprecado; `tabPlacement` usa propiedades
+  // lógicas ('start' ≈ left en LTR) en lugar de 'left'/'right'.
+  // `screens.md ?? true`: en el primer render `useBreakpoint()` aún no ha
+  // resuelto ningún matchMedia (screens === {}); asumir escritorio evita el
+  // flicker de pestañas horizontales antes de pasar a verticales.
+  const tabPlacement = (screens.md ?? true) ? 'start' : 'top';
 
   return (
     <div>
@@ -272,96 +290,104 @@ export default function Settings() {
         {saveError && <Alert type="error" title={saveError} showIcon />}
         {saveOk && <Alert type="success" title="Ajustes guardados" showIcon />}
 
-        {categoryNames.length > 0 ? (
-          <Collapse
-            defaultActiveKey={categoryNames}
-            items={categoryNames.map((cat) => ({
-              key: cat,
-              label: cat,
-              children: (
-                <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-                  {(categories[cat] ?? []).map((s) => {
-                    const value = values[s.key] ?? '';
-                    return (
-                      <div key={s.key} style={{ maxWidth: 720 }}>
-                        <label
-                          htmlFor={s.key}
-                          style={{ display: 'block', fontWeight: 500, marginBottom: 4 }}
-                        >
-                          {s.key}
-                        </label>
-                        {s.description && (
-                          <Text
-                            type="secondary"
-                            style={{ display: 'block', marginBottom: 4, fontSize: 12 }}
+        {sortedCategoryNames.length > 0 ? (
+          <Tabs
+            tabPlacement={tabPlacement}
+            items={sortedCategoryNames.map((cat) => {
+              const fields = [...(categories[cat] ?? [])].sort((a, b) =>
+                labelFor(a.key).localeCompare(labelFor(b.key), 'es'),
+              );
+              return {
+                key: cat,
+                label: categoryLabel(cat),
+                children: (
+                  <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+                    {fields.map((s) => {
+                      const value = values[s.key] ?? '';
+                      const label = labelFor(s.key);
+                      const tooltip = tooltipFor(s.key);
+                      return (
+                        <div key={s.key} style={{ maxWidth: 720 }}>
+                          <label
+                            htmlFor={s.key}
+                            style={{ display: 'block', fontWeight: 500, marginBottom: 4 }}
                           >
-                            {s.description}
-                          </Text>
-                        )}
-                        {s.is_secret ? (
-                          <Input.Password
-                            id={s.key}
-                            aria-label={s.key}
-                            value={value}
-                            onChange={(e) => touchSecret(s.key, e.target.value)}
-                            placeholder={s.has_value ? MASKED_SECRET : 'Sin valor'}
-                            autoComplete="off"
-                          />
-                        ) : isBooleanSetting(s) ? (
-                          <div>
-                            <Switch
+                            <span>{label}</span>
+                            {tooltip && (
+                              // trigger con 'focus' + tabIndex: el icono es
+                              // alcanzable por teclado y el tooltip aparece
+                              // al recibir el foco (no solo al pasar el ratón).
+                              <Tooltip title={tooltip} trigger={['hover', 'focus']}>
+                                <QuestionCircleOutlined
+                                  role="img"
+                                  tabIndex={0}
+                                  aria-label={`Ayuda sobre ${label}`}
+                                  style={{ marginLeft: 6, color: 'rgba(0, 0, 0, 0.45)', cursor: 'help' }}
+                                />
+                              </Tooltip>
+                            )}
+                          </label>
+                          {s.is_secret ? (
+                            <Input.Password
                               id={s.key}
-                              aria-label={s.key}
-                              checked={value === 'true'}
-                              onChange={(checked) =>
-                                setValue(s.key, checked ? 'true' : 'false')
+                              value={value}
+                              onChange={(e) => touchSecret(s.key, e.target.value)}
+                              placeholder={s.has_value ? MASKED_SECRET : 'Sin valor'}
+                              autoComplete="off"
+                            />
+                          ) : isBooleanSetting(s) ? (
+                            <div>
+                              <Switch
+                                id={s.key}
+                                checked={value === 'true'}
+                                onChange={(checked) =>
+                                  setValue(s.key, checked ? 'true' : 'false')
+                                }
+                              />
+                            </div>
+                          ) : isNumericSetting(s) ? (
+                            <InputNumber
+                              id={s.key}
+                              style={{ width: '100%' }}
+                              value={value === '' ? null : Number(value)}
+                              onChange={(n) =>
+                                setValue(s.key, n === null ? '' : String(n))
                               }
                             />
-                          </div>
-                        ) : isNumericSetting(s) ? (
-                          <InputNumber
-                            id={s.key}
-                            aria-label={s.key}
-                            style={{ width: '100%' }}
-                            value={value === '' ? null : Number(value)}
-                            onChange={(n) =>
-                              setValue(s.key, n === null ? '' : String(n))
-                            }
-                          />
-                        ) : (
-                          <Input
-                            id={s.key}
-                            aria-label={s.key}
-                            value={value}
-                            onChange={(e) => setValue(s.key, e.target.value)}
-                          />
-                        )}
+                          ) : (
+                            <Input
+                              id={s.key}
+                              value={value}
+                              onChange={(e) => setValue(s.key, e.target.value)}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                    {isIntegrationCategory(cat) && (
+                      <div style={{ marginTop: 8 }}>
+                        <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+                          <Button
+                            onClick={() => void handleTest(cat)}
+                            loading={!!testing[cat]}
+                            disabled={loading}
+                          >
+                            {`Probar ${cat}`}
+                          </Button>
+                          {testResults[cat] && (
+                            <Alert
+                              type={testResults[cat]?.ok ? 'success' : 'error'}
+                              title={testResults[cat]?.message}
+                              showIcon
+                            />
+                          )}
+                        </Space>
                       </div>
-                    );
-                  })}
-                  {isIntegrationCategory(cat) && (
-                    <div style={{ marginTop: 8 }}>
-                      <Space orientation="vertical" size="small" style={{ width: '100%' }}>
-                        <Button
-                          onClick={() => void handleTest(cat)}
-                          loading={!!testing[cat]}
-                          disabled={loading}
-                        >
-                          {`Probar ${cat}`}
-                        </Button>
-                        {testResults[cat] && (
-                          <Alert
-                            type={testResults[cat]?.ok ? 'success' : 'error'}
-                            title={testResults[cat]?.message}
-                            showIcon
-                          />
-                        )}
-                      </Space>
-                    </div>
-                  )}
-                </Space>
-              ),
-            }))}
+                    )}
+                  </Space>
+                ),
+              };
+            })}
           />
         ) : (
           !loading && !loadError && <Text type="secondary">No hay ajustes disponibles.</Text>

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Grid } from 'antd';
 import Settings from './Settings.tsx';
 import { MASKED_SECRET, type SettingsResponse } from '../types/content';
 
@@ -98,49 +99,63 @@ function putBody(fetchMock: ReturnType<typeof stubFetch>): Record<string, string
   return JSON.parse(putCall?.[1]?.body as string) as Record<string, string>;
 }
 
+async function clickTab(user: ReturnType<typeof userEvent.setup>, name: RegExp | string) {
+  await user.click(await screen.findByRole('tab', { name }));
+}
+
+function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
+  vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
+}
+
 describe('Settings: formulario por categorías', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('renderiza los ajustes agrupados por categoría con sus controles', async () => {
+    const user = userEvent.setup();
     stubFetch();
     render(<Settings />);
 
-    // Encabezados de categoría
-    expect(await screen.findByText('general')).toBeInTheDocument();
-    expect(screen.getByText('mail')).toBeInTheDocument();
+    // Pestañas de categoría (etiquetas amigables)
+    expect(await screen.findByRole('tab', { name: /general/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /correo/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /autenticación/i })).toBeInTheDocument();
 
-    // Texto con descripción
-    expect(screen.getByLabelText(/general\.site_title/)).toHaveValue('Mi blog');
+    // Tab General: texto, etiqueta amigable y control
+    await clickTab(user, /general/i);
+    expect(screen.getByRole('textbox', { name: /título del sitio/i })).toHaveValue('Mi blog');
     expect(screen.getByText('Título del sitio')).toBeInTheDocument();
-    expect(screen.getByLabelText(/mail\.api_url/)).toHaveValue(
-      'https://apimail.example.com',
-    );
-
     // Numérico conocido → InputNumber con el valor
-    expect(screen.getByLabelText(/general\.posts_per_page/)).toHaveValue('10');
-
-    // Booleanos → Switch (uno activado y otro desactivado)
+    expect(screen.getByRole('spinbutton', { name: /posts por página/i })).toHaveValue('10');
+    // Booleano → Switch activado (clave no catalogada: fallback a la clave)
     const sw = screen.getByRole('switch', { name: /general\.comments_enabled/ });
     expect(sw).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('switch', { name: /mail\.enabled/ })).toHaveAttribute(
+
+    // Tab Correo: campos y switch desactivado
+    await clickTab(user, /correo/i);
+    expect(screen.getByRole('textbox', { name: /url de la api/i })).toHaveValue('https://apimail.example.com');
+    expect(screen.getByRole('switch', { name: /activado/i })).toHaveAttribute(
       'aria-checked',
       'false',
     );
   });
 
   it('muestra los secretos enmascarados y nunca el valor real', async () => {
+    const user = userEvent.setup();
     stubFetch();
     render(<Settings />);
 
-    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    await clickTab(user, /correo/i);
+    const apiKey = await screen.findByLabelText('Clave de API');
     expect(apiKey).toHaveValue(MASKED_SECRET);
     expect(apiKey).toHaveAttribute('type', 'password');
     expect(MASKED_SECRET).toHaveLength(12);
 
     // Sin valor guardado: campo vacío, sin máscara previa
-    const sessionSecret = screen.getByLabelText(/auth\.session_secret/);
+    await clickTab(user, /autenticación/i);
+    const sessionSecret = screen.getByLabelText('Secreto de sesión');
     expect(sessionSecret).toHaveValue('');
   });
 
@@ -149,7 +164,8 @@ describe('Settings: formulario por categorías', () => {
     const fetchMock = stubFetch();
     render(<Settings />);
 
-    await screen.findByLabelText(/mail\.api_key/);
+    await clickTab(user, /correo/i);
+    await screen.findByLabelText('Clave de API');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
@@ -167,7 +183,8 @@ describe('Settings: formulario por categorías', () => {
     const fetchMock = stubFetch();
     render(<Settings />);
 
-    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    await clickTab(user, /correo/i);
+    const apiKey = await screen.findByLabelText('Clave de API');
     await user.clear(apiKey);
     await user.type(apiKey, 'nueva-clave');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -184,7 +201,8 @@ describe('Settings: formulario por categorías', () => {
     stubFetch(400, { error: 'URL de la API inválida' });
     render(<Settings />);
 
-    await screen.findByLabelText(/mail\.api_url/);
+    await clickTab(user, /correo/i);
+    await screen.findByRole('textbox', { name: /url de la api/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText('URL de la API inválida')).toBeInTheDocument();
@@ -204,6 +222,7 @@ describe('Settings: formulario por categorías', () => {
     const fetchMock = stubFetch();
     render(<Settings />);
 
+    await clickTab(user, /general/i);
     const sw = await screen.findByRole('switch', { name: /general\.comments_enabled/ });
     expect(sw).toHaveAttribute('aria-checked', 'true');
     await user.click(sw);
@@ -228,7 +247,8 @@ describe('Settings: formulario por categorías', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Settings />);
 
-    await screen.findByLabelText(/mail\.api_url/);
+    await clickTab(user, /correo/i);
+    await screen.findByRole('textbox', { name: /url de la api/i });
     const save = screen.getByRole('button', { name: /guardar/i });
     expect(save).not.toBeDisabled();
 
@@ -246,7 +266,8 @@ describe('Settings: formulario por categorías', () => {
     stubFetch();
     render(<Settings />);
 
-    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    await clickTab(user, /correo/i);
+    const apiKey = await screen.findByLabelText('Clave de API');
     expect(apiKey).toHaveAttribute('placeholder', MASKED_SECRET);
 
     await user.clear(apiKey);
@@ -254,11 +275,8 @@ describe('Settings: formulario por categorías', () => {
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
 
     // Tras guardar vacío, no debe quedar la máscara como placeholder obsoleto.
-    expect(screen.getByLabelText(/mail\.api_key/)).toHaveValue('');
-    expect(screen.getByLabelText(/mail\.api_key/)).toHaveAttribute(
-      'placeholder',
-      'Sin valor',
-    );
+    expect(screen.getByLabelText('Clave de API')).toHaveValue('');
+    expect(screen.getByLabelText('Clave de API')).toHaveAttribute('placeholder', 'Sin valor');
   });
 });
 
@@ -282,6 +300,7 @@ function postCall(fetchMock: ReturnType<typeof stubTestFetch>) {
 describe('Settings: botones Probar de integración', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('Probar mail hace POST a /test/mail con {api_url, api_key} actuales del form (sin guardar) y muestra el error del backend', async () => {
@@ -292,11 +311,12 @@ describe('Settings: botones Probar de integración', () => {
     });
     render(<Settings />);
 
-    const apiUrl = await screen.findByLabelText(/mail\.api_url/);
+    await clickTab(user, /correo/i);
+    const apiUrl = await screen.findByRole('textbox', { name: /url de la api/i });
     await user.clear(apiUrl);
     await user.type(apiUrl, 'https://nuevo.example.com');
 
-    // Solo mail es categoría de integración en el fixture: un único botón Probar
+    // Solo mail es categoría de integración en el fixture: un único botón Probar (dentro de la pestaña activa)
     expect(screen.getAllByRole('button', { name: /probar/i })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
@@ -320,7 +340,8 @@ describe('Settings: botones Probar de integración', () => {
     stubTestFetch(200, { ok: true });
     render(<Settings />);
 
-    await screen.findByLabelText(/mail\.api_url/);
+    await clickTab(user, /correo/i);
+    await screen.findByRole('textbox', { name: /url de la api/i });
     await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
     expect(await screen.findByText(/conexión correcta/i)).toBeInTheDocument();
@@ -331,11 +352,136 @@ describe('Settings: botones Probar de integración', () => {
     stubTestFetch(400, { error: 'Credenciales inválidas o incompletas' });
     render(<Settings />);
 
-    await screen.findByLabelText(/mail\.api_url/);
+    await clickTab(user, /correo/i);
+    await screen.findByRole('textbox', { name: /url de la api/i });
     await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
     expect(
       await screen.findByText('Credenciales inválidas o incompletas'),
     ).toBeInTheDocument();
+  });
+});
+
+describe('Settings: pestañas, orden y etiquetas amigables', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('muestra pestañas ordenadas alfabéticamente por etiqueta y solo los campos de la pestaña activa', async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<Settings />);
+
+    const tabs = await screen.findAllByRole('tab');
+    const names = tabs.map((t) => t.textContent?.trim());
+    // fixture: auth, general, mail -> Autenticación, Correo, General
+    expect(names).toEqual(['Autenticación', 'Correo', 'General']);
+
+    // Por defecto la primera pestaña (Autenticación) está activa: solo sus campos.
+    expect(screen.getByLabelText('Secreto de sesión')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: /url de la api/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /título del sitio/i })).not.toBeInTheDocument();
+
+    // Al cambiar a Correo, se ven sus campos y Autenticación deja de verse.
+    await clickTab(user, /correo/i);
+    expect(screen.getByRole('textbox', { name: /url de la api/i })).toBeVisible();
+    expect(screen.getByLabelText('Secreto de sesión')).not.toBeVisible();
+  });
+
+  it('ordena los campos alfabéticamente por etiqueta amigable dentro de la pestaña', async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<Settings />);
+
+    await clickTab(user, /correo/i);
+    // Etiquetas del panel de Correo, en orden DOM. Antd/Windows oculta los
+    // paneles inactivos con aria-hidden; el activo no lo lleva.
+    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+    const panelCorreo = panels.find((p) => p.getAttribute('aria-hidden') !== 'true');
+    expect(panelCorreo).toBeDefined();
+    const labels = Array.from(
+      (panelCorreo as HTMLElement).querySelectorAll('label > span'),
+    )
+      .map((el) => el.textContent?.trim())
+      .filter(Boolean);
+
+    expect(labels).toEqual([
+      'Activado', // mail.enabled
+      'Clave de API', // mail.api_key
+      'Correo remitente', // mail.from_email
+      'Nombre remitente', // mail.from_name
+      'URL de la API', // mail.api_url
+    ]);
+  });
+
+  it('muestra etiqueta amigable y tooltip de ayuda por campo conocido', async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<Settings />);
+
+    await clickTab(user, /general/i);
+    // Etiqueta amigable visible (no la clave técnica)
+    expect(screen.getByText('Título del sitio')).toBeInTheDocument();
+    expect(screen.queryByText('general.site_title')).not.toBeInTheDocument();
+
+    // Icono de ayuda con tooltip
+    const help = screen.getByLabelText(/ayuda sobre título del sitio/i);
+    await user.hover(help);
+    expect(
+      await screen.findByText(/nombre del sitio mostrado en la cabecera/i),
+    ).toBeInTheDocument();
+  });
+
+  it('el icono de ayuda es enfocable por teclado y muestra el tooltip al recibir foco', async () => {
+    stubFetch();
+    render(<Settings />);
+
+    await clickTab(userEvent.setup(), /general/i);
+    const help = await screen.findByLabelText(/ayuda sobre título del sitio/i);
+
+    // Alcanzable por teclado y con semántica de imagen.
+    expect(help).toHaveAttribute('tabindex', '0');
+    expect(help).toHaveAttribute('role', 'img');
+
+    help.focus();
+    expect(help).toHaveFocus();
+    expect(
+      await screen.findByText(/nombre del sitio mostrado en la cabecera/i),
+    ).toBeInTheDocument();
+  });
+
+  it('usa la clave como fallback cuando no hay entrada en el catálogo (sin icono de ayuda)', async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<Settings />);
+
+    await clickTab(user, /general/i);
+    // general.comments_enabled no está catalogado: se muestra la clave y no hay tooltip.
+    expect(screen.getByText('general.comments_enabled')).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/ayuda sobre general\.comments_enabled/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('en escritorio (md=true) las pestañas se muestran en disposición vertical (start/left)', async () => {
+    mockBreakpoint({ md: true });
+    stubFetch();
+    const { container } = render(<Settings />);
+
+    await screen.findByRole('tab', { name: /general/i });
+    const tabs = container.querySelector('.ant-tabs');
+    expect(tabs).toHaveClass('ant-tabs-left');
+  });
+
+  it('en móvil (<768px, md=false) las pestañas se muestran en disposición horizontal (top)', async () => {
+    mockBreakpoint({ md: false });
+    stubFetch();
+    const { container } = render(<Settings />);
+
+    await screen.findByRole('tab', { name: /general/i });
+    const tabs = container.querySelector('.ant-tabs');
+    expect(tabs).toHaveClass('ant-tabs-top');
+    expect(tabs).not.toHaveClass('ant-tabs-left');
   });
 });
