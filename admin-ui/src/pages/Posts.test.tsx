@@ -1,266 +1,256 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import Posts from './Posts.tsx';
+import Posts from './Posts';
 
-describe('Posts Listing', () => {
-  it('debe renderizar el título de la página Posts', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
+type PostItem = {
+  id: string;
+  slug: string;
+  post_type: 'post' | 'page' | 'tutorial' | 'chapter' | 'podcast' | 'software' | 'note';
+  title: string;
+  summary: string | null;
+  content_md: string;
+  content_html: string;
+  status: 'draft' | 'published' | 'archived';
+  visibility: 'public' | 'private' | 'password';
+  password_hash: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+  tutorial_id: string | null;
+  chapter_order: number;
+};
+
+function makePost(overrides: Partial<PostItem> = {}): PostItem {
+  return {
+    id: '1',
+    slug: 'post-1',
+    post_type: 'post',
+    title: 'Post 1',
+    summary: null,
+    content_md: '# Post 1',
+    content_html: '<p>Post 1</p>',
+    status: 'published',
+    visibility: 'public',
+    password_hash: null,
+    published_at: '2024-01-01',
+    created_at: '2024-01-01',
+    updated_at: '2024-01-01',
+    tutorial_id: null,
+    chapter_order: 0,
+    ...overrides,
+  };
+}
+
+function mockFetchOk(body: unknown) {
+  return vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => body,
+  } as Response);
+}
+
+function renderPosts(initialEntry = '/admin/posts') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Posts />
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+describe('Posts listing', () => {
+  it('carga posts con limit/offset por defecto y muestra el total real', async () => {
+    const fetchMock = mockFetchOk({
+      items: [makePost({ id: 'a', title: 'Hola' })],
+      total: 42,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+
+    expect(await screen.findByText('Hola')).toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/api/admin/posts?');
+    expect(url).toContain('limit=10');
+    expect(url).toContain('offset=0');
+    expect(url).not.toContain('search=');
+    expect(url).not.toContain('/api/admin/search');
+    expect((init.headers as Record<string, string>).Accept).toBe('application/json');
+
+    // La paginación debe reflejar el total real (42), no offset+limit.
+    // Ant Design renderiza los items de página como botones con el número.
+    expect(await screen.findByRole('listitem', { name: '5' })).toBeInTheDocument();
+  });
+
+  it('aplica filtros por post_type y status desde la URL (combinados) y los pasa a la API', async () => {
+    const fetchMock = mockFetchOk({
+      items: [makePost({ id: 'b', title: 'Podcast filtrado', post_type: 'podcast', status: 'draft' })],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts?post_type=podcast&status=draft');
+
+    expect(await screen.findByText('Podcast filtrado')).toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toContain('/api/admin/posts?');
+    expect(url).toContain('post_type=podcast');
+    expect(url).toContain('status=draft');
+  });
+
+  it('combina filtros al cambiar el tipo sin perder status ni q', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
       json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'test-post',
-            post_type: 'podcast' as const,
-            title: 'Test Podcast',
-            summary: 'Un test',
-            content_md: '# Test',
-            content_html: '<p>Test</p>',
-            status: 'published' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: '2024-01-01',
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
+        items: [makePost({ id: 'c', title: 'Resultado' })],
         total: 1,
         limit: 10,
         offset: 0,
       }),
     } as Response);
+    vi.stubGlobal('fetch', fetchMock);
 
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts />
-      </MemoryRouter>
-    );
+    renderPosts('/admin/posts?status=published&q=hola');
 
-    // Esperar a que la fetch complete y el loading desaparezca
-    const title = await screen.findByRole('heading', { level: 2 });
-    expect(title).toBeInTheDocument();
+    expect(await screen.findByText('Resultado')).toBeInTheDocument();
 
-    unmount();
+    // La búsqueda activa debe haber llamado al endpoint de búsqueda
+    const firstUrl = (fetchMock.mock.calls[0] as [string])[0];
+    expect(firstUrl).toContain('/api/admin/search?');
+    expect(firstUrl).toContain('q=hola');
+    expect(firstUrl).toContain('status=published');
+
+    // Cambiar tipo: debe conservar status y q
+    const typeSelect = screen.getByLabelText('Filtrar por tipo');
+    await user.click(typeSelect);
+    // antd renderiza opciones en un portal
+    const options = await screen.findAllByText('podcast');
+    await user.click(options[options.length - 1]);
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    });
+    const lastUrl = (fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string])[0];
+    expect(lastUrl).toContain('/api/admin/search?');
+    expect(lastUrl).toContain('q=hola');
+    expect(lastUrl).toContain('status=published');
+    expect(lastUrl).toContain('post_type=podcast');
   });
 
-  it('debe cargar posts desde la API', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'test-post',
-            post_type: 'podcast' as const,
-            title: 'Test Podcast',
-            summary: 'Un test',
-            content_md: '# Test',
-            content_html: '<p>Test</p>',
-            status: 'published' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: '2024-01-01',
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
+  it('usa el endpoint de búsqueda cuando hay q y no usa /api/admin/posts', async () => {
+    const fetchMock = mockFetchOk({
+      items: [makePost({ id: 'd', title: 'Encontrado' })],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts?q=rust');
+
+    expect(await screen.findByText('Encontrado')).toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toContain('/api/admin/search?');
+    expect(url).toContain('q=rust');
+    expect(url).not.toContain('/api/admin/posts?');
+  });
+
+  it('al escribir en búsqueda aplica debounce y llama a /api/admin/search?q=', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetchOk({
+      items: [makePost({ id: 'e', title: 'Base' })],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('Base')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const input = screen.getByPlaceholderText('Buscar posts...');
+    await user.type(input, 'linux');
+
+    // Antes del debounce no debe haber llamado a search
+    const urlsBefore = fetchMock.mock.calls.map((c) => c[0] as string);
+    expect(urlsBefore.some((u) => u.includes('/api/admin/search?'))).toBe(false);
+
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map((c) => c[0] as string);
+      expect(urls.some((u) => u.includes('/api/admin/search?') && u.includes('q=linux'))).toBe(true);
+    }, { timeout: 2000 });
+  });
+
+  it('pide el offset correcto al cambiar de página y usa el total real', async () => {
+    const user = userEvent.setup();
+    const page1 = {
+      items: [makePost({ id: 'p1', title: 'Página 1' })],
+      total: 25,
+      limit: 10,
+      offset: 0,
+    };
+    const page3 = {
+      items: [makePost({ id: 'p3', title: 'Página 3' })],
+      total: 25,
+      limit: 10,
+      offset: 20,
+    };
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo) => {
+      const url = String(input);
+      const body = url.includes('offset=20') ? page3 : page1;
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('Página 1')).toBeInTheDocument();
+
+    // Debe existir la página 3 porque total real es 25
+    const page3Btn = await screen.findByRole('listitem', { name: '3' });
+    await user.click(within(page3Btn).getByText('3'));
+
+    expect(await screen.findByText('Página 3')).toBeInTheDocument();
+
+    const lastUrl = (fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string])[0];
+    expect(lastUrl).toContain('offset=20');
+    expect(lastUrl).toContain('limit=10');
+  });
+
+  it('mantiene los controles montados ante error y muestra el mensaje del backend', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ error: 'boom interno' }),
     } as Response);
+    vi.stubGlobal('fetch', fetchMock);
 
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts />
-      </MemoryRouter>
-    );
+    renderPosts('/admin/posts');
 
-    const postTitle = await screen.findByText('Test Podcast');
-    expect(postTitle).toBeInTheDocument();
-
-    unmount();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('boom interno');
+    // Los controles deben seguir montados
+    expect(screen.getByPlaceholderText('Buscar posts...')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filtrar por tipo')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filtrar por estado')).toBeInTheDocument();
   });
 
-  it('debe aplicar filtro por post_type', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'podcast-episode',
-            post_type: 'podcast' as const,
-            title: 'Podcast Episode',
-            summary: 'Un episodio',
-            content_md: '# Episode',
-            content_html: '<p>Episode</p>',
-            status: 'published' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: '2024-01-01',
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    } as Response);
-
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts postType="podcast" />
-      </MemoryRouter>
-    );
-
-    const postTitle = await screen.findByText('Podcast Episode');
-    expect(postTitle).toBeInTheDocument();
-
-    unmount();
-  });
-
-  it('debe aplicar filtro por status', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'draft-post',
-            post_type: 'post' as const,
-            title: 'Draft Post',
-            summary: 'Un borrador',
-            content_md: '# Draft',
-            content_html: '<p>Draft</p>',
-            status: 'draft' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: null,
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    } as Response);
-
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts status="draft" />
-      </MemoryRouter>
-    );
-
-    const postTitle = await screen.findByText('Draft Post');
-    expect(postTitle).toBeInTheDocument();
-
-    unmount();
-  });
-
-  it('debe soportar búsqueda', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'search-post',
-            post_type: 'post' as const,
-            title: 'Search Result',
-            summary: 'Resultado de búsqueda',
-            content_md: '# Search',
-            content_html: '<p>Search</p>',
-            status: 'published' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: '2024-01-01',
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    } as Response);
-
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts search="Search Result" />
-      </MemoryRouter>
-    );
-
-    const postTitle = await screen.findByText('Search Result');
-    expect(postTitle).toBeInTheDocument();
-
-    unmount();
-  });
-
-  it('debe soportar paginación (default limit/offset)', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        items: [
-          {
-            id: '1',
-            slug: 'page1-post',
-            post_type: 'post' as const,
-            title: 'Page 1',
-            summary: 'Primera página',
-            content_md: '# Page 1',
-            content_html: '<p>Page 1</p>',
-            status: 'published' as const,
-            visibility: 'public',
-            password_hash: null,
-            published_at: '2024-01-01',
-            created_at: '2024-01-01',
-            updated_at: '2024-01-01',
-            tutorial_id: null,
-            chapter_order: 0,
-          },
-        ],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    } as Response);
-
-    vi.stubGlobal('fetch', mockFetch);
-    const { unmount } = render(
-      <MemoryRouter>
-        <Posts />
-      </MemoryRouter>
-    );
-
-    // Default: limit=10, offset=0, así que should show first page with "Page 1"
-    const postTitle = await screen.findByText('Page 1');
-    expect(postTitle).toBeInTheDocument();
-
-    unmount();
-  });
 });

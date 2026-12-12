@@ -1,197 +1,215 @@
-import { Table, Input, Select, Spin, Pagination, Alert, Button } from 'antd';
+import { Table, Input, Select, Pagination, Alert, Button } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiGet } from '../api/client';
-import type { Post, PostType, PostStatus } from '../types/content';
+import type { ListPostsResponse, Post, PostStatus, PostType } from '../types/content';
 
-const { Option: SelectOption } = Select;
+const POST_TYPES: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast', 'software', 'note'];
+const POST_STATUSES: PostStatus[] = ['draft', 'published', 'archived'];
+const POST_TYPE_OPTIONS = [
+  { value: '', label: 'Todos' },
+  ...POST_TYPES.map((t) => ({ value: t, label: t })),
+];
+const POST_STATUS_OPTIONS = [
+  { value: '', label: 'Todos' },
+  ...POST_STATUSES.map((s) => ({ value: s, label: s })),
+];
 
-type PostsProps = {
+function isPostType(v: string | null): v is PostType {
+  return v !== null && (POST_TYPES as readonly string[]).includes(v);
+}
+function isPostStatus(v: string | null): v is PostStatus {
+  return v !== null && (POST_STATUSES as readonly string[]).includes(v);
+}
+function errorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown };
+    if (parsed && typeof parsed.error === 'string' && parsed.error) return parsed.error;
+  } catch {
+    // no JSON
+  }
+  return raw;
+}
+
+export interface PostsProps {
   postType?: PostType;
   status?: PostStatus;
   search?: string;
-};
+}
 
-export default function Posts({ postType, status, search }: PostsProps) {
+export default function Posts(props: PostsProps) {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
+  const propPostType = props.postType;
+  const propStatus = props.status;
+  const propSearch = props.search;
+
+  const urlPostTypeRaw = propPostType === undefined ? searchParams.get('post_type') ?? searchParams.get('postType') : null;
+  const urlStatusRaw = propStatus === undefined ? searchParams.get('status') : null;
+  const urlQRaw = propSearch === undefined ? searchParams.get('q') ?? searchParams.get('search') : null;
+
+  const currentPostType: PostType | '' = propPostType ?? (isPostType(urlPostTypeRaw) ? urlPostTypeRaw : '');
+  const currentStatus: PostStatus | '' = propStatus ?? (isPostStatus(urlStatusRaw) ? urlStatusRaw : '');
+  const currentQ = propSearch ?? (urlQRaw ?? '');
+
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pagination, setPagination] = useState<{ limit: number; offset: number }>({ limit: 10, offset: 0 });
-
-  const postTypes: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast', 'software', 'note'];
-  const postStatuses: PostStatus[] = ['draft', 'published', 'archived'];
-
-  const currentPostType = postType || (searchParams.get('postType') as PostType | null);
-  const currentStatus = status || (searchParams.get('status') as PostStatus | null);
-  const currentSearch = search || (searchParams.get('search') || '');
+  const [pagination, setPagination] = useState({ limit: 10, offset: 0 });
+  const [total, setTotal] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     async function fetchPosts() {
       setLoading(true);
       setError(null);
+      const params = new URLSearchParams();
+      if (currentPostType) params.set('post_type', currentPostType);
+      if (currentStatus) params.set('status', currentStatus);
+      params.set('limit', String(pagination.limit));
+      params.set('offset', String(pagination.offset));
+
+      let url: string;
+      if (currentQ) {
+        params.set('q', currentQ);
+        url = `/api/admin/search?${params.toString()}`;
+      } else {
+        url = `/api/admin/posts?${params.toString()}`;
+      }
 
       try {
-        const params: Record<string, string> = {};
-
-        if (currentPostType) params.post_type = currentPostType;
-        if (currentStatus) params.status = currentStatus;
-        if (currentSearch) params.search = currentSearch;
-        params.limit = String(pagination.limit);
-        params.offset = String(pagination.offset);
-
-        const queryString = new URLSearchParams(params).toString();
-        const url = '/api/admin/posts?' + queryString;
-
-        const data = await apiGet<{ items: Post[]; total: number; limit: number; offset: number }>(url);
-        setPosts(data.items);
-
+        const data = await apiGet<ListPostsResponse>(url, { signal: controller.signal });
+        if (cancelled) return;
+        const items = data.items ?? [];
+        setPosts(items);
+        setTotal(data.total ?? items.length);
         setPagination({
-          limit: data.limit,
-          offset: data.offset,
+          limit: data.limit ?? pagination.limit,
+          offset: data.offset ?? pagination.offset,
         });
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Error al cargar posts');
-        }
+        if (cancelled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(errorMessage(err, 'Error al cargar posts'));
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     }
 
-    fetchPosts();
-
+    void fetchPosts();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [currentPostType, currentStatus, currentSearch, pagination.limit, pagination.offset]);
+  }, [currentPostType, currentStatus, currentQ, pagination.limit, pagination.offset]);
 
-  const handlePostTypeChange = (value: PostType) => {
-    setPagination({ limit: 10, offset: 0 });
-    navigate('/admin/posts?postType=' + value, { replace: true });
+  useEffect(() => () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+  }, []);
+
+  const updateParams = useCallback((updates: Record<string, string | null>, resetPage = true) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (v === null || v === '') next.delete(k);
+      else next.set(k, v);
+    }
+    setSearchParams(next, { replace: true });
+    if (resetPage) setPagination((p) => ({ limit: p.limit, offset: 0 }));
+  }, [searchParams, setSearchParams]);
+
+  const handlePostTypeChange = (value: PostType | '') => {
+    updateParams({ post_type: value || null, postType: null });
+  };
+  const handleStatusChange = (value: PostStatus | '') => {
+    updateParams({ status: value || null });
+  };
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      const next = new URLSearchParams(searchParams);
+      if (value) { next.set('q', value); next.delete('search'); }
+      else { next.delete('q'); next.delete('search'); }
+      setSearchParams(next, { replace: true });
+      setPagination((p) => ({ limit: p.limit, offset: 0 }));
+    }, 300);
   };
 
-  const handleStatusChange = (value: PostStatus) => {
-    setPagination({ limit: 10, offset: 0 });
-    navigate('/admin/posts?status=' + value, { replace: true });
+  const handlePageChange = (page: number, pageSize?: number) => {
+    const size = pageSize ?? pagination.limit;
+    setPagination({ limit: size, offset: (page - 1) * size });
   };
 
-  const handleSearchInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = (e.target as HTMLInputElement).value;
-    setPagination({ limit: 10, offset: 0 });
-    navigate('/admin/posts?search=' + encodeURIComponent(value), { replace: true });
-  };
+  const currentPage = pagination.limit > 0 ? Math.floor(pagination.offset / pagination.limit) + 1 : 1;
 
-  const handlePageChange = (page: number) => {
-    setPagination({
-      limit: pagination.limit,
-      offset: (page - 1) * pagination.limit,
-    });
-  };
-
-  if (loading) {
-    return <Spin size="large" />;
-  }
-
-  if (error) {
-    return <Alert type="error" title="Error" message={error} />;
-  }
-
-  const currentPage = pagination.offset > 0 ? Math.floor(pagination.offset / pagination.limit) + 1 : 1;
-  const totalItems = pagination.offset + pagination.limit;
+  const columns: ColumnsType<Post> = useMemo(() => [
+    { title: 'Título', dataIndex: 'title', key: 'title' },
+    { title: 'Tipo', dataIndex: 'post_type', key: 'post_type' },
+    { title: 'Estado', dataIndex: 'status', key: 'status' },
+    { title: 'Fecha', dataIndex: 'created_at', key: 'created_at' },
+    {
+      title: 'Acciones',
+      key: 'actions',
+      render: (_v: unknown, record: Post) => (
+        <Button aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
+      ),
+    },
+  ], [navigate]);
 
   return (
     <div style={{ padding: '2rem' }}>
       <div style={{ marginBottom: '1.5rem' }}>
         <h2>Posts</h2>
-
         <div style={{ marginBottom: '1rem' }}>
-          <Button type="primary" onClick={() => navigate('/admin/posts/new')}>
-            Nuevo
-          </Button>
+          <Button type="primary" onClick={() => navigate('/admin/posts/new')}>Nuevo</Button>
         </div>
-
-        <form>
+        <form onSubmit={(e) => e.preventDefault()}>
           <Input.Search
             placeholder="Buscar posts..."
-            value={currentSearch}
-            onChange={handleSearchInput}
+            defaultValue={currentQ}
+            onChange={handleSearchChange}
             style={{ width: '300px' }}
           />
         </form>
-
         <div style={{ marginBottom: '1rem' }}>
           <Select
+            aria-label="Filtrar por tipo"
             style={{ width: 120 }}
-            onChange={(value) => handlePostTypeChange(value as PostType)}
-            defaultValue={currentPostType}
-          >
-            <SelectOption value="">Todos</SelectOption>
-            {postTypes.map((type) => (
-              <SelectOption key={type} value={type}>
-                {type}
-              </SelectOption>
-            ))}
-          </Select>
-
+            value={currentPostType || ''}
+            options={POST_TYPE_OPTIONS}
+            onChange={(v: string) => handlePostTypeChange(v as PostType | '')}
+          />
           <Select
+            aria-label="Filtrar por estado"
             style={{ width: 120, marginLeft: '0.5rem' }}
-            onChange={(value) => handleStatusChange(value as PostStatus)}
-            defaultValue={currentStatus}
-          >
-            <SelectOption value="">Todos</SelectOption>
-            {postStatuses.map((s) => (
-              <SelectOption key={s} value={s}>
-                {s}
-              </SelectOption>
-            ))}
-          </Select>
+            value={currentStatus || ''}
+            options={POST_STATUS_OPTIONS}
+            onChange={(v: string) => handleStatusChange(v as PostStatus | '')}
+          />
         </div>
       </div>
 
-      <Table
+      {error && <Alert type="error" title={error} showIcon style={{ marginBottom: '1rem' }} />}
+
+      <Table<Post>
+        rowKey="id"
+        loading={loading}
         dataSource={posts}
-        columns={[
-          {
-            title: 'Titulo',
-            dataIndex: 'title',
-            key: 'title',
-          },
-          {
-            title: 'Tipo',
-            dataIndex: 'post_type',
-            key: 'post_type',
-          },
-          {
-            title: 'Estado',
-            dataIndex: 'status',
-            key: 'status',
-          },
-          {
-            title: 'Fecha',
-            dataIndex: 'created_at',
-            key: 'created_at',
-          },
-          {
-            title: 'Acciones',
-            key: 'actions',
-            render: (_value: unknown, record: Post) => (
-              <Button onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
-            ),
-          },
-        ]}
+        columns={columns}
+        pagination={false}
       />
 
       <Pagination
         current={currentPage}
         pageSize={pagination.limit}
-        total={totalItems}
+        total={total}
         onChange={handlePageChange}
         showQuickJumper
         showSizeChanger
