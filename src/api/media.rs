@@ -13,16 +13,44 @@ use crate::error::AppError;
 use crate::media::{self, UploadInput};
 use crate::web::AppState;
 
+/// Lee un campo multipart de forma incremental cortando al superar `cap`.
+async fn read_field_capped(
+    mut field: axum::extract::multipart::Field<'_>,
+    cap: u64,
+    too_large: AppError,
+) -> Result<Vec<u8>, AppError> {
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let chunk = field
+            .chunk()
+            .await
+            .map_err(|e| AppError::Validation(format!("Error leyendo fichero: {}", e)))?;
+        match chunk {
+            Some(bytes) => {
+                if (buf.len() as u64).saturating_add(bytes.len() as u64) > cap {
+                    return Err(too_large);
+                }
+                buf.extend_from_slice(&bytes);
+            }
+            None => break,
+        }
+    }
+    Ok(buf)
+}
+
 pub async fn upload_media(
     State(state): State<Arc<AppState>>,
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
     let cfg = state.settings.get().media.clone();
+    // max_size_mb validado > 0 en PUT settings; fallback defensivo a 25 MiB.
     let max_bytes: u64 = if cfg.max_size_mb > 0 {
         (cfg.max_size_mb as u64) * 1024 * 1024
     } else {
-        0
+        25 * 1024 * 1024
     };
+    // Techo generoso para campos de texto (alt_text/caption cortos por validación posterior).
+    const MAX_TEXT_FIELD_BYTES: u64 = 16 * 1024;
 
     let mut file_bytes: Option<Vec<u8>> = None;
     let mut original_name = String::new();
@@ -37,31 +65,40 @@ pub async fn upload_media(
         match field.name() {
             Some("file") => {
                 original_name = field.file_name().unwrap_or("upload").to_string();
-                let bytes = field
-                    .bytes()
-                    .await
-                    .map_err(|e| AppError::Validation(format!("Error leyendo fichero: {}", e)))?;
-                if max_bytes > 0 && (bytes.len() as u64) > max_bytes {
-                    return Err(AppError::PayloadTooLarge(format!(
+                let bytes = read_field_capped(
+                    field,
+                    max_bytes,
+                    AppError::PayloadTooLarge(format!(
                         "El fichero supera el máximo permitido de {} MB",
                         cfg.max_size_mb
-                    )));
-                }
-                file_bytes = Some(bytes.to_vec());
+                    )),
+                )
+                .await?;
+                file_bytes = Some(bytes);
             }
             Some("alt_text") => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::Validation(e.to_string()))?;
-                alt_text = Some(text);
+                let raw = read_field_capped(
+                    field,
+                    MAX_TEXT_FIELD_BYTES,
+                    AppError::Validation("alt_text demasiado largo".to_string()),
+                )
+                .await?;
+                alt_text = Some(
+                    String::from_utf8(raw)
+                        .map_err(|e| AppError::Validation(format!("alt_text no UTF-8: {}", e)))?,
+                );
             }
             Some("caption") => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::Validation(e.to_string()))?;
-                caption = Some(text);
+                let raw = read_field_capped(
+                    field,
+                    MAX_TEXT_FIELD_BYTES,
+                    AppError::Validation("caption demasiado largo".to_string()),
+                )
+                .await?;
+                caption = Some(
+                    String::from_utf8(raw)
+                        .map_err(|e| AppError::Validation(format!("caption no UTF-8: {}", e)))?,
+                );
             }
             _ => {}
         }

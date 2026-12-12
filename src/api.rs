@@ -85,6 +85,17 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             .map(|_| ())
             .map_err(|_| format!("'{}' no es un entero positivo válido", v))
     };
+    let validate_positive_u32 = |v: &str| -> Result<(), String> {
+        match v.parse::<u32>() {
+            Ok(n) if n > 0 => Ok(()),
+            _ => Err(format!("'{}' debe ser un entero mayor que 0", v)),
+        }
+    };
+    let validate_thumbnail_widths = |v: &str| -> Result<(), String> {
+        crate::media::parse_thumbnail_widths(v)
+            .map(|_| ())
+            .map_err(|e| format!("'{}' no es una lista válida de anchos (>0, CSV): {}", v, e))
+    };
     let validate_bool = |v: &str| -> Result<(), String> {
         match v {
             "true" | "false" => Ok(()),
@@ -227,7 +238,7 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             key: "media.max_size_mb",
             category: "media",
             is_secret: false,
-            validator: Some(validate_u32),
+            validator: Some(validate_positive_u32),
         },
         SettingMeta {
             key: "media.allowed_mime_types",
@@ -239,7 +250,7 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             key: "media.thumbnail_widths",
             category: "media",
             is_secret: false,
-            validator: None,
+            validator: Some(validate_thumbnail_widths),
         },
         // Matrix
         SettingMeta {
@@ -1200,7 +1211,12 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/media",
-            get(crate::api::media::list_media).post(crate::api::media::upload_media),
+            // El 2 MiB por defecto de axum bloquearía subidas válidas según
+            // media.max_size_mb; se desactiva SOLO aquí y el handler aplica
+            // su propio límite incremental (413 PayloadTooLarge).
+            get(crate::api::media::list_media)
+                .post(crate::api::media::upload_media)
+                .layer(axum::extract::DefaultBodyLimit::disable()),
         )
         .route(
             "/media/{id}",

@@ -149,3 +149,272 @@ async fn media_traversal_and_missing_404() {
     let r2 = server.get("/media/2026/12/no-existe.png").await;
     r2.assert_status(axum::http::StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn upload_respects_media_max_size_mb_413_and_no_write() {
+    let (server, dir) = create_test_server_with(true).await;
+    // set max_size_mb = 1
+    let resp = server
+        .put("/api/admin/settings")
+        .json(&serde_json::json!({"media.max_size_mb": "1"}))
+        .await;
+    resp.assert_status_ok();
+
+    // 2 MB payload (valid-ish PNG header not required to be valid image for size check;
+    // but we must send a real multipart file field)
+    let big = vec![0xABu8; 2 * 1024 * 1024];
+    // build multipart with a png filename but bytes are big; size limit must trigger before/at read
+    let boundary = "----skribo-big";
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+    body.extend_from_slice(
+        b"Content-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\n",
+    );
+    body.extend_from_slice(b"Content-Type: image/png\r\n\r\n");
+    body.extend_from_slice(&big);
+    body.extend_from_slice(b"\r\n");
+    body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
+    let ct = format!("multipart/form-data; boundary={}", boundary);
+
+    let resp = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct)
+        .bytes(Bytes::from(body))
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+        "expected 413, got {} body={}",
+        resp.status_code(),
+        resp.text()
+    );
+
+    // no rows in DB
+    let db = skribo::db::Database::new(&dir.path().join("test.db"))
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0, "no debe persistir fila");
+
+    // no files written under media dir (only the dir itself may exist)
+    let media_dir = dir.path().join("media");
+    let count = std::fs::read_dir(&media_dir)
+        .map(|it| it.count())
+        .unwrap_or(0);
+    assert_eq!(count, 0, "no debe escribir ficheros en disco");
+}
+
+#[tokio::test]
+async fn upload_over_2mb_axum_default_but_within_configured_limit_succeeds() {
+    let (server, _dir) = create_test_server_with(true).await;
+    // raise limit to 10 MB
+    let resp = server
+        .put("/api/admin/settings")
+        .json(&serde_json::json!({"media.max_size_mb": "10"}))
+        .await;
+    resp.assert_status_ok();
+
+    // generate a valid PNG > 2 MiB. Use a large noisy image.
+    // 1400x1400 RGBA random-ish pixels compress poorly-ish; ensure > 2MB.
+    let mut raw: image::ImageBuffer<image::Rgba<u8>, Vec<u8>> = image::ImageBuffer::new(1400, 1400);
+    for (i, pixel) in raw.pixels_mut().enumerate() {
+        let v = (i % 251) as u8;
+        let w = ((i / 251) % 251) as u8;
+        *pixel = image::Rgba([v, w, (v ^ w).wrapping_add(13), 255]);
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    // PNG compression will shrink it; to guarantee >2MB use uncompressed-ish by encoding as PNG
+    // (PNG is deflated). If too small, fall back to a bigger dimension.
+    image::DynamicImage::ImageRgba8(raw)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    let png = buf.into_inner();
+    assert!(
+        png.len() > 2 * 1024 * 1024,
+        "test precondition: png must be >2MB, got {} bytes",
+        png.len()
+    );
+
+    let (ct, body) = png_multipart(&png);
+    let resp = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct)
+        .bytes(Bytes::from(body))
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        axum::http::StatusCode::CREATED,
+        "expected 201 for >2MB within limit, got {} body={}",
+        resp.status_code(),
+        resp.text()
+    );
+}
+
+#[tokio::test]
+async fn upload_same_content_twice_returns_single_row_and_single_file_set() {
+    let (server, dir) = create_test_server_with(true).await;
+    let png = make_png(800, 600);
+    let (ct1, body1) = png_multipart(&png);
+    let r1 = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct1)
+        .bytes(Bytes::from(body1))
+        .await;
+    r1.assert_status(axum::http::StatusCode::CREATED);
+    let j1: serde_json::Value = r1.json();
+
+    let (ct2, body2) = png_multipart(&png);
+    let r2 = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct2)
+        .bytes(Bytes::from(body2))
+        .await;
+    // dedup may return 201 with existing or 200; accept either but must be same resource
+    assert!(
+        r2.status_code() == axum::http::StatusCode::CREATED
+            || r2.status_code() == axum::http::StatusCode::OK,
+        "status {}",
+        r2.status_code()
+    );
+    let j2: serde_json::Value = r2.json();
+    assert_eq!(j1["id"], j2["id"], "must return same existing resource");
+
+    // only one row
+    let db = skribo::db::Database::new(&dir.path().join("test.db"))
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+
+    // only one set of files on disk: count regular files under media dir
+    fn count_files(p: &std::path::Path) -> usize {
+        let mut n = 0;
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    n += count_files(&path);
+                } else if path.is_file() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+    let media_dir = dir.path().join("media");
+    let files = count_files(&media_dir);
+    // 1 original + 2 variants (320,768 for 800px wide) = 3 files
+    assert_eq!(files, 3, "only one set of files expected, got {files}");
+}
+
+#[tokio::test]
+async fn upload_concurrent_same_content_single_row_no_orphans() {
+    let (server, dir) = create_test_server_with(true).await;
+    let png = make_png(800, 600);
+    let (ct1, body1) = png_multipart(&png);
+    let (ct2, body2) = png_multipart(&png);
+    let f1 = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct1)
+        .bytes(Bytes::from(body1));
+    let f2 = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct2)
+        .bytes(Bytes::from(body2));
+    let (r1, r2) = tokio::join!(f1, f2);
+    assert_eq!(
+        r1.status_code(),
+        axum::http::StatusCode::CREATED,
+        "r1 {}",
+        r1.text()
+    );
+    assert!(
+        r2.status_code() == axum::http::StatusCode::CREATED
+            || r2.status_code() == axum::http::StatusCode::OK,
+        "r2 {}",
+        r2.status_code()
+    );
+    let j1: serde_json::Value = r1.json();
+    let j2: serde_json::Value = r2.json();
+    assert_eq!(j1["id"], j2["id"]);
+    let db = skribo::db::Database::new(&dir.path().join("test.db"))
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "exactly one row after concurrent dedup");
+    fn count_files(p: &std::path::Path) -> usize {
+        let mut n = 0;
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    n += count_files(&path);
+                } else if path.is_file() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+    assert_eq!(
+        count_files(&dir.path().join("media")),
+        3,
+        "exactly one file set, no orphans/temps"
+    );
+}
+
+#[tokio::test]
+async fn upload_corrupt_png_leaves_no_files_or_rows() {
+    let (server, dir) = create_test_server_with(true).await;
+    // valid PNG magic but corrupt body -> decode must fail before any write
+    let mut corrupt = b"\x89PNG\r\n\x1a\n".to_vec();
+    corrupt.extend_from_slice(b"garbage-garbage-garbage-not-a-real-png");
+    let (ct, body) = png_multipart(&corrupt);
+    let resp = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct)
+        .bytes(Bytes::from(body))
+        .await;
+    assert_eq!(
+        resp.status_code(),
+        axum::http::StatusCode::BAD_REQUEST,
+        "got {}",
+        resp.status_code()
+    );
+    fn count_files(p: &std::path::Path) -> usize {
+        let mut n = 0;
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    n += count_files(&path);
+                } else if path.is_file() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+    assert_eq!(
+        count_files(&dir.path().join("media")),
+        0,
+        "no orphan files after failure"
+    );
+    let db = skribo::db::Database::new(&dir.path().join("test.db"))
+        .await
+        .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}

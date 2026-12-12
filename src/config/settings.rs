@@ -758,9 +758,9 @@ impl SettingsStore {
         // Media
         config.media.max_size_mb = match get_raw("media.max_size_mb") {
             Some(v) => match v.parse::<i64>() {
-                Ok(n) => n,
-                Err(_) => {
-                    warn!(key = "media.max_size_mb", value = %v, default = MediaSettings::default().max_size_mb, "i64 inválido en settings, usando default");
+                Ok(n) if n > 0 => n,
+                _ => {
+                    warn!(key = "media.max_size_mb", value = %v, default = MediaSettings::default().max_size_mb, "max_size_mb inválido (debe ser > 0) en settings, usando default");
                     MediaSettings::default().max_size_mb
                 }
             },
@@ -768,8 +768,16 @@ impl SettingsStore {
         };
         config.media.allowed_mime_types = get_raw("media.allowed_mime_types")
             .unwrap_or_else(|| MediaSettings::default().allowed_mime_types);
-        config.media.thumbnail_widths = get_raw("media.thumbnail_widths")
-            .unwrap_or_else(|| MediaSettings::default().thumbnail_widths);
+        config.media.thumbnail_widths = match get_raw("media.thumbnail_widths") {
+            Some(v) => match crate::media::parse_thumbnail_widths(&v) {
+                Ok(_) => v,
+                Err(e) => {
+                    warn!(key = "media.thumbnail_widths", value = %v, error = %e, default = MediaSettings::default().thumbnail_widths, "thumbnail_widths inválido en settings, usando default");
+                    MediaSettings::default().thumbnail_widths
+                }
+            },
+            None => MediaSettings::default().thumbnail_widths,
+        };
 
         // Matrix
         config.matrix.enabled =

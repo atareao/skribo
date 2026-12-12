@@ -179,15 +179,69 @@ fn allowed_mime_set(csv: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
-pub fn parse_thumbnail_widths(csv: &str) -> Vec<u32> {
-    let mut widths: Vec<u32> = csv
-        .split(',')
-        .filter_map(|s| s.trim().parse::<u32>().ok())
-        .filter(|w| *w > 0)
-        .collect();
+/// Parsea ESTRICTAMENTE un CSV de anchos de miniatura: no vacío, cada
+/// segmento (tras trim) debe ser un entero > 0. Nunca degrada en silencio:
+/// cualquier segmento vacío, no numérico o <= 0 es error.
+pub fn parse_thumbnail_widths(csv: &str) -> Result<Vec<u32>, String> {
+    if csv.trim().is_empty() {
+        return Err("lista de anchos vacía".to_string());
+    }
+    let mut widths: Vec<u32> = Vec::new();
+    for seg in csv.split(',') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            return Err(format!("segmento vacío en '{}'", csv));
+        }
+        match seg.parse::<u32>() {
+            Ok(0) => return Err(format!("ancho inválido '{}': debe ser > 0", seg)),
+            Ok(w) => widths.push(w),
+            Err(_) => {
+                return Err(format!(
+                    "ancho inválido '{}': no es un entero positivo",
+                    seg
+                ))
+            }
+        }
+    }
     widths.sort_unstable();
     widths.dedup();
-    widths
+    Ok(widths)
+}
+
+/// Longitudes máximas (en caracteres) de metadatos de media.
+pub const MAX_ORIGINAL_NAME_CHARS: usize = 255;
+pub const MAX_ALT_TEXT_CHARS: usize = 1024;
+pub const MAX_CAPTION_CHARS: usize = 1024;
+
+fn check_len(field: &str, value: &str, max: usize) -> AppResult<()> {
+    if value.chars().count() > max {
+        return Err(AppError::Validation(format!(
+            "{} supera el máximo de {} caracteres",
+            field, max
+        )));
+    }
+    Ok(())
+}
+
+fn validate_media_lengths(
+    original_name: &str,
+    alt_text: &Option<String>,
+    caption: &Option<String>,
+) -> AppResult<()> {
+    check_len("original_name", original_name, MAX_ORIGINAL_NAME_CHARS)?;
+    if let Some(v) = alt_text {
+        check_len("alt_text", v, MAX_ALT_TEXT_CHARS)?;
+    }
+    if let Some(v) = caption {
+        check_len("caption", v, MAX_CAPTION_CHARS)?;
+    }
+    Ok(())
+}
+
+fn remove_files_quietly(paths: &[PathBuf]) {
+    for p in paths {
+        let _ = fs::remove_file(p);
+    }
 }
 
 /// Resuelve una ruta relativa de media a un path absoluto bajo `media_dir`.
@@ -254,6 +308,7 @@ pub async fn store_media(
     thumbnail_widths: &str,
     input: UploadInput,
 ) -> AppResult<MediaFile> {
+    validate_media_lengths(&input.original_name, &input.alt_text, &input.caption)?;
     let allowed = allowed_mime_set(allowed_mime_types);
     let sniffed = sniff_mime(&input.bytes)
         .ok_or_else(|| AppError::Validation("Tipo de contenido no reconocido".to_string()))?;
@@ -265,37 +320,36 @@ pub async fn store_media(
     }
 
     let sha = sha256_hex(&input.bytes);
+    // Fast-path: dedup habitual sin tocar disco.
     if let Some(existing) = find_by_sha256(db, &sha).await? {
         return Ok(existing);
     }
 
-    // Para imágenes, validar decodificación y obtener dimensiones.
-    let mut decoded: Option<image::DynamicImage> = None;
+    // Para imágenes, validar decodificación y obtener dimensiones ANTES de
+    // escribir nada; las miniaturas también se generan en memoria antes de
+    // cualquier escritura (un fallo aquí no deja huérfanos).
     let mut width: Option<i64> = None;
     let mut height: Option<i64> = None;
-    if is_image_mime(sniffed) {
-        let img = store_media_decode(&input.bytes)?;
-        let (w, h) = img.dimensions();
-        width = Some(w as i64);
-        height = Some(h as i64);
-        decoded = Some(img);
-    }
-
+    let mut pending_variants: Vec<(MediaVariant, Vec<u8>)> = Vec::new();
     let id = Uuid::now_v7().to_string();
     let ext = ext_for_mime(sniffed);
     let now = chrono_now_parts();
     let rel_dir = format!("{:04}/{:02}", now.0, now.1);
     let filename = format!("{}/{}.{}", rel_dir, id, ext);
-
-    let dir_path = media_dir.join(&rel_dir);
-    fs::create_dir_all(&dir_path).map_err(AppError::Io)?;
-    let dest = media_dir.join(&filename);
-    fs::write(&dest, &input.bytes).map_err(AppError::Io)?;
-
-    let mut variants: Vec<MediaVariant> = Vec::new();
-    if let Some(img) = decoded {
+    if is_image_mime(sniffed) {
+        let img = store_media_decode(&input.bytes)?;
+        let (w, h) = img.dimensions();
+        width = Some(w as i64);
+        height = Some(h as i64);
+        let widths = match parse_thumbnail_widths(thumbnail_widths) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(widths = thumbnail_widths, error = %e, "thumbnail_widths inválido en config; usando defaults");
+                parse_thumbnail_widths("320,768,1280").unwrap_or_default()
+            }
+        };
         let orig_w = img.width();
-        for tw in parse_thumbnail_widths(thumbnail_widths) {
+        for tw in widths {
             if tw >= orig_w {
                 continue;
             }
@@ -306,31 +360,66 @@ pub async fn store_media(
             }
             let vname = format!("{}_{}.webp", id, vw);
             let vrel = format!("{}/{}", rel_dir, vname);
-            let vpath = media_dir.join(&vrel);
             let mut buf = std::io::Cursor::new(Vec::new());
             thumb
                 .write_to(&mut buf, image::ImageFormat::WebP)
                 .map_err(|e| AppError::Internal(format!("Error generando miniatura: {}", e)))?;
             let vbytes = buf.into_inner();
             let vsize = vbytes.len() as u64;
-            fs::write(&vpath, &vbytes).map_err(AppError::Io)?;
-            variants.push(MediaVariant {
-                width: vw,
-                height: vh,
-                url: format!("/media/{}", vrel),
-                path: vrel,
-                size_bytes: vsize,
-            });
+            pending_variants.push((
+                MediaVariant {
+                    width: vw,
+                    height: vh,
+                    url: format!("/media/{}", vrel),
+                    path: vrel,
+                    size_bytes: vsize,
+                },
+                vbytes,
+            ));
         }
+    }
+    let variants: Vec<MediaVariant> = pending_variants.iter().map(|(m, _)| m.clone()).collect();
+
+    let dir_path = media_dir.join(&rel_dir);
+    fs::create_dir_all(&dir_path).map_err(AppError::Io)?;
+
+    // Escribir a temporales en el mismo directorio (mismo FS para rename).
+    let orig_temp_name = format!(".{}.uploading", id);
+    let orig_temp = dir_path.join(&orig_temp_name);
+    let orig_final = media_dir.join(&filename);
+    let mut temp_paths: Vec<PathBuf> = Vec::new();
+    let mut final_paths: Vec<PathBuf> = Vec::new();
+    // closure-like macro impossible; inline cleanup on each error below.
+    if let Err(e) = fs::write(&orig_temp, &input.bytes) {
+        remove_files_quietly(&temp_paths);
+        return Err(AppError::Io(e));
+    }
+    temp_paths.push(orig_temp.clone());
+    final_paths.push(orig_final.clone());
+    for (meta, bytes) in &pending_variants {
+        let vfinal = media_dir.join(&meta.path);
+        let vtemp = dir_path.join(format!(
+            ".{}.uploading",
+            meta.path.rsplit('/').next().unwrap_or("variant")
+        ));
+        if let Err(e) = fs::write(&vtemp, bytes) {
+            remove_files_quietly(&temp_paths);
+            return Err(AppError::Io(e));
+        }
+        temp_paths.push(vtemp);
+        final_paths.push(vfinal);
     }
 
     let variants_json = serde_json::to_string(&variants)?;
     let size = input.bytes.len() as i64;
 
-    let row = sqlx::query(
+    // Dedup ATÓMICA: el índice único parcial sobre sha256 arbitra la carrera.
+    let inserted = sqlx::query(
         r#"INSERT INTO media_files
            (id, filename, original_name, mime_type, size_bytes, width, height, alt_text, caption, post_id, sha256, variants)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) RETURNING id, filename, original_name, mime_type, size_bytes, width, height, alt_text, caption, post_id, sha256, variants, created_at, updated_at"#,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+           ON CONFLICT(sha256) WHERE sha256 IS NOT NULL DO NOTHING
+           RETURNING id, filename, original_name, mime_type, size_bytes, width, height, alt_text, caption, post_id, sha256, variants, created_at, updated_at"#,
     )
     .bind(&id)
     .bind(&filename)
@@ -343,8 +432,41 @@ pub async fn store_media(
     .bind(&input.caption)
     .bind(&sha)
     .bind(&variants_json)
-    .fetch_one(&db.write_pool)
-    .await?;
+    .fetch_optional(&db.write_pool)
+    .await;
+
+    let row = match inserted {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            // Conflicto: ya existe (carrera). Borrar temporales y devolver existente.
+            remove_files_quietly(&temp_paths);
+            return match find_by_sha256(db, &sha).await? {
+                Some(existing) => Ok(existing),
+                None => Err(AppError::Internal(
+                    "Conflicto de dedup sin fila existente".to_string(),
+                )),
+            };
+        }
+        Err(e) => {
+            remove_files_quietly(&temp_paths);
+            return Err(AppError::from(e));
+        }
+    };
+
+    // INSERT ok: renombrar temporales a rutas finales.
+    for (tmp, fin) in temp_paths.iter().zip(final_paths.iter()) {
+        if let Err(e) = fs::rename(tmp, fin) {
+            // Limpieza total: finales ya renombrados + temporales restantes + fila.
+            let mut cleanup: Vec<PathBuf> = final_paths.clone();
+            cleanup.extend(temp_paths.iter().cloned());
+            remove_files_quietly(&cleanup);
+            let _ = sqlx::query("DELETE FROM media_files WHERE id = ?")
+                .bind(&id)
+                .execute(&db.write_pool)
+                .await;
+            return Err(AppError::Io(e));
+        }
+    }
 
     Ok(row_to_media_file(&row))
 }
@@ -450,6 +572,12 @@ pub async fn update_media_file(
     alt_text: &Option<String>,
     caption: &Option<String>,
 ) -> AppResult<MediaFile> {
+    if let Some(v) = alt_text {
+        check_len("alt_text", v, MAX_ALT_TEXT_CHARS)?;
+    }
+    if let Some(v) = caption {
+        check_len("caption", v, MAX_CAPTION_CHARS)?;
+    }
     let result = sqlx::query(
         "UPDATE media_files SET alt_text = ?, caption = ?, updated_at = datetime('now') WHERE id = ?",
     )
@@ -611,6 +739,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_thumbnail_widths_strict() {
+        assert_eq!(parse_thumbnail_widths("320,768").unwrap(), vec![320, 768]);
+        assert!(parse_thumbnail_widths("abc,-1,0").is_err());
+        assert!(parse_thumbnail_widths("").is_err());
+        assert!(parse_thumbnail_widths("0").is_err());
+        assert!(parse_thumbnail_widths("320,,768").is_err());
+        assert!(parse_thumbnail_widths("320,").is_err());
+        assert!(parse_thumbnail_widths("-5").is_err());
+    }
+
+    #[test]
     fn sniff_png() {
         assert_eq!(sniff_mime(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
     }
@@ -624,5 +763,124 @@ mod tests {
         assert!(resolve_media_path(&dir, "../Cargo.toml").is_none());
         assert!(resolve_media_path(&dir, "/etc/passwd").is_none());
         assert!(resolve_media_path(&dir, "2026/12/a.png\0").is_none());
+    }
+
+    fn count_files(p: &std::path::Path) -> usize {
+        let mut n = 0;
+        if let Ok(entries) = std::fs::read_dir(p) {
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    n += count_files(&path);
+                } else if path.is_file() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[tokio::test]
+    async fn store_dedup_conflict_when_row_inserted_first_returns_existing_no_orphans() {
+        // Simula conflicto de unicidad: la fila (mismo sha256) se inserta
+        // antes de llamar a store_media, de modo que el insert atómico no
+        // debe crear ficheros ni fila nueva.
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("t.db");
+        let db = Database::new(&db_path).await.unwrap();
+        db.migrate().await.unwrap();
+        let media_dir = dir.path().join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let bytes = make_png(800, 600);
+        let sha = sha256_hex(&bytes);
+        let now = "2026-01-01 00:00:00";
+        // Pre-insertar la fila "ganadora" con el mismo sha256.
+        sqlx::query(
+            "INSERT INTO media_files (id, filename, original_name, mime_type, size_bytes, width, height, alt_text, caption, post_id, sha256, variants, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind("existing-id")
+        .bind("2026/01/existing.png")
+        .bind("orig.png")
+        .bind("image/png")
+        .bind(bytes.len() as i64)
+        .bind(800i64)
+        .bind(600i64)
+        .bind(None::<String>)
+        .bind(None::<String>)
+        .bind(None::<String>) // post_id
+        .bind(&sha)
+        .bind("[]")
+        .bind(now)
+        .bind(now)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+        let out = store_media(
+            &db,
+            &media_dir,
+            "image/png",
+            "320,768,1280",
+            UploadInput {
+                original_name: "dup.png".to_string(),
+                bytes: bytes.clone(),
+                alt_text: None,
+                caption: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.id, "existing-id", "debe devolver la fila existente");
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+            .fetch_one(&db.read_pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 1, "una sola fila");
+        // No se debe haber escrito ningún fichero (el original/variantes del
+        // segundo intento no deben quedar en disco).
+        assert_eq!(count_files(&media_dir), 0, "sin ficheros huérfanos");
+    }
+
+    #[tokio::test]
+    async fn store_insert_failure_leaves_no_files_and_no_rows() {
+        // Fuerza un fallo en el INSERT (trigger) tras generar el contenido en
+        // memoria; store_media debe limpiar temporales y no dejar filas.
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("t.db");
+        let db = Database::new(&db_path).await.unwrap();
+        db.migrate().await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER fail_media_insert BEFORE INSERT ON media_files BEGIN SELECT RAISE(ABORT,'boom'); END;",
+        )
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+        let media_dir = dir.path().join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let bytes = make_png(800, 600);
+        let res = store_media(
+            &db,
+            &media_dir,
+            "image/png",
+            "320,768,1280",
+            UploadInput {
+                original_name: "x.png".to_string(),
+                bytes,
+                alt_text: None,
+                caption: None,
+            },
+        )
+        .await;
+        assert!(res.is_err(), "el insert debe fallar por el trigger");
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_files")
+            .fetch_one(&db.read_pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "sin filas");
+        assert_eq!(
+            count_files(&media_dir),
+            0,
+            "sin ficheros huérfanos/temporales"
+        );
     }
 }
