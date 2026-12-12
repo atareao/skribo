@@ -67,7 +67,9 @@ el manejo de 401/403 (logout automático) y errores.
 - **Shell con identidad**: header con `<Brand/>` (wordmark «Skribo» + icono) y conmutador de tema;
   menú con iconos y sección activa según la ruta; dropdown de usuario (email + cerrar sesión);
   breadcrumbs; footer.
-- `PageHeader` común (título + acciones) en las páginas, con estados de vacío/carga consistentes.
+- `PageHeader` común (título + acciones) en las páginas, con estados de vacío/carga consistentes y
+  **espaciados por token** (`theme.useToken()`: `marginLG`/`marginSM`/`margin`/`marginXXS`/`marginXS`);
+  sin `rem` *hardcoded* (issue #53).
 - **Espaciado de campos**: `components/FormField.tsx` centraliza etiqueta + control con separación etiqueta↔control y entre campos tomadas de `theme.useToken()`. `Settings`, el editor y `Media` lo usan; sin colores ni márgenes *hardcodeados*, y el icono de ayuda (accesible por teclado) va **fuera** del `<label>` para no activar el control al clic.
 - **Padding de página y ritmo**: las páginas se apoyan en el padding del `Content` del shell
   (`AdminLayout`, `1.5rem`) y **no** añaden padding de página propio. La vista de lista de posts
@@ -171,7 +173,4 @@ Setup inicial: con BD vacía, `/admin/setup` (Setup Wizard). `skribo reset-auth`
 - **Listado**: `defaultValue` del input de búsqueda no se resincroniza con la URL en
   back/forward.
 - **Rendimiento**: `lazy()` por ruta (chunk único > 500 kB, preexistente).
-- **`PageHeader`**: encabezado compartido con rems *hardcoded* (`marginBottom: '1.5rem'` y gaps) →
-  alinear a tokens del tema en una pasada de consistencia (afecta a todo el panel; detectado en la
-  auditoría de #51).
 
