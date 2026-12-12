@@ -1,4 +1,4 @@
-import { Table, Input, Select, Pagination, Alert, Button, Empty } from 'antd';
+import { Table, Input, Select, Pagination, Alert, Button, Empty, Flex, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -42,6 +42,7 @@ export interface PostsProps {
 }
 
 export default function Posts(props: PostsProps) {
+  const { token } = theme.useToken();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -165,8 +166,8 @@ export default function Posts(props: PostsProps) {
   ], [navigate]);
 
   return (
-    <div style={{ padding: '2rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
+    <div>
+      <div data-testid="posts-header" style={{ marginBottom: token.marginLG }}>
         <PageHeader
           title="Posts"
           extra={
@@ -180,10 +181,15 @@ export default function Posts(props: PostsProps) {
             placeholder="Buscar posts..."
             defaultValue={currentQ}
             onChange={handleSearchChange}
-            style={{ width: '300px' }}
+            style={{ width: 300 }}
           />
         </form>
-        <div style={{ marginBottom: '1rem' }}>
+        <Flex
+          data-testid="posts-filters"
+          gap={token.marginXS}
+          wrap="wrap"
+          style={{ marginTop: token.marginXS, marginBottom: token.margin }}
+        >
           <Select
             aria-label="Filtrar por tipo"
             style={{ width: 120 }}
@@ -193,15 +199,15 @@ export default function Posts(props: PostsProps) {
           />
           <Select
             aria-label="Filtrar por estado"
-            style={{ width: 120, marginLeft: '0.5rem' }}
+            style={{ width: 120 }}
             value={currentStatus || ''}
             options={POST_STATUS_OPTIONS}
             onChange={(v: string) => handleStatusChange(v as PostStatus | '')}
           />
-        </div>
+        </Flex>
       </div>
 
-      {error && <Alert type="error" title={error} showIcon style={{ marginBottom: '1rem' }} />}
+      {error && <Alert type="error" title={error} showIcon style={{ marginBottom: token.margin }} />}
 
       <Table<Post>
         rowKey="id"
@@ -223,6 +229,7 @@ export default function Posts(props: PostsProps) {
         onChange={handlePageChange}
         showQuickJumper
         showSizeChanger
+        style={{ marginTop: token.marginLG }}
       />
     </div>
   );

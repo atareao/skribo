@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ConfigProvider } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import Posts from './Posts';
 
@@ -56,6 +57,18 @@ function renderPosts(initialEntry = '/admin/posts') {
     <MemoryRouter initialEntries={[initialEntry]}>
       <Posts />
     </MemoryRouter>,
+  );
+}
+
+const SPACING_TOKENS = { marginLG: 23, margin: 17, marginXS: 5 };
+
+function renderPostsWithTheme(initialEntry = '/admin/posts') {
+  return render(
+    <ConfigProvider theme={{ token: SPACING_TOKENS }}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Posts />
+      </MemoryRouter>
+    </ConfigProvider>,
   );
 }
 
@@ -262,4 +275,67 @@ describe('Posts listing', () => {
     expect(screen.getByLabelText('Filtrar por estado')).toBeInTheDocument();
   });
 
+  it('no aplica padding de página propio (el ritmo lo da el shell)', async () => {
+    const fetchMock = mockFetchOk({ items: [], total: 0, limit: 10, offset: 0 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPosts('/admin/posts');
+    await screen.findByText('No hay posts que mostrar');
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root).not.toBeNull();
+    // Sin padding inline propio: el shell (Content) ya aporta el ritmo.
+    expect(root.style.padding).toBe('');
+  });
+
+  it('usa tokens del tema para las separaciones de cabecera/filtros (no valores hardcodeados)', async () => {
+    const fetchMock = mockFetchOk({ items: [], total: 0, limit: 10, offset: 0 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Tema de prueba con tokens SOBRESCRITOS: si el componente hardcodea px,
+    // este test falla (los valores no coincidirán con 23/17/5).
+    renderPostsWithTheme('/admin/posts');
+    await screen.findByText('No hay posts que mostrar');
+
+    const headerBlock = screen.getByTestId('posts-header');
+    expect(headerBlock.style.marginBottom).toBe(`${SPACING_TOKENS.marginLG}px`);
+
+    const filters = screen.getByTestId('posts-filters');
+    // Separación buscador↔filtros desde marginXS (token), no pegados.
+    expect(filters.style.marginTop).toBe(`${SPACING_TOKENS.marginXS}px`);
+    expect(filters.style.marginBottom).toBe(`${SPACING_TOKENS.margin}px`);
+    const gap = filters.style.gap || filters.style.columnGap;
+    expect(gap).toBe(`${SPACING_TOKENS.marginXS}px`);
+  });
+
+  it('aplica marginTop tokenizado a la paginación', async () => {
+    const fetchMock = mockFetchOk({
+      items: [makePost({ id: 'p1', title: 'P1' })],
+      total: 1,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container } = renderPostsWithTheme('/admin/posts');
+    await screen.findByText('P1');
+
+    const pagination = container.querySelector('.ant-pagination') as HTMLElement | null;
+    expect(pagination).not.toBeNull();
+    expect(pagination?.style.marginTop).toBe(`${SPACING_TOKENS.marginLG}px`);
+  });
+
+  it('aplica marginBottom tokenizado al alert de error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ error: 'boom' }),
+    } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPostsWithTheme('/admin/posts');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.style.marginBottom).toBe(`${SPACING_TOKENS.margin}px`);
+  });
 });
