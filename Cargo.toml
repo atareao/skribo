@@ -66,6 +66,8 @@ dashmap = "6.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "avif"] }
 sha2 = "0.10"
 httpdate = "1"
+# Importador WXR (WordPress): parseo XML por streaming
+quick-xml = "0.36"
 
 [dev-dependencies]
 bytes = "1"
@@ -75,7 +77,6 @@ wiremock = "0.5"
 axum-test = "21.1"
 http-body-util = "0.1.5"
 httptest = "0.15"
-quick-xml = "0.36"
 
 [profile.release]
 lto = true

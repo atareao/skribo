@@ -5,6 +5,8 @@ mod config;
 mod content;
 mod db;
 mod error;
+#[allow(dead_code)]
+mod import;
 mod integrations;
 mod markdown;
 mod mcp;
