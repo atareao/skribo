@@ -32,6 +32,9 @@ export interface Post {
   updated_at: string;
   tutorial_id?: string | null;
   chapter_order: number;
+  podcast?: PodcastMeta | null;
+  software?: SoftwareMeta | null;
+  term_slugs?: string[];
 }
 
 export interface PodcastMeta {

@@ -1,8 +1,16 @@
-import { Alert, Button, Input, InputNumber, Select, Spin } from 'antd';
+import { Alert, Button, Input, InputNumber, Select, Spin, Switch } from 'antd';
 import { useEffect, useMemo, useState, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
-import type { NewPost, Post, PostStatus, PostType, Visibility } from '../types/content';
+import type {
+  NewPost,
+  PodcastMeta,
+  Post,
+  PostStatus,
+  PostType,
+  SoftwareMeta,
+  Visibility,
+} from '../types/content';
 
 export interface PostEditorProps {
   postId?: string;
@@ -132,11 +140,34 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [chapterOrder, setChapterOrder] = useState<number>(0);
   const [passwordHash, setPasswordHash] = useState('');
 
+  // Metadatos 1:1
+  const [podcastAudioUrl, setPodcastAudioUrl] = useState('');
+  const [podcastAudioType, setPodcastAudioType] = useState('audio/mpeg');
+  const [podcastDurationSeconds, setPodcastDurationSeconds] = useState<number | undefined>(undefined);
+  const [podcastEpisodeNumber, setPodcastEpisodeNumber] = useState<number | undefined>(undefined);
+  const [podcastSeasonNumber, setPodcastSeasonNumber] = useState<number | undefined>(undefined);
+  const [podcastEpisodeType, setPodcastEpisodeType] = useState('');
+  const [podcastExplicit, setPodcastExplicit] = useState(false);
+  const [podcastGuid, setPodcastGuid] = useState('');
+
+  const [softwareVersion, setSoftwareVersion] = useState('');
+  const [softwareLicense, setSoftwareLicense] = useState('');
+  const [softwareRepositoryUrl, setSoftwareRepositoryUrl] = useState('');
+  const [softwareDownloadUrl, setSoftwareDownloadUrl] = useState('');
+  const [softwareChangelogMd, setSoftwareChangelogMd] = useState('');
+  const [softwareRequirementsMd, setSoftwareRequirementsMd] = useState('');
+  const [softwarePlatform, setSoftwarePlatform] = useState('');
+  const [softwareArchitecture, setSoftwareArchitecture] = useState('');
+
+  const [termInput, setTermInput] = useState('');
+
   const [loading, setLoading] = useState(isEdit);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [slugError, setSlugError] = useState<string | null>(null);
+  const [podcastAudioUrlError, setPodcastAudioUrlError] = useState<string | null>(null);
+  const [softwareVersionError, setSoftwareVersionError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const deferredContent = useDeferredValue(contentMd);
@@ -160,6 +191,23 @@ export default function PostEditor({ postId }: PostEditorProps) {
         setVisibility(post.visibility ?? 'public');
         setTutorialId(post.tutorial_id ?? '');
         setChapterOrder(post.chapter_order ?? 0);
+        setPodcastAudioUrl(post.podcast?.audio_url ?? '');
+        setPodcastAudioType(post.podcast?.audio_type ?? 'audio/mpeg');
+        setPodcastDurationSeconds(post.podcast?.duration_seconds ?? undefined);
+        setPodcastEpisodeNumber(post.podcast?.episode_number ?? undefined);
+        setPodcastSeasonNumber(post.podcast?.season_number ?? undefined);
+        setPodcastEpisodeType(post.podcast?.episode_type ?? '');
+        setPodcastExplicit(post.podcast?.explicit ?? false);
+        setPodcastGuid(post.podcast?.guid ?? '');
+        setSoftwareVersion(post.software?.version ?? '');
+        setSoftwareLicense(post.software?.license ?? '');
+        setSoftwareRepositoryUrl(post.software?.repository_url ?? '');
+        setSoftwareDownloadUrl(post.software?.download_url ?? '');
+        setSoftwareChangelogMd(post.software?.changelog_md ?? '');
+        setSoftwareRequirementsMd(post.software?.requirements_md ?? '');
+        setSoftwarePlatform(post.software?.platform ?? '');
+        setSoftwareArchitecture(post.software?.architecture ?? '');
+        setTermInput((post.term_slugs ?? []).join(', '));
       } catch (err) {
         if (cancelled) return;
         if (errorStatus(err) === 404) {
@@ -180,11 +228,33 @@ export default function PostEditor({ postId }: PostEditorProps) {
     };
   }, [postId]);
 
+  function parseTermSlugs(input: string): string[] {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const raw of input.split(/[,\n]/)) {
+      const slug = raw.trim();
+      if (slug && !seen.has(slug)) {
+        seen.add(slug);
+        result.push(slug);
+      }
+    }
+    return result;
+  }
+
+  function handleTermsKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      setTermInput((prev) => (prev.endsWith(', ') || prev.endsWith(',') || prev === '' ? prev : `${prev}, `));
+    }
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError(null);
     setTitleError(null);
     setSlugError(null);
+    setPodcastAudioUrlError(null);
+    setSoftwareVersionError(null);
 
     if (!title.trim()) {
       setTitleError('El título es obligatorio');
@@ -192,6 +262,14 @@ export default function PostEditor({ postId }: PostEditorProps) {
     }
     if (!slug.trim()) {
       setSlugError('El slug es obligatorio');
+      return;
+    }
+    if (postType === 'podcast' && !podcastAudioUrl.trim()) {
+      setPodcastAudioUrlError('La URL de audio es obligatoria');
+      return;
+    }
+    if (postType === 'software' && !softwareVersion.trim()) {
+      setSoftwareVersionError('La versión es obligatoria');
       return;
     }
 
@@ -207,6 +285,43 @@ export default function PostEditor({ postId }: PostEditorProps) {
       chapter_order: chapterOrder ?? 0,
       password_hash: passwordHash.trim() || undefined,
     };
+
+    const termSlugs = parseTermSlugs(termInput);
+    if (termSlugs.length > 0) {
+      payload.term_slugs = termSlugs;
+    }
+
+    if (postType === 'podcast') {
+      const podcast: PodcastMeta = {
+        audio_url: podcastAudioUrl.trim(),
+        audio_type: podcastAudioType.trim() || 'audio/mpeg',
+        explicit: podcastExplicit,
+      };
+      if (podcastDurationSeconds !== undefined && !Number.isNaN(podcastDurationSeconds)) {
+        podcast.duration_seconds = podcastDurationSeconds;
+      }
+      if (podcastEpisodeNumber !== undefined && !Number.isNaN(podcastEpisodeNumber)) {
+        podcast.episode_number = podcastEpisodeNumber;
+      }
+      if (podcastSeasonNumber !== undefined && !Number.isNaN(podcastSeasonNumber)) {
+        podcast.season_number = podcastSeasonNumber;
+      }
+      if (podcastEpisodeType.trim()) podcast.episode_type = podcastEpisodeType.trim();
+      if (podcastGuid.trim()) podcast.guid = podcastGuid.trim();
+      payload.podcast = podcast;
+    }
+
+    if (postType === 'software') {
+      const software: SoftwareMeta = { version: softwareVersion.trim() };
+      if (softwareLicense.trim()) software.license = softwareLicense.trim();
+      if (softwareRepositoryUrl.trim()) software.repository_url = softwareRepositoryUrl.trim();
+      if (softwareDownloadUrl.trim()) software.download_url = softwareDownloadUrl.trim();
+      if (softwareChangelogMd.trim()) software.changelog_md = softwareChangelogMd;
+      if (softwareRequirementsMd.trim()) software.requirements_md = softwareRequirementsMd;
+      if (softwarePlatform.trim()) software.platform = softwarePlatform.trim();
+      if (softwareArchitecture.trim()) software.architecture = softwareArchitecture.trim();
+      payload.software = software;
+    }
 
     setSaving(true);
     try {
@@ -290,6 +405,193 @@ export default function PostEditor({ postId }: PostEditorProps) {
           />
         </div>
 
+        {postType === 'podcast' ? (
+          <section style={{ marginBottom: '1rem' }}>
+            <h3>Metadatos de podcast</h3>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-audio-url">URL de audio</label>
+              <Input
+                id="podcast-audio-url"
+                value={podcastAudioUrl}
+                onChange={(e) => setPodcastAudioUrl(e.target.value)}
+                status={podcastAudioUrlError ? 'error' : undefined}
+                placeholder="https://…/episodio.mp3"
+              />
+              {podcastAudioUrlError ? (
+                <div style={{ color: '#ff4d4f' }}>{podcastAudioUrlError}</div>
+              ) : null}
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-audio-type">Tipo de audio</label>
+              <Input
+                id="podcast-audio-type"
+                value={podcastAudioType}
+                onChange={(e) => setPodcastAudioType(e.target.value)}
+                placeholder="audio/mpeg"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-duration">Duración (segundos)</label>
+              <InputNumber
+                id="podcast-duration"
+                value={podcastDurationSeconds}
+                onChange={(value) => setPodcastDurationSeconds(value ?? undefined)}
+                min={0}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-episode-number">Número de episodio</label>
+              <InputNumber
+                id="podcast-episode-number"
+                value={podcastEpisodeNumber}
+                onChange={(value) => setPodcastEpisodeNumber(value ?? undefined)}
+                min={0}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-season-number">Número de temporada</label>
+              <InputNumber
+                id="podcast-season-number"
+                value={podcastSeasonNumber}
+                onChange={(value) => setPodcastSeasonNumber(value ?? undefined)}
+                min={0}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-episode-type">Tipo de episodio</label>
+              <Input
+                id="podcast-episode-type"
+                value={podcastEpisodeType}
+                onChange={(e) => setPodcastEpisodeType(e.target.value)}
+                placeholder="full, trailer, bonus…"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-explicit">Explícito</label>
+              <div>
+                <Switch
+                  id="podcast-explicit"
+                  aria-label="Explícito"
+                  checked={podcastExplicit}
+                  onChange={(checked) => setPodcastExplicit(checked)}
+                />
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="podcast-guid">GUID</label>
+              <Input
+                id="podcast-guid"
+                value={podcastGuid}
+                onChange={(e) => setPodcastGuid(e.target.value)}
+                placeholder="Identificador estable (opcional)"
+              />
+            </div>
+          </section>
+        ) : null}
+
+        {postType === 'software' ? (
+          <section style={{ marginBottom: '1rem' }}>
+            <h3>Metadatos de software</h3>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-version">Versión</label>
+              <Input
+                id="software-version"
+                value={softwareVersion}
+                onChange={(e) => setSoftwareVersion(e.target.value)}
+                status={softwareVersionError ? 'error' : undefined}
+                placeholder="1.0.0"
+              />
+              {softwareVersionError ? (
+                <div style={{ color: '#ff4d4f' }}>{softwareVersionError}</div>
+              ) : null}
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-license">Licencia</label>
+              <Input
+                id="software-license"
+                value={softwareLicense}
+                onChange={(e) => setSoftwareLicense(e.target.value)}
+                placeholder="MIT, GPL-3.0…"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-repository-url">URL del repositorio</label>
+              <Input
+                id="software-repository-url"
+                value={softwareRepositoryUrl}
+                onChange={(e) => setSoftwareRepositoryUrl(e.target.value)}
+                placeholder="https://…"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-download-url">URL de descarga</label>
+              <Input
+                id="software-download-url"
+                value={softwareDownloadUrl}
+                onChange={(e) => setSoftwareDownloadUrl(e.target.value)}
+                placeholder="https://…"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-changelog">Changelog (Markdown)</label>
+              <Input.TextArea
+                id="software-changelog"
+                value={softwareChangelogMd}
+                onChange={(e) => setSoftwareChangelogMd(e.target.value)}
+                rows={4}
+                placeholder="## Cambios"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-requirements">Requisitos</label>
+              <Input.TextArea
+                id="software-requirements"
+                value={softwareRequirementsMd}
+                onChange={(e) => setSoftwareRequirementsMd(e.target.value)}
+                rows={3}
+                placeholder="Requisitos de ejecución"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-platform">Plataforma</label>
+              <Input
+                id="software-platform"
+                value={softwarePlatform}
+                onChange={(e) => setSoftwarePlatform(e.target.value)}
+                placeholder="linux, macos, windows…"
+              />
+            </div>
+
+            <div style={{ marginBottom: '1rem' }}>
+              <label htmlFor="software-architecture">Arquitectura</label>
+              <Input
+                id="software-architecture"
+                value={softwareArchitecture}
+                onChange={(e) => setSoftwareArchitecture(e.target.value)}
+                placeholder="x86_64, aarch64…"
+              />
+            </div>
+          </section>
+        ) : null}
+
         <div style={{ marginBottom: '1rem' }}>
           <label htmlFor="post-summary">Resumen</label>
           <Input
@@ -369,6 +671,17 @@ export default function PostEditor({ postId }: PostEditorProps) {
             onChange={(e) => setPasswordHash(e.target.value)}
             placeholder="Dejar en blanco para mantener la actual"
             autoComplete="new-password"
+          />
+        </div>
+
+        <div style={{ marginBottom: '1rem' }}>
+          <label htmlFor="post-terms">Términos</label>
+          <Input
+            id="post-terms"
+            value={termInput}
+            onChange={(e) => setTermInput(e.target.value)}
+            onKeyDown={handleTermsKeyDown}
+            placeholder="react, rust… (separadas por coma o Enter)"
           />
         </div>
 

@@ -203,3 +203,242 @@ describe('Editor de posts', () => {
     expect(screen.getAllByText(/<script>alert\(1\)<\/script>/).length).toBeGreaterThan(0);
   });
 });
+
+const podcastPost: Post = {
+  ...existingPost,
+  id: 'p1',
+  slug: 'episodio-1',
+  post_type: 'podcast',
+  podcast: {
+    audio_url: 'https://example.com/ep1.mp3',
+    audio_type: 'audio/mpeg',
+    duration_seconds: 1800,
+    episode_number: 7,
+    season_number: 2,
+    episode_type: 'full',
+    explicit: true,
+    guid: 'guid-123',
+  },
+  term_slugs: ['react', 'rust'],
+};
+
+const softwarePost: Post = {
+  ...existingPost,
+  id: 's1',
+  slug: 'mi-app',
+  post_type: 'software',
+  software: {
+    version: '1.2.3',
+    license: 'MIT',
+    repository_url: 'https://example.com/repo',
+    download_url: 'https://example.com/app.tar.gz',
+    changelog_md: '# Cambios',
+    requirements_md: 'Linux',
+    platform: 'linux',
+    architecture: 'x86_64',
+  },
+  term_slugs: ['utilidad'],
+};
+
+describe('Editor de posts: metadatos 1:1 y términos', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('muestra la sección de podcast y pre-rellena metadatos y términos en edición', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, podcastPost)),
+    );
+
+    renderEdit('p1');
+
+    expect(await screen.findByText(/metadatos de podcast/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/URL de audio/i)).toHaveValue('https://example.com/ep1.mp3');
+    expect(screen.getByLabelText(/tipo de audio/i)).toHaveValue('audio/mpeg');
+    expect(screen.getByLabelText(/duración/i)).toHaveValue('1800');
+    expect(screen.getByLabelText(/número de episodio/i)).toHaveValue('7');
+    expect(screen.getByLabelText(/número de temporada/i)).toHaveValue('2');
+    expect(screen.getByLabelText(/tipo de episodio/i)).toHaveValue('full');
+    expect(screen.getByLabelText(/guid/i)).toHaveValue('guid-123');
+    expect(screen.getByRole('switch', { name: /explícito/i })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByLabelText(/términos/i)).toHaveValue('react, rust');
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+  });
+
+  it('muestra la sección de software y pre-rellena metadatos y términos en edición', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, softwarePost)),
+    );
+
+    renderEdit('s1');
+
+    expect(await screen.findByText(/metadatos de software/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/versión/i)).toHaveValue('1.2.3');
+    expect(screen.getByLabelText(/licencia/i)).toHaveValue('MIT');
+    expect(screen.getByLabelText(/URL del repositorio/i)).toHaveValue('https://example.com/repo');
+    expect(screen.getByLabelText(/URL de descarga/i)).toHaveValue(
+      'https://example.com/app.tar.gz',
+    );
+    expect(screen.getByLabelText(/changelog/i)).toHaveValue('# Cambios');
+    expect(screen.getByLabelText(/requisitos/i)).toHaveValue('Linux');
+    expect(screen.getByLabelText(/plataforma/i)).toHaveValue('linux');
+    expect(screen.getByLabelText(/arquitectura/i)).toHaveValue('x86_64');
+    expect(screen.getByLabelText(/términos/i)).toHaveValue('utilidad');
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+  });
+
+  it('no muestra secciones de metadatos para un post normal, pero sí Términos', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, existingPost)),
+    );
+
+    renderEdit('123');
+
+    expect(await screen.findByDisplayValue('Post existente')).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/términos/i)).toBeInTheDocument();
+  });
+
+  it('envía term_slugs (trim, sin vacíos ni duplicados) al crear un post, sin podcast ni software', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return jsonResponse(201, existingPost);
+      }
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Post con términos');
+    await user.type(screen.getByLabelText(/slug/i), 'post-con-terminos');
+    await user.type(screen.getByLabelText(/términos/i), ' react, rust , react,, podcast ');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.term_slugs).toEqual(['react', 'rust', 'podcast']);
+    expect(body).not.toHaveProperty('podcast');
+    expect(body).not.toHaveProperty('software');
+  });
+
+  it('sincroniza software y términos al editar (PUT), sin podcast', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, softwarePost);
+      }
+      return jsonResponse(200, softwarePost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('s1');
+
+    const versionInput = await screen.findByLabelText(/versión/i);
+    await user.clear(versionInput);
+    await user.type(versionInput, '2.0.0');
+    const termsInput = screen.getByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.type(termsInput, 'utilidad{enter}cli');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall?.[0]).toBe('/api/admin/posts/s1');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.post_type).toBe('software');
+    expect(body.software).toMatchObject({
+      version: '2.0.0',
+      license: 'MIT',
+      repository_url: 'https://example.com/repo',
+      platform: 'linux',
+      architecture: 'x86_64',
+    });
+    expect(body).not.toHaveProperty('podcast');
+    expect(body.term_slugs).toEqual(['utilidad', 'cli']);
+  });
+
+  it('sincroniza podcast y términos al editar (PUT)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const termsInput = await screen.findByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.type(termsInput, 'nuevo, react');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    expect(putCall?.[0]).toBe('/api/admin/posts/p1');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.podcast).toMatchObject({
+      audio_url: 'https://example.com/ep1.mp3',
+      duration_seconds: 1800,
+      episode_number: 7,
+      season_number: 2,
+      explicit: true,
+    });
+    expect(body.term_slugs).toEqual(['nuevo', 'react']);
+    expect(body).not.toHaveProperty('software');
+  });
+
+  it('bloquea el guardado de un podcast sin URL de audio', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const audioInput = await screen.findByLabelText(/URL de audio/i);
+    await user.clear(audioInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/URL de audio es obligatoria/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
+  });
+
+  it('bloquea el guardado de un software sin versión', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, softwarePost);
+      }
+      return jsonResponse(200, softwarePost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('s1');
+
+    const versionInput = await screen.findByLabelText(/versión/i);
+    await user.clear(versionInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText(/versión es obligatoria/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
+  });
+});
