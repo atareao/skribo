@@ -11,6 +11,7 @@ export default function AdminGate() {
       <div
         role="status"
         aria-label="Cargando sesión"
+        aria-live="polite"
         style={{
           minHeight: '100vh',
           display: 'flex',

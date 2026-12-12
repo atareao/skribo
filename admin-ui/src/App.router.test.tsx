@@ -93,5 +93,10 @@ describe('App router (sesión y navegación)', () => {
     // Simular 401 durante uso (ej. sesión expirada)
     await user.click(screen.getByRole('menuitem', { name: /posts/i }));
 
+    // Verificamos que vuelve a mostrar Login y NO el shell
+    await screen.findByRole('button', { name: /iniciar sesión con pocket id/i });
+    expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cerrar sesión/i })).not.toBeInTheDocument();
+
   });
 });

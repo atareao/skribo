@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
-  useNavigate, useLocation, Outlet
+  useNavigate, Outlet
 } from 'react-router-dom';
 import { useState } from 'react';
 
@@ -20,7 +20,6 @@ const { Sider, Content, Header } = Layout;
 export default function AdminLayout() {
   const { userEmail, logout, error, checkAuth } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const screens = Grid.useBreakpoint();
   const isDesktop = Boolean(screens.md);
 
@@ -37,6 +36,32 @@ export default function AdminLayout() {
   const logoutHandler = () => {
     logout();
   };
+
+  // Bloque compartido: email + menú + logout
+  const renderMenu = () => (
+    <div style={{ padding: '0 1rem 1rem' }}>
+      <span
+        style={{
+          display: 'block',
+          wordBreak: 'break-word',
+          padding: '0 1rem',
+        }}
+      >
+        {userEmail}
+      </span>
+      <Menu
+        mode="inline"
+        items={menuItems}
+        style={{ flex: 1, borderInlineEnd: 0 }}
+        onClick={({ key }) => { handleMenuClick(key); setDrawerOpen(false); }}
+      />
+      <div style={{ padding: '1rem' }}>
+        <Button block onClick={logoutHandler}>
+          Cerrar sesión
+        </Button>
+      </div>
+    </div>
+  );
 
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -84,29 +109,7 @@ export default function AdminLayout() {
                 padding: '1rem 0',
               }}
             >
-              <div style={{ padding: '0 1rem 1rem' }}>
-                <span
-                  style={{
-                    display: 'block',
-                    wordBreak: 'break-word',
-                    padding: '0 1rem',
-                  }}
-                >
-                  {userEmail}
-                </span>
-              </div>
-              <Menu
-                mode="inline"
-                selectedKeys={[location.pathname]}
-                items={menuItems}
-                style={{ flex: 1, borderInlineEnd: 0 }}
-                onClick={({ key }) => { handleMenuClick(key); setDrawerOpen(false); }}
-              />
-              <div style={{ padding: '1rem' }}>
-                <Button block onClick={logoutHandler}>
-                  Cerrar sesión
-                </Button>
-              </div>
+              {renderMenu()}
             </div>
           </Sider>
         ) : (
@@ -125,28 +128,7 @@ export default function AdminLayout() {
                 padding: '1rem 0',
               }}
             >
-              <div style={{ padding: '0 1rem 1rem' }}>
-                <span
-                  style={{
-                    display: 'block',
-                    wordBreak: 'break-word',
-                    padding: '0 1rem',
-                  }}
-                >
-                  {userEmail}
-                </span>
-              </div>
-              <Menu
-                mode="inline"
-                items={menuItems}
-                style={{ flex: 1, borderInlineEnd: 0 }}
-                onClick={({ key }) => { handleMenuClick(key); setDrawerOpen(false); }}
-              />
-              <div style={{ padding: '1rem' }}>
-                <Button block onClick={logoutHandler}>
-                  Cerrar sesión
-                </Button>
-              </div>
+              {renderMenu()}
             </div>
           </Drawer>
         )}
