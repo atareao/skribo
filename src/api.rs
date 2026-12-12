@@ -662,13 +662,31 @@ async fn run_test_matrix(
     if access_token.is_empty() {
         return ApiResponse::error("Credenciales Matrix inválidas o incompletas".to_string());
     }
-    let url = format!(
-        "{}/_matrix/client/v3/rooms/{}/send/m.room.message",
-        payload.homeserver.trim_end_matches('/'),
-        payload.room_id
-    );
+    let mut url = match reqwest::Url::parse(payload.homeserver.trim_end_matches('/')) {
+        Ok(url) => url,
+        Err(e) => return ApiResponse::error(format!("Test Matrix: homeserver inválido: {e}")),
+    };
+    {
+        let mut segments = match url.path_segments_mut() {
+            Ok(segments) => segments,
+            Err(()) => {
+                return ApiResponse::error(
+                    "Test Matrix: homeserver inválido: sin segmentos de path".to_string(),
+                );
+            }
+        };
+        segments.extend([
+            "_matrix",
+            "client",
+            "v3",
+            "rooms",
+            &payload.room_id,
+            "send",
+            "m.room.message",
+        ]);
+    }
     let result = client
-        .post(&url)
+        .post(url)
         .bearer_auth(&access_token)
         .json(&serde_json::json!({ "msgtype": "m.text", "body": "Test desde Skribo" }))
         .send()
@@ -1214,6 +1232,16 @@ mod settings_test_integrations_tests {
         http_client_with_timeout(timeout).expect("http client")
     }
 
+    type CapturedPath = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
+    async fn capture_path_handler(
+        State(slot): State<CapturedPath>,
+        uri: axum::http::Uri,
+    ) -> StatusCode {
+        *slot.lock().expect("mutex poisoned") = Some(uri.path().to_string());
+        StatusCode::OK
+    }
+
     #[test]
     fn settings_test_resolve_secret_keeps_non_masked_value() {
         let mut config = RuntimeConfig::default();
@@ -1240,6 +1268,45 @@ mod settings_test_integrations_tests {
         )
         .await;
         assert!(resp.ok, "error: {:?}", resp.error);
+    }
+
+    #[tokio::test]
+    async fn settings_test_matrix_room_id_is_percent_encoded_as_single_segment() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stub server");
+        let addr = listener.local_addr().expect("local addr");
+        let slot: CapturedPath = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let app = Router::new()
+            .fallback(capture_path_handler)
+            .with_state(slot.clone());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("stub server");
+        });
+        let payload = TestMatrixPayload {
+            // Trailing slash: debe normalizarse sin generar "//".
+            homeserver: format!("http://{addr}/"),
+            // Espacio, `/`, `?` y `#` deben viajar percent-encoded como un
+            // único segmento; `!` y `:` se preservan intactos.
+            room_id: "!a b/c?d#e:server".to_string(),
+            access_token: "tok".to_string(),
+        };
+        let resp = run_test_matrix(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(resp.ok, "error: {:?}", resp.error);
+        let path = slot
+            .lock()
+            .expect("mutex poisoned")
+            .clone()
+            .expect("stub recibió petición");
+        assert_eq!(
+            path,
+            "/_matrix/client/v3/rooms/!a%20b%2Fc%3Fd%23e:server/send/m.room.message"
+        );
     }
 
     #[tokio::test]
