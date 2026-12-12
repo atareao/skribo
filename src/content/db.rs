@@ -224,12 +224,12 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
             .map_err(AppError::Database)?
         {
             let term_id: String = row.try_get("id").map_err(AppError::Database)?;
-            let _ =
-                sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
-                    .bind(&id)
-                    .bind(&term_id)
-                    .execute(pool)
-                    .await;
+            sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
+                .bind(&id)
+                .bind(&term_id)
+                .execute(pool)
+                .await
+                .map_err(AppError::Database)?;
         }
     }
 
@@ -388,28 +388,31 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
         .map_err(AppError::Database)?;
     }
 
-    // Sincronizar términos: borrar existentes e insertar los nuevos (si existen en terms).
+    // Sincronizar términos en transacción: borrar existentes e insertar los nuevos
+    // (si existen en terms). Ignora slugs inexistentes.
+    let mut tx = pool.begin().await.map_err(AppError::Database)?;
     sqlx::query("DELETE FROM post_terms WHERE post_id = ?")
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(AppError::Database)?;
     for slug in &input.term_slugs {
         if let Some(row) = sqlx::query("SELECT id FROM terms WHERE slug = ?")
             .bind(slug)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(AppError::Database)?
         {
             let term_id: String = row.try_get("id").map_err(AppError::Database)?;
-            let _ =
-                sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
-                    .bind(id)
-                    .bind(&term_id)
-                    .execute(pool)
-                    .await;
+            sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(&term_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(AppError::Database)?;
         }
     }
+    tx.commit().await.map_err(AppError::Database)?;
 
     get_post_by_id(pool, id).await
 }
@@ -538,7 +541,7 @@ pub async fn search_posts(
 /// Obtiene metadatos de podcast para un post (si existe).
 pub async fn get_podcast_meta(pool: &SqlitePool, post_id: &str) -> AppResult<Option<PodcastMeta>> {
     let row = sqlx::query(
-        "SELECT post_id, audio_url, audio_type, duration_seconds, episode_number, season_number, episode_type, explicit, guid \
+        "SELECT audio_url, audio_type, duration_seconds, episode_number, season_number, episode_type, explicit, guid \
          FROM podcast_episodes WHERE post_id = ?",
     )
     .bind(post_id)
@@ -569,7 +572,7 @@ pub async fn get_software_meta(
     post_id: &str,
 ) -> AppResult<Option<SoftwareMeta>> {
     let row = sqlx::query(
-        "SELECT post_id, version, license, repository_url, download_url, changelog_md, changelog_html, requirements_md, requirements_html, platform, architecture \
+        "SELECT version, license, repository_url, download_url, changelog_md, requirements_md, platform, architecture \
          FROM software_profiles WHERE post_id = ?",
     )
     .bind(post_id)
