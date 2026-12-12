@@ -20,6 +20,44 @@ fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+/// Normaliza y valida un slug: trim + minúsculas, y patrón URL-safe.
+/// Acepta solo `[a-z0-9]+(?:-[a-z0-9]+)*` (sin barras, sin espacios, sin `..`).
+pub fn normalize_and_validate_slug(raw: &str) -> AppResult<String> {
+    let slug = raw.trim().to_lowercase();
+    if slug.is_empty() {
+        return Err(AppError::Validation("slug es requerido".to_string()));
+    }
+    let mut chars = slug.chars().peekable();
+    let mut prev_dash = false;
+    let mut first = true;
+    for ch in chars.by_ref() {
+        let ok = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-';
+        if !ok {
+            return Err(AppError::Validation(
+                "slug inválido: solo se permiten minúsculas ASCII, dígitos y guiones (formato: a-z0-9-separado-por-guiones)".to_string(),
+            ));
+        }
+        if ch == '-' {
+            if first || prev_dash {
+                return Err(AppError::Validation(
+                    "slug inválido: no puede empezar/terminar con guion ni tener guiones dobles"
+                        .to_string(),
+                ));
+            }
+            prev_dash = true;
+        } else {
+            prev_dash = false;
+        }
+        first = false;
+    }
+    if prev_dash {
+        return Err(AppError::Validation(
+            "slug inválido: no puede terminar con guion".to_string(),
+        ));
+    }
+    Ok(slug)
+}
+
 // NOTA (endurecimiento futuro): las columnas críticas (id, slug, timestamps)
 // usan `unwrap_or_default()`. Hoy es seguro porque la SELECT fija las columnas
 // (POST_COLUMNS) y el esquema lo garantiza la migración; pero si el esquema y
@@ -49,9 +87,9 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
 const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, chapter_order";
 const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.chapter_order";
 
-/// Valida las reglas de negocio previas a persistir.
-fn validate_new_post(input: &NewPost) -> AppResult<()> {
-    if input.slug.trim().is_empty() {
+/// Valida las reglas de negocio previas a persistir (slug ya normalizado).
+fn validate_new_post_fields(input: &NewPost, normalized_slug: &str) -> AppResult<()> {
+    if normalized_slug.is_empty() {
         return Err(AppError::Validation("slug es requerido".to_string()));
     }
     if input.title.trim().is_empty() {
@@ -92,7 +130,8 @@ fn map_db_error(e: sqlx::Error) -> AppError {
 
 /// Crea un post: UUID v7, content_html precompilado, timestamps.
 pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> {
-    validate_new_post(input)?;
+    let slug = normalize_and_validate_slug(&input.slug)?;
+    validate_new_post_fields(input, &slug)?;
 
     let id = uuid::Uuid::now_v7().to_string();
     let now = now_utc();
@@ -108,7 +147,7 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&input.slug)
+    .bind(&slug)
     .bind(input.post_type.as_str())
     .bind(&input.title)
     .bind(&input.summary)
@@ -260,7 +299,8 @@ pub async fn list_posts(pool: &SqlitePool, q: &ListPostsQuery) -> AppResult<(Vec
 
 /// Actualiza un post (recompila content_html). Fijar `published_at` al publicar.
 pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppResult<Post> {
-    validate_new_post(input)?;
+    let slug = normalize_and_validate_slug(&input.slug)?;
+    validate_new_post_fields(input, &slug)?;
 
     // Comprobar existencia
     let existing = get_post_by_id(pool, id).await?;
@@ -278,7 +318,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     let result = sqlx::query(
         "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, chapter_order = ? WHERE id = ?",
     )
-    .bind(&input.slug)
+    .bind(&slug)
     .bind(input.post_type.as_str())
     .bind(&input.title)
     .bind(&input.summary)

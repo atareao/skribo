@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block content %}
+<article>
+<p><a href="/tutorial/{{ tutorial.slug }}/">{{ tutorial.title }}</a></p>
+<h1>{{ post.title }}</h1>
+{{ post.content_html | safe }}
+</article>
+{% endblock %}

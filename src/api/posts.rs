@@ -64,6 +64,7 @@ pub async fn create_post(
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
     let post = content::create_post(&state.db.write_pool, &payload).await?;
+    crate::public::sitemap::invalidate(&state).await;
     Ok((StatusCode::CREATED, Json(post)))
 }
 
@@ -81,6 +82,7 @@ pub async fn update_post(
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
     let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
+    crate::public::sitemap::invalidate(&state).await;
     Ok(Json(post))
 }
 
@@ -89,6 +91,7 @@ pub async fn delete_post(
     Path(id): Path<String>,
 ) -> AppResult<impl IntoResponse> {
     content::delete_post(&state.db.write_pool, &id).await?;
+    crate::public::sitemap::invalidate(&state).await;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
