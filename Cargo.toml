@@ -68,6 +68,12 @@ sha2 = "0.10"
 httpdate = "1"
 # Importador WXR (WordPress): parseo XML por streaming
 quick-xml = "0.36"
+# Conversión HTML→Markdown (importador): `htmd` 0.7 (Apache-2.0, sin `unsafe`
+# en su API pública verificada vía Context7/docs.rs; API `htmd::convert`).
+# Elegida frente a `html2md` (GPL-3.0+, incompatible con la licencia del
+# proyecto MIT/Apache-2.0) y `fast_html2md` (0.0.x, API menos estable).
+# La más mantenida/descargada (15M+ descargas, releases vigentes 2026).
+htmd = "0.7"
 
 [dev-dependencies]
 bytes = "1"

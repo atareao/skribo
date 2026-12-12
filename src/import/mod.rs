@@ -3,6 +3,7 @@
 //! Este módulo parsea un export WXR y produce una representación interna neutra
 //! (`WxrItem`) que capas posteriores persistirán en BD.
 
+pub mod content;
 pub mod wxr;
 
 use std::path::PathBuf;
@@ -48,6 +49,10 @@ pub enum ImportError {
     /// Un valor numérico/estructural esperado no estaba presente.
     #[error("WXR malformado: {0}")]
     Malformed(String),
+
+    /// La conversión HTML→Markdown del contenido falló.
+    #[error("error convirtiendo contenido HTML a Markdown: {0}")]
+    Conversion(String),
 }
 
 /// Término (categoría/etiqueta) asociado a un ítem WXR.
