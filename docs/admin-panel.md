@@ -22,8 +22,16 @@ Frontend (`admin-ui/src/`):
   401/403 al logout). Acepta `init` (incl. `AbortSignal`).
 - `components/AdminLayout.tsx` — shell (Drawer/Sider, menú, logout, `Outlet`).
 - `pages/Posts.tsx` — listado: filtros `post_type`/`status`, búsqueda, paginación.
-- `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar,
-  previsualización Markdown, metadatos 1:1 y términos.
+- `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar:
+  layout dos columnas (contenido + sidebar de ajustes) en escritorio y pestañas
+  «Escribir / Ajustes» en <768px (`Grid.useBreakpoint`, default escritorio sin flicker).
+  Toolbar Markdown (H1/H2/H3, negrita, cursiva, enlace, lista, cita, código, imagen)
+  sobre la selección, atajos `Ctrl/Cmd+B|I|K`, vistas Editar/Previa/Dividido, barra
+  sticky (guardar, indicador de cambios sin guardar, recuento de palabras) y
+  autoguardado local (`skribo-post-draft:<id|new>`, restauración/descartar, limpieza
+  tras guardar, aviso al salir con cambios). Metadatos 1:1 y términos en el sidebar.
+- `components/MarkdownToolbar.tsx` + `utils/markdownFormat.ts` — toolbar y formato.
+- `hooks/useDraftAutosave.ts` — borrador local en `localStorage` (try/catch).
 - `pages/Settings.tsx` — formulario con **pestañas verticales** por categoría (orden alfabético), etiquetas amigables + tooltips, secretos enmascarados y botones «Probar».
 - `settings/catalog.ts` — catálogo frontend de categorías y campos (etiqueta amigable + tooltip), con fallback a la clave.
 - `pages/Media.tsx` — biblioteca de medios: subida drag & drop, rejilla, editar alt/caption, borrar, copiar URL.
