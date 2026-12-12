@@ -83,12 +83,13 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         updated_at: row.try_get("updated_at").unwrap_or_default(),
         tutorial_id: row.try_get("tutorial_id").ok().flatten(),
         featured_media_id: row.try_get("featured_media_id").ok().flatten(),
+        external_id: row.try_get("external_id").ok().flatten(),
         chapter_order: row.try_get("chapter_order").unwrap_or(0),
     }
 }
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id";
 
 /// Valida las reglas de negocio previas a persistir (slug ya normalizado).
 fn validate_new_post_fields(input: &NewPost, normalized_slug: &str) -> AppResult<()> {
@@ -146,8 +147,8 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     };
 
     let result = sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -165,6 +166,7 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     .bind(&input.tutorial_id)
     .bind(&input.featured_media_id)
     .bind(input.chapter_order)
+    .bind(&input.external_id)
     .execute(pool)
     .await;
 

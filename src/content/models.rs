@@ -151,6 +151,8 @@ pub struct Post {
     pub tutorial_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub featured_media_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
     pub chapter_order: i64,
 }
 
@@ -176,6 +178,9 @@ pub struct NewPost {
     pub password_hash: Option<String>,
     #[serde(default)]
     pub featured_media_id: Option<String>,
+    /// Identificador externo (p. ej. `wp:<post_id>`). No lo expone la API admin.
+    #[serde(default)]
+    pub external_id: Option<String>,
 
     // ── Metadatos 1:1 (opcionales en este alcance; se persisten si vienen) ──
     #[serde(default)]

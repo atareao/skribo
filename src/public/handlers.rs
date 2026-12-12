@@ -59,7 +59,7 @@ fn per_page(state: &AppState) -> i64 {
     }
 }
 
-fn post_url(post: &Post, tutorial_slug: Option<&str>) -> String {
+pub(crate) fn post_url(post: &Post, tutorial_slug: Option<&str>) -> String {
     match post.post_type.as_str() {
         "post" => format!("/post/{}/", post.slug),
         "page" => format!("/page/{}/", post.slug),

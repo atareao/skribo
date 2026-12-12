@@ -255,6 +255,7 @@ mod enabled {
                 tutorial_id: self.tutorial_id,
                 chapter_order: self.chapter_order,
                 password_hash: self.password_hash,
+                external_id: None,
                 podcast: self.podcast.map(Into::into),
                 software: self.software.map(Into::into),
                 term_slugs: self.term_slugs,
