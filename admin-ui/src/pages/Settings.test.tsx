@@ -36,31 +36,46 @@ const fixture: SettingsResponse = {
         category: 'general',
       },
     ],
-    smtp: [
+    auth: [
       {
-        key: 'smtp.host',
-        value: 'mail.example.com',
-        is_secret: false,
-        category: 'smtp',
-      },
-      {
-        key: 'smtp.port',
-        value: '587',
-        is_secret: false,
-        category: 'smtp',
-      },
-      {
-        key: 'smtp.password',
+        key: 'auth.session_secret',
         is_secret: true,
-        category: 'smtp',
+        category: 'auth',
+        has_value: false,
+      },
+    ],
+    mail: [
+      {
+        key: 'mail.enabled',
+        value: 'false',
+        is_secret: false,
+        category: 'mail',
+      },
+      {
+        key: 'mail.api_url',
+        value: 'https://apimail.example.com',
+        is_secret: false,
+        category: 'mail',
+        description: 'URL de la API de apimail',
+      },
+      {
+        key: 'mail.api_key',
+        is_secret: true,
+        category: 'mail',
         has_value: true,
         masked: MASKED_SECRET,
       },
       {
-        key: 'smtp.api_key',
-        is_secret: true,
-        category: 'smtp',
-        has_value: false,
+        key: 'mail.from_email',
+        value: 'hola@example.com',
+        is_secret: false,
+        category: 'mail',
+      },
+      {
+        key: 'mail.from_name',
+        value: 'Mi blog',
+        is_secret: false,
+        category: 'mail',
       },
     ],
   },
@@ -94,34 +109,39 @@ describe('Settings: formulario por categorías', () => {
 
     // Encabezados de categoría
     expect(await screen.findByText('general')).toBeInTheDocument();
-    expect(screen.getByText('smtp')).toBeInTheDocument();
+    expect(screen.getByText('mail')).toBeInTheDocument();
 
     // Texto con descripción
     expect(screen.getByLabelText(/general\.site_title/)).toHaveValue('Mi blog');
     expect(screen.getByText('Título del sitio')).toBeInTheDocument();
-    expect(screen.getByLabelText(/smtp\.host/)).toHaveValue('mail.example.com');
+    expect(screen.getByLabelText(/mail\.api_url/)).toHaveValue(
+      'https://apimail.example.com',
+    );
 
     // Numérico conocido → InputNumber con el valor
     expect(screen.getByLabelText(/general\.posts_per_page/)).toHaveValue('10');
-    expect(screen.getByLabelText(/smtp\.port/)).toHaveValue('587');
 
-    // Booleano → Switch activado
+    // Booleanos → Switch (uno activado y otro desactivado)
     const sw = screen.getByRole('switch', { name: /general\.comments_enabled/ });
     expect(sw).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('switch', { name: /mail\.enabled/ })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
   });
 
   it('muestra los secretos enmascarados y nunca el valor real', async () => {
     stubFetch();
     render(<Settings />);
 
-    const password = await screen.findByLabelText(/smtp\.password/);
-    expect(password).toHaveValue(MASKED_SECRET);
-    expect(password).toHaveAttribute('type', 'password');
+    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    expect(apiKey).toHaveValue(MASKED_SECRET);
+    expect(apiKey).toHaveAttribute('type', 'password');
     expect(MASKED_SECRET).toHaveLength(12);
 
     // Sin valor guardado: campo vacío, sin máscara previa
-    const apiKey = screen.getByLabelText(/smtp\.api_key/);
-    expect(apiKey).toHaveValue('');
+    const sessionSecret = screen.getByLabelText(/auth\.session_secret/);
+    expect(sessionSecret).toHaveValue('');
   });
 
   it('al guardar sin tocar el secreto envía la máscara literal (el backend la ignora)', async () => {
@@ -129,17 +149,17 @@ describe('Settings: formulario por categorías', () => {
     const fetchMock = stubFetch();
     render(<Settings />);
 
-    await screen.findByLabelText(/smtp\.password/);
+    await screen.findByLabelText(/mail\.api_key/);
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
     const body = putBody(fetchMock);
-    expect(body['smtp.password']).toBe(MASKED_SECRET);
-    expect(body['smtp.api_key']).toBe(MASKED_SECRET);
+    expect(body['mail.api_key']).toBe(MASKED_SECRET);
+    expect(body['auth.session_secret']).toBe(MASKED_SECRET);
     // Las no secretas se envían con su valor actual
     expect(body['general.site_title']).toBe('Mi blog');
     expect(body['general.comments_enabled']).toBe('true');
-    expect(body['smtp.port']).toBe('587');
+    expect(body['mail.api_url']).toBe('https://apimail.example.com');
   });
 
   it('un secreto modificado envía el valor nuevo y los otros secretos no tocados siguen en máscara', async () => {
@@ -147,27 +167,27 @@ describe('Settings: formulario por categorías', () => {
     const fetchMock = stubFetch();
     render(<Settings />);
 
-    const password = await screen.findByLabelText(/smtp\.password/);
-    await user.clear(password);
-    await user.type(password, 'nueva-clave');
+    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    await user.clear(apiKey);
+    await user.type(apiKey, 'nueva-clave');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
     const body = putBody(fetchMock);
-    expect(body['smtp.password']).toBe('nueva-clave');
+    expect(body['mail.api_key']).toBe('nueva-clave');
     // Otro secreto no tocado en la misma petición conserva la máscara literal.
-    expect(body['smtp.api_key']).toBe(MASKED_SECRET);
+    expect(body['auth.session_secret']).toBe(MASKED_SECRET);
   });
 
   it('muestra el error 400 del backend al guardar', async () => {
     const user = userEvent.setup();
-    stubFetch(400, { error: 'Puerto SMTP inválido' });
+    stubFetch(400, { error: 'URL de la API inválida' });
     render(<Settings />);
 
-    await screen.findByLabelText(/smtp\.port/);
+    await screen.findByLabelText(/mail\.api_url/);
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
-    expect(await screen.findByText('Puerto SMTP inválido')).toBeInTheDocument();
+    expect(await screen.findByText('URL de la API inválida')).toBeInTheDocument();
   });
 
   it('mantiene los controles montados ante error de carga', async () => {
@@ -208,7 +228,7 @@ describe('Settings: formulario por categorías', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<Settings />);
 
-    await screen.findByLabelText(/smtp\.host/);
+    await screen.findByLabelText(/mail\.api_url/);
     const save = screen.getByRole('button', { name: /guardar/i });
     expect(save).not.toBeDisabled();
 
@@ -226,16 +246,16 @@ describe('Settings: formulario por categorías', () => {
     stubFetch();
     render(<Settings />);
 
-    const password = await screen.findByLabelText(/smtp\.password/);
-    expect(password).toHaveAttribute('placeholder', MASKED_SECRET);
+    const apiKey = await screen.findByLabelText(/mail\.api_key/);
+    expect(apiKey).toHaveAttribute('placeholder', MASKED_SECRET);
 
-    await user.clear(password);
+    await user.clear(apiKey);
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
 
     // Tras guardar vacío, no debe quedar la máscara como placeholder obsoleto.
-    expect(screen.getByLabelText(/smtp\.password/)).toHaveValue('');
-    expect(screen.getByLabelText(/smtp\.password/)).toHaveAttribute(
+    expect(screen.getByLabelText(/mail\.api_key/)).toHaveValue('');
+    expect(screen.getByLabelText(/mail\.api_key/)).toHaveAttribute(
       'placeholder',
       'Sin valor',
     );
@@ -264,7 +284,7 @@ describe('Settings: botones Probar de integración', () => {
     vi.unstubAllGlobals();
   });
 
-  it('Probar smtp hace POST a /test/smtp con los valores actuales del form (sin guardar) y muestra el error del backend', async () => {
+  it('Probar mail hace POST a /test/mail con {api_url, api_key} actuales del form (sin guardar) y muestra el error del backend', async () => {
     const user = userEvent.setup();
     const fetchMock = stubTestFetch(200, {
       ok: false,
@@ -272,28 +292,25 @@ describe('Settings: botones Probar de integración', () => {
     });
     render(<Settings />);
 
-    const host = await screen.findByLabelText(/smtp\.host/);
-    await user.clear(host);
-    await user.type(host, 'nuevo.host');
+    const apiUrl = await screen.findByLabelText(/mail\.api_url/);
+    await user.clear(apiUrl);
+    await user.type(apiUrl, 'https://nuevo.example.com');
 
-    // Solo smtp es categoría de integración en el fixture: un único botón Probar
+    // Solo mail es categoría de integración en el fixture: un único botón Probar
     expect(screen.getAllByRole('button', { name: /probar/i })).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+    await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
     expect(
       await screen.findByText(/llamada real no implementada/i),
     ).toBeInTheDocument();
 
     const [url, init] = postCall(fetchMock);
-    expect(url).toBe('/api/admin/settings/test/smtp');
+    expect(url).toBe('/api/admin/settings/test/mail');
     const body = JSON.parse(init?.body as string) as Record<string, unknown>;
-    expect(body.host).toBe('nuevo.host');
-    expect(body.port).toBe(587);
-    expect(typeof body.port).toBe('number');
+    expect(Object.keys(body).sort()).toEqual(['api_key', 'api_url']);
+    expect(body.api_url).toBe('https://nuevo.example.com');
     // Secreto no tocado: se envía la máscara tal cual está en el form
-    expect(body.password).toBe(MASKED_SECRET);
-    expect(body.use_tls).toBe(false);
-    expect(body.use_starttls).toBe(false);
+    expect(body.api_key).toBe(MASKED_SECRET);
     // No se ha guardado nada (sin PUT)
     expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false);
   });
@@ -303,8 +320,8 @@ describe('Settings: botones Probar de integración', () => {
     stubTestFetch(200, { ok: true });
     render(<Settings />);
 
-    await screen.findByLabelText(/smtp\.host/);
-    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+    await screen.findByLabelText(/mail\.api_url/);
+    await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
     expect(await screen.findByText(/conexión correcta/i)).toBeInTheDocument();
   });
@@ -314,8 +331,8 @@ describe('Settings: botones Probar de integración', () => {
     stubTestFetch(400, { error: 'Credenciales inválidas o incompletas' });
     render(<Settings />);
 
-    await screen.findByLabelText(/smtp\.host/);
-    await user.click(screen.getByRole('button', { name: /probar smtp/i }));
+    await screen.findByLabelText(/mail\.api_url/);
+    await user.click(screen.getByRole('button', { name: /probar mail/i }));
 
     expect(
       await screen.findByText('Credenciales inválidas o incompletas'),
