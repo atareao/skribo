@@ -242,6 +242,8 @@ pub struct SearchPostsQuery {
     pub query: String,
     pub limit: i64,
     pub offset: i64,
+    pub post_type: Option<PostType>,
+    pub status: Option<PostStatus>,
 }
 
 /// Resultado de búsqueda: post + puntuación BM25 (menor = más relevante).

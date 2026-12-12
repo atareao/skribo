@@ -499,28 +499,54 @@ pub async fn search_posts(
     let limit = if q.limit <= 0 { 20 } else { q.limit };
     let offset = q.offset.max(0);
 
-    let count_row = sqlx::query(
+    // Filtros opcionales sobre la tabla `posts` (parámetros ligados, sin
+    // interpolación). Se aplican junto al MATCH de FTS para no romper el
+    // ranking BM25 ni el total.
+    let mut filter_clauses: Vec<&str> = Vec::new();
+    if q.post_type.is_some() {
+        filter_clauses.push("p.post_type = ?");
+    }
+    if q.status.is_some() {
+        filter_clauses.push("p.status = ?");
+    }
+    let filter_sql = if filter_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" AND {}", filter_clauses.join(" AND "))
+    };
+
+    let count_sql = format!(
         "SELECT COUNT(*) as c \
          FROM posts_fts \
          JOIN posts p ON p.rowid = posts_fts.rowid \
-         WHERE posts_fts MATCH ?",
-    )
-    .bind(query)
-    .fetch_one(pool)
-    .await
-    .map_err(AppError::Database)?;
+         WHERE posts_fts MATCH ?{filter_sql}"
+    );
+    let mut count_q = sqlx::query(&count_sql).bind(query);
+    if let Some(t) = q.post_type {
+        count_q = count_q.bind(t.as_str());
+    }
+    if let Some(s) = q.status {
+        count_q = count_q.bind(s.as_str());
+    }
+    let count_row = count_q.fetch_one(pool).await.map_err(AppError::Database)?;
     let total: i64 = count_row.try_get("c").unwrap_or(0);
 
     let sql = format!(
         "SELECT {POST_COLUMNS_P}, bm25(posts_fts) AS rank \
          FROM posts_fts \
          JOIN posts p ON p.rowid = posts_fts.rowid \
-         WHERE posts_fts MATCH ? \
+         WHERE posts_fts MATCH ?{filter_sql} \
          ORDER BY bm25(posts_fts) \
          LIMIT ? OFFSET ?"
     );
-    let rows = sqlx::query(&sql)
-        .bind(query)
+    let mut list_q = sqlx::query(&sql).bind(query);
+    if let Some(t) = q.post_type {
+        list_q = list_q.bind(t.as_str());
+    }
+    if let Some(s) = q.status {
+        list_q = list_q.bind(s.as_str());
+    }
+    let rows = list_q
         .bind(limit)
         .bind(offset)
         .fetch_all(pool)

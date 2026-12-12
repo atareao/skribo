@@ -640,6 +640,8 @@ pub async fn search_page(
             query: query.clone(),
             limit: 100,
             offset: 0,
+            post_type: None,
+            status: None,
         },
     )
     .await
