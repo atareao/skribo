@@ -70,14 +70,83 @@ enum MigrateAction {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    // Inicializa logging
-    fmt().with_env_filter(EnvFilter::from_default_env()).init();
-
+async fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
-    let config = AppConfig::load()?;
 
-    match cli.command {
+    // MCP stdio habla JSON-RPC por stdout: los diagnósticos deben ir a stderr.
+    let is_mcp_stdio = matches!(cli.command, Commands::McpStdio);
+    let subscriber = fmt().with_env_filter(EnvFilter::from_default_env());
+    if is_mcp_stdio {
+        subscriber.with_writer(std::io::stderr).init();
+    } else {
+        subscriber.init();
+    }
+
+    // El transporte stdio es un servidor distinto (sin puerto TCP): se despacha
+    // antes de construir el resto de comandos, como en el binario de referencia.
+    if is_mcp_stdio {
+        return run_mcp_stdio().await;
+    }
+
+    let config = match AppConfig::load() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!("failed to load config: {error:#}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    match run_other(cli.command, config).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("skribo failed: {error:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(feature = "mcp")]
+async fn run_mcp_stdio() -> std::process::ExitCode {
+    let config = match AppConfig::load() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!("failed to load config for MCP stdio: {error:#}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let state = match build_app_state(config).await {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::error!("failed to build state for MCP stdio: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    match crate::mcp::serve_stdio(state).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(kind = error.kind(), "MCP stdio server failed: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(feature = "mcp"))]
+async fn run_mcp_stdio() -> std::process::ExitCode {
+    eprintln!("error: MCP stdio no esta compilado en este binario (build sin --features mcp)");
+    std::process::ExitCode::FAILURE
+}
+
+/// Construye el estado compartido para el transporte stdio (misma ruta que `serve`).
+#[cfg(feature = "mcp")]
+async fn build_app_state(config: AppConfig) -> Result<std::sync::Arc<crate::web::AppState>> {
+    let db = Database::new(&config.database_path).await?;
+    db.migrate().await?;
+    let settings = SettingsStore::new(&db).await?;
+    Ok(crate::web::AppState::new(db, config, settings)?)
+}
+
+async fn run_other(command: Commands, config: AppConfig) -> Result<()> {
+    match command {
         Commands::Serve => {
             let db = Database::new(&config.database_path).await?;
             db.migrate().await?;
@@ -121,7 +190,7 @@ async fn main() -> Result<()> {
             tracing::info!("Autenticación reseteada: setup_completed y session_secret eliminados");
         }
         Commands::McpStdio => {
-            tracing::info!("MCP stdio no implementado aún");
+            // Tratado en `main` antes de despachar (devuelve `ExitCode` propio).
         }
         Commands::SyncMastodon => {
             tracing::info!("Sync Mastodon no implementado aún");

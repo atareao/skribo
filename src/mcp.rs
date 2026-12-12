@@ -426,6 +426,80 @@ mod enabled {
         }
     }
 
+    /// Fallo al servir MCP por stdio.
+    #[derive(Debug, thiserror::Error)]
+    pub enum McpServeError {
+        /// MCP desactivado en la configuración viva (`mcp.enabled == false`).
+        #[error("mcp is disabled in settings (mcp.enabled=false)")]
+        Disabled,
+        /// El transporte configurado no es `stdio`.
+        #[error("mcp transport is {0:?}, expected stdio")]
+        WrongTransport(String),
+        /// El handshake/arranque del transporte MCP falló.
+        ///
+        /// Boxeado: `ServerInitializeError` es grande y haría crecer el enum
+        /// completo (`clippy::large_enum_variant`). El `Display` delega en el
+        /// error interno, así que el mensaje se conserva.
+        #[error("MCP stdio transport failed: {0}")]
+        Handshake(#[from] Box<rmcp::service::ServerInitializeError>),
+        /// La tarea del servidor terminó de forma anómala.
+        #[error("MCP stdio server task failed: {0}")]
+        Task(#[from] tokio::task::JoinError),
+    }
+
+    impl McpServeError {
+        /// Etiqueta estable para logs (no se expone por protocolo).
+        pub fn kind(&self) -> &'static str {
+            match self {
+                Self::Disabled => "disabled",
+                Self::WrongTransport(_) => "wrong_transport",
+                Self::Handshake(_) => "handshake",
+                Self::Task(_) => "task",
+            }
+        }
+    }
+
+    /// Sirve el servidor MCP por stdin/stdout (JSON-RPC, sin ruido en stdout).
+    ///
+    /// Fail-closed: si `mcp.enabled == false` o `mcp.transport != "stdio"`
+    /// (leídos de la configuración viva `ArcSwap`), devuelve error sin servir.
+    pub async fn serve_stdio(state: Arc<AppState>) -> Result<(), McpServeError> {
+        let (reader, writer) = rmcp::transport::stdio();
+        serve_stdio_with(state, reader, writer).await
+    }
+
+    /// Como [`serve_stdio`] pero sobre un par reader/writer arbitrario
+    /// (transporte stdio de producción y streams en memoria en tests).
+    ///
+    /// Aplica el mismo gating fail-closed antes de servir nada.
+    pub(crate) async fn serve_stdio_with<R, W>(
+        state: Arc<AppState>,
+        reader: R,
+        writer: W,
+    ) -> Result<(), McpServeError>
+    where
+        R: tokio::io::AsyncRead + Send + 'static + Unpin,
+        W: tokio::io::AsyncWrite + Send + 'static + Unpin,
+    {
+        use rmcp::ServiceExt;
+
+        let mcp = state.settings.get().mcp.clone();
+        if !mcp.enabled {
+            return Err(McpServeError::Disabled);
+        }
+        if mcp.transport != "stdio" {
+            return Err(McpServeError::WrongTransport(mcp.transport));
+        }
+
+        let running = SkriboMcp::new(state)
+            .serve((reader, writer))
+            .await
+            .map_err(Box::new)?;
+        let reason = running.waiting().await?;
+        tracing::debug!(?reason, "MCP stdio transport finished");
+        Ok(())
+    }
+
     #[cfg(all(test, feature = "mcp"))]
     mod tests {
         use super::*;
@@ -577,9 +651,163 @@ mod enabled {
             assert!(err.starts_with("validation:"), "{err}");
             assert!(err.contains("post_type inválido"), "{err}");
         }
+
+        #[tokio::test]
+        async fn serve_stdio_rejects_when_disabled() {
+            let (state, _dir) = test_state().await;
+            // default config: mcp.enabled == false, transport == "http"
+            let err = super::serve_stdio(state).await.unwrap_err();
+            assert!(matches!(err, super::McpServeError::Disabled));
+            assert_eq!(err.kind(), "disabled");
+        }
+
+        #[tokio::test]
+        async fn serve_stdio_rejects_wrong_transport() {
+            let (state, _dir) = test_state().await;
+            state
+                .settings
+                .set_many(&[
+                    ("mcp.enabled", "true", false, "mcp", None),
+                    ("mcp.transport", "http", false, "mcp", None),
+                ])
+                .await
+                .unwrap();
+            let err = super::serve_stdio(state).await.unwrap_err();
+            assert!(matches!(err, super::McpServeError::WrongTransport(ref t) if t == "http"));
+            assert_eq!(err.kind(), "wrong_transport");
+        }
+
+        #[tokio::test]
+        async fn stdio_transport_roundtrip_lists_tools() {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+            let (state, _dir) = test_state().await;
+            state
+                .settings
+                .set_many(&[
+                    ("mcp.enabled", "true", false, "mcp", None),
+                    ("mcp.transport", "stdio", false, "mcp", None),
+                ])
+                .await
+                .unwrap();
+            let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+            let (server_read, server_write) = tokio::io::split(server_io);
+
+            let server = tokio::spawn(async move {
+                super::serve_stdio_with(state, server_read, server_write).await
+            });
+
+            let (client_read, mut client_write) = tokio::io::split(client_io);
+            let mut lines = BufReader::new(client_read).lines();
+
+            // initialize
+            let init = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0.0.0" }
+                }
+            });
+            client_write
+                .write_all(
+                    format!(
+                        "{}
+",
+                        init
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            client_write.flush().await.unwrap();
+
+            let init_line = lines.next_line().await.unwrap().expect("init response");
+            let init_resp: serde_json::Value = serde_json::from_str(&init_line).unwrap();
+            assert_eq!(init_resp["id"], 1);
+            assert!(init_resp["result"]["serverInfo"]["name"] == "skribo");
+
+            // initialized notification
+            let initialized = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            });
+            client_write
+                .write_all(
+                    format!(
+                        "{}
+",
+                        initialized
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            client_write.flush().await.unwrap();
+
+            // tools/list
+            let list = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/list",
+                "params": {}
+            });
+            client_write
+                .write_all(
+                    format!(
+                        "{}
+",
+                        list
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            client_write.flush().await.unwrap();
+
+            let list_line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("tools/list response");
+            let list_resp: serde_json::Value = serde_json::from_str(&list_line).unwrap();
+            assert_eq!(list_resp["id"], 2);
+            let tools = list_resp["result"]["tools"]
+                .as_array()
+                .expect("tools array");
+            let names: Vec<String> = tools
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect();
+            for expected in [
+                "list_posts",
+                "get_post",
+                "search_posts",
+                "create_post",
+                "update_post",
+                "delete_post",
+            ] {
+                assert!(
+                    names.iter().any(|n| n == expected),
+                    "missing tool {expected} in {names:?}"
+                );
+            }
+            assert_eq!(names.len(), 6, "expected exactly 6 tools, got {names:?}");
+
+            // Cerrar el lado cliente para que el servidor termine limpio.
+            drop(client_write);
+            drop(lines);
+            let served = tokio::time::timeout(std::time::Duration::from_secs(2), server)
+                .await
+                .expect("server should finish after client disconnect")
+                .expect("server task should not panic");
+            served.expect("serve_stdio_with should succeed");
+        }
     }
 }
 
 #[cfg(feature = "mcp")]
 #[allow(unused_imports)]
-pub use enabled::SkriboMcp;
+pub use enabled::{serve_stdio, McpServeError, SkriboMcp};

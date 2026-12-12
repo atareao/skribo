@@ -45,22 +45,29 @@ pub struct AppState {
     pub sitemap_cache: Arc<tokio::sync::RwLock<Option<SitemapCache>>>,
 }
 
+impl AppState {
+    /// Construye el estado compartido (reutilizable por `serve` y `mcp-stdio`).
+    pub fn new(db: Database, config: AppConfig, settings: SettingsStore) -> AppResult<Arc<Self>> {
+        let ui = Arc::new(crate::public::templates::build_environment()?);
+        Ok(Arc::new(Self {
+            db,
+            config,
+            settings,
+            setup_lock: Arc::new(Mutex::new(())),
+            oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
+            ui,
+            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        }))
+    }
+}
+
 /// Crea el router principal
 pub async fn create_router(
     db: Database,
     config: AppConfig,
     settings: SettingsStore,
 ) -> AppResult<Router> {
-    let ui = Arc::new(crate::public::templates::build_environment()?);
-    let state = Arc::new(AppState {
-        db,
-        config,
-        settings,
-        setup_lock: Arc::new(Mutex::new(())),
-        oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-        ui,
-        sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
-    });
+    let state = AppState::new(db, config, settings)?;
 
     // Rutas públicas (sin middleware de setup wizard/auth)
     let public_router =
