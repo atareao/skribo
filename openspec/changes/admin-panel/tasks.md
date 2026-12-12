@@ -16,6 +16,14 @@
 - [ ] Implementar manejo de errores 409 (slug duplicado), 400, 404.
 - [ ] Ejecutar pruebas unitarias/integración (Vitest) para posts.
 
+## admin-posts-metadata (backend)
+- [ ] Añadir struct de respuesta admin (p.ej. `AdminPostResponse`) que expanda `Post` con `podcast: Option<PodcastMeta>`, `software: Option<SoftwareMeta>` y `term_slugs: Vec<String>`, sin cambiar la serialización pública de `Post`.
+- [ ] Implementar en `src/content/db.rs` la lectura de metadatos 1:1 y de `term_slugs` asociados por `post_id`.
+- [ ] Cambiar `GET /api/admin/posts/{id}` para devolver `AdminPostResponse`.
+- [ ] Implementar sincronización de `term_slugs` en `update_post` (borrar asociaciones ausentes + insertar nuevas, ignorando slugs inexistentes).
+- [ ] Tests Rust: lectura de metadatos podcast/software, post sin metadatos, y sincronización de términos (añadir/quitar).
+- [ ] `cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check` en verde.
+
 ## admin-settings
 - [ ] Implementar formulario de settings basado en GET/PUT /api/admin/settings.
 - [ ] Implementar lógica de enmascaramiento de secretos (no enviar valor en claro si no tocado).

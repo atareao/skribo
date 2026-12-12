@@ -9,7 +9,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::content::{self, ListPostsQuery, NewPost, PostStatus, PostType};
+use crate::content::{self, AdminPostResponse, ListPostsQuery, NewPost, PostStatus, PostType};
 use crate::error::{AppError, AppResult};
 use crate::web::AppState;
 
@@ -72,7 +72,7 @@ pub async fn get_post(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> AppResult<impl IntoResponse> {
-    let post = content::get_post_by_id(&state.db.read_pool, &id).await?;
+    let post: AdminPostResponse = content::get_admin_post(&state.db.read_pool, &id).await?;
     Ok(Json(post))
 }
 
