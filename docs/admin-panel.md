@@ -25,6 +25,8 @@ Frontend (`admin-ui/src/`):
 - `pages/PostEditor.tsx` (+ `PostNew.tsx`, `PostEdit.tsx`) — editor crear/editar,
   previsualización Markdown, metadatos 1:1 y términos.
 - `pages/Settings.tsx` — formulario por categorías, secretos enmascarados, botones «Probar».
+- `pages/Media.tsx` — biblioteca de medios: subida drag & drop, rejilla, editar alt/caption, borrar, copiar URL.
+- `components/MediaPicker.tsx` — selector de medios (modal) reutilizado por el editor.
 - `types/content.ts` — tipos de dominio (`Post`, `NewPost`, `SettingValue`, etc.).
 
 Backend (`src/`):
@@ -32,6 +34,8 @@ Backend (`src/`):
 - `api.rs` — `admin_routes()` (montaje de `/api/admin/*`), `get_settings`/`put_settings`,
   handlers `test_*`.
 - `api/posts.rs` — CRUD admin de posts + búsqueda.
+- `api/media.rs` — subida (`POST /api/admin/media`) y CRUD admin de media.
+- `media.rs` — almacenamiento, miniaturas, dedup y servido de ficheros (ver `docs/media.md`).
 - `content/models.rs` — `Post`, `NewPost`, `PodcastMeta`, `SoftwareMeta`, `AdminPostResponse`.
 - `content/db.rs` — persistencia (read_pool/write_pool), metadatos 1:1, sync de términos.
 - `config/settings.rs` — `SettingValue`, `MASKED_SECRET`, validadores.
@@ -39,7 +43,7 @@ Backend (`src/`):
 ## Cómo funciona
 
 ### Enrutado y sesión
-Rutas: `/admin`, `/admin/posts[/new|/:id]`, `/admin/settings`; `/admin/setup` fuera del shell.
+Rutas: `/admin`, `/admin/posts[/new|/:id]`, `/admin/settings`, `/admin/media`; `/admin/setup` fuera del shell.
 `AdminLayout` actúa de guard: sin sesión redirige al login OIDC. El cliente API centraliza
 el manejo de 401/403 (logout automático) y errores.
 
@@ -71,6 +75,14 @@ el manejo de 401/403 (logout automático) y errores.
   envía vía la API de **apimail** (`mail.api_url` + `mail.api_key`); «Probar» verifica la auth
   con `GET {api_url}/api/whoami`.
 
+### Media
+- **Biblioteca** (`/admin/media`): `GET /api/admin/media?limit&offset` → `{items,total,limit,offset}`.
+  Subida con `POST /api/admin/media` (multipart `file` + `alt_text`/`caption`), edición de
+  `alt_text`/`caption` con `PATCH`, borrado con `DELETE`, copiar URL del original. Ver
+  `docs/media.md` para el detalle (almacenamiento, miniaturas, dedup, servido `/media/*`).
+- **Editor**: botón «Insertar imagen» (usa `MediaPicker`; añade `![alt](/media/…)` en la posición
+  del cursor) y selector de **imagen destacada** (`featured_media_id`).
+
 ## Variables / configuración
 
 No hay ficheros de configuración: solo las env de arranque `SKRIBO_*` (`HOST`, `PORT`,
@@ -78,7 +90,7 @@ No hay ficheros de configuración: solo las env de arranque `SKRIBO_*` (`HOST`, 
 en la tabla `settings` y se recarga en caliente vía `ArcSwap<RuntimeConfig>`.
 
 Categorías de settings: `general`, `auth`, `mcp`, `matrix`, `valet`, `mastodon`, `opengist`,
-`umami`, `mail`.
+`umami`, `mail`, `media`.
 
 ## Cómo habilitar / desplegar
 
