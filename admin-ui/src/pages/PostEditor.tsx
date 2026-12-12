@@ -20,6 +20,10 @@ const POST_TYPES: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast'
 const POST_STATUSES: PostStatus[] = ['draft', 'published', 'archived'];
 const VISIBILITIES: Visibility[] = ['public', 'private', 'password'];
 
+function focusFirstInvalid(id: string): void {
+  document.getElementById(id)?.focus();
+}
+
 function errorStatus(err: unknown): number | undefined {
   return err instanceof ApiErrorClass ? err.status : undefined;
 }
@@ -138,7 +142,6 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [visibility, setVisibility] = useState<Visibility>('public');
   const [tutorialId, setTutorialId] = useState('');
   const [chapterOrder, setChapterOrder] = useState<number>(0);
-  const [passwordHash, setPasswordHash] = useState('');
 
   // Metadatos 1:1
   const [podcastAudioUrl, setPodcastAudioUrl] = useState('');
@@ -168,6 +171,8 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [slugError, setSlugError] = useState<string | null>(null);
   const [podcastAudioUrlError, setPodcastAudioUrlError] = useState<string | null>(null);
   const [softwareVersionError, setSoftwareVersionError] = useState<string | null>(null);
+  const [tutorialError, setTutorialError] = useState<string | null>(null);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const deferredContent = useDeferredValue(contentMd);
@@ -255,21 +260,38 @@ export default function PostEditor({ postId }: PostEditorProps) {
     setSlugError(null);
     setPodcastAudioUrlError(null);
     setSoftwareVersionError(null);
+    setTutorialError(null);
+    setVisibilityError(null);
 
+    let firstInvalidId: string | null = null;
     if (!title.trim()) {
       setTitleError('El título es obligatorio');
-      return;
+      firstInvalidId ??= 'post-title';
     }
     if (!slug.trim()) {
       setSlugError('El slug es obligatorio');
-      return;
+      firstInvalidId ??= 'post-slug';
     }
     if (postType === 'podcast' && !podcastAudioUrl.trim()) {
       setPodcastAudioUrlError('La URL de audio es obligatoria');
-      return;
+      firstInvalidId ??= 'podcast-audio-url';
     }
     if (postType === 'software' && !softwareVersion.trim()) {
       setSoftwareVersionError('La versión es obligatoria');
+      firstInvalidId ??= 'software-version';
+    }
+    if (visibility === 'password') {
+      setVisibilityError(
+        'No se puede guardar con contraseña: elige otra visibilidad (pública o privada) hasta que la gestión de contraseña esté disponible.',
+      );
+      firstInvalidId ??= 'post-visibility';
+    }
+    if (postType === 'chapter' && !tutorialId.trim()) {
+      setTutorialError('El tutorial es obligatorio para un capítulo');
+      firstInvalidId ??= 'post-tutorial';
+    }
+    if (firstInvalidId) {
+      focusFirstInvalid(firstInvalidId);
       return;
     }
 
@@ -283,13 +305,10 @@ export default function PostEditor({ postId }: PostEditorProps) {
       visibility,
       tutorial_id: tutorialId.trim() || undefined,
       chapter_order: chapterOrder ?? 0,
-      password_hash: passwordHash.trim() || undefined,
+      // TODO(follow-up): hash + preservar-en-ausencia en backend
     };
 
-    const termSlugs = parseTermSlugs(termInput);
-    if (termSlugs.length > 0) {
-      payload.term_slugs = termSlugs;
-    }
+    payload.term_slugs = parseTermSlugs(termInput);
 
     if (postType === 'podcast') {
       const podcast: PodcastMeta = {
@@ -342,6 +361,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
       const message = errorMessage(err, 'Error al guardar el post');
       if (status === 409) {
         setSlugError(message);
+        focusFirstInvalid('post-slug');
       } else if (status === 404) {
         setSubmitError('Post no encontrado');
       } else {
@@ -357,7 +377,18 @@ export default function PostEditor({ postId }: PostEditorProps) {
   }
 
   if (loadError) {
-    return <Alert type="error" title={loadError} showIcon />;
+    return (
+      <div>
+        <Alert type="error" title={loadError} showIcon />
+        <Button
+          type="link"
+          onClick={() => navigate('/admin/posts')}
+          style={{ marginTop: '0.5rem', paddingLeft: 0 }}
+        >
+          Volver al listado
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -376,9 +407,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             status={titleError ? 'error' : undefined}
+            aria-invalid={titleError ? true : undefined}
+            aria-describedby={titleError ? 'post-title-error' : undefined}
             placeholder="Título del post"
           />
-          {titleError ? <div style={{ color: '#ff4d4f' }}>{titleError}</div> : null}
+          {titleError ? (
+            <div id="post-title-error" style={{ color: '#ff4d4f' }}>
+              {titleError}
+            </div>
+          ) : null}
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
@@ -388,9 +425,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
             status={slugError ? 'error' : undefined}
+            aria-invalid={slugError ? true : undefined}
+            aria-describedby={slugError ? 'post-slug-error' : undefined}
             placeholder="slug-del-post"
           />
-          {slugError ? <div style={{ color: '#ff4d4f' }}>{slugError}</div> : null}
+          {slugError ? (
+            <div id="post-slug-error" style={{ color: '#ff4d4f' }}>
+              {slugError}
+            </div>
+          ) : null}
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
@@ -416,10 +459,14 @@ export default function PostEditor({ postId }: PostEditorProps) {
                 value={podcastAudioUrl}
                 onChange={(e) => setPodcastAudioUrl(e.target.value)}
                 status={podcastAudioUrlError ? 'error' : undefined}
+                aria-invalid={podcastAudioUrlError ? true : undefined}
+                aria-describedby={podcastAudioUrlError ? 'podcast-audio-url-error' : undefined}
                 placeholder="https://…/episodio.mp3"
               />
               {podcastAudioUrlError ? (
-                <div style={{ color: '#ff4d4f' }}>{podcastAudioUrlError}</div>
+                <div id="podcast-audio-url-error" style={{ color: '#ff4d4f' }}>
+                  {podcastAudioUrlError}
+                </div>
               ) : null}
             </div>
 
@@ -511,10 +558,14 @@ export default function PostEditor({ postId }: PostEditorProps) {
                 value={softwareVersion}
                 onChange={(e) => setSoftwareVersion(e.target.value)}
                 status={softwareVersionError ? 'error' : undefined}
+                aria-invalid={softwareVersionError ? true : undefined}
+                aria-describedby={softwareVersionError ? 'software-version-error' : undefined}
                 placeholder="1.0.0"
               />
               {softwareVersionError ? (
-                <div style={{ color: '#ff4d4f' }}>{softwareVersionError}</div>
+                <div id="software-version-error" style={{ color: '#ff4d4f' }}>
+                  {softwareVersionError}
+                </div>
               ) : null}
             </div>
 
@@ -635,11 +686,26 @@ export default function PostEditor({ postId }: PostEditorProps) {
           <Select
             id="post-visibility"
             aria-label="Visibilidad"
+            aria-invalid={visibilityError ? true : undefined}
+            aria-describedby={visibilityError ? 'post-visibility-error' : undefined}
             value={visibility}
             onChange={(value) => setVisibility(value as Visibility)}
             options={VISIBILITIES.map((value) => ({ value, label: value }))}
             style={{ width: '100%' }}
           />
+          {visibility === 'password' ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginTop: '0.5rem' }}
+              title="La gestión de contraseña se habilitará en una fase posterior."
+            />
+          ) : null}
+          {visibilityError ? (
+            <div id="post-visibility-error" style={{ color: '#ff4d4f' }}>
+              {visibilityError}
+            </div>
+          ) : null}
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
@@ -648,8 +714,16 @@ export default function PostEditor({ postId }: PostEditorProps) {
             id="post-tutorial"
             value={tutorialId}
             onChange={(e) => setTutorialId(e.target.value)}
+            status={tutorialError ? 'error' : undefined}
+            aria-invalid={tutorialError ? true : undefined}
+            aria-describedby={tutorialError ? 'post-tutorial-error' : undefined}
             placeholder="ID del tutorial (opcional)"
           />
+          {tutorialError ? (
+            <div id="post-tutorial-error" style={{ color: '#ff4d4f' }}>
+              {tutorialError}
+            </div>
+          ) : null}
         </div>
 
         <div style={{ marginBottom: '1rem' }}>
@@ -663,16 +737,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
           />
         </div>
 
-        <div style={{ marginBottom: '1rem' }}>
-          <label htmlFor="post-password">Contraseña</label>
-          <Input.Password
-            id="post-password"
-            value={passwordHash}
-            onChange={(e) => setPasswordHash(e.target.value)}
-            placeholder="Dejar en blanco para mantener la actual"
-            autoComplete="new-password"
-          />
-        </div>
+        {/* TODO(follow-up): hash + preservar-en-ausencia en backend */}
 
         <div style={{ marginBottom: '1rem' }}>
           <label htmlFor="post-terms">Términos</label>

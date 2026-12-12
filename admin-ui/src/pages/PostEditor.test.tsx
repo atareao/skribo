@@ -115,7 +115,8 @@ describe('Editor de posts', () => {
     expect(body).not.toHaveProperty('content_html');
     expect(body).not.toHaveProperty('podcast');
     expect(body).not.toHaveProperty('software');
-    expect(body).not.toHaveProperty('term_slugs');
+    expect(body.term_slugs).toEqual([]);
+    expect(body).not.toHaveProperty('password_hash');
   });
 
   it('envía PUT al editar un post', async () => {
@@ -442,3 +443,160 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
     expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
   });
 });
+  it('envía term_slugs como [] al editar cuando se borran todos los términos', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, podcastPost);
+      }
+      return jsonResponse(200, podcastPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('p1');
+
+    const termsInput = await screen.findByLabelText(/términos/i);
+    await user.clear(termsInput);
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.term_slugs).toEqual([]);
+  });
+
+describe('Editor de posts: a11y, validación y contraseña retirada', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('no muestra campo de contraseña en edición y nunca envía password_hash', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, existingPost);
+      }
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+    await screen.findByDisplayValue('Post existente');
+
+    expect(screen.queryByLabelText(/contraseña/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).not.toHaveProperty('password_hash');
+  });
+
+  it('marca errores de campo con aria-invalid/aria-describedby y enfoca el primero', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => jsonResponse(201, existingPost));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    const titleInput = await screen.findByLabelText(/t.tulo/i);
+    const titleError = await screen.findByText('El título es obligatorio');
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(titleError).toHaveAttribute('id');
+    expect(titleInput).toHaveAttribute('aria-describedby', titleError.getAttribute('id'));
+    expect(document.activeElement).toBe(titleInput);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('la alerta 404 de carga ofrece acción para volver al listado', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => jsonResponse(404, { error: 'not found' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('inexistente');
+
+    expect(await screen.findByText(/post no encontrado/i)).toBeInTheDocument();
+    const back = screen.getByRole('button', { name: /volver al listado/i });
+    await user.click(back);
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+  });
+
+  it('bloquea guardado de capítulo sin tutorial_id con error de campo', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse(201, existingPost);
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Capítulo suelto');
+    await user.type(screen.getByLabelText(/slug/i), 'capitulo-suelto');
+
+    // Cambiar tipo a chapter via el onChange expuesto por AntD Select (combobox)
+    const typeInput = screen.getByLabelText(/tipo/i);
+    fireEvent.mouseDown(typeInput);
+    const option = await screen.findByTitle('chapter');
+    fireEvent.click(option);
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    const err = await screen.findByText(/tutorial.*obligatorio/i);
+    expect(err).toBeInTheDocument();
+    const tutorialInput = screen.getByLabelText(/tutorial id/i);
+    expect(tutorialInput).toHaveAttribute('aria-invalid', 'true');
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'POST')).toBe(false);
+  });
+
+  it('bloquea guardado con visibilidad password y muestra aviso (sin enviar password_hash)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse(201, existingPost);
+      return jsonResponse(200, existingPost);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/t.tulo/i), 'Secreto');
+    await user.type(screen.getByLabelText(/slug/i), 'secreto');
+
+    const visInput = screen.getByLabelText(/visibilidad/i);
+    fireEvent.mouseDown(visInput);
+    const option = await screen.findByTitle('password');
+    fireEvent.click(option);
+
+    // Debe mostrar aviso de que la gestión de contraseña llegará después
+    expect(await screen.findByText(/contrase.*fase posterior|contrase.*no disponible|gestión de contraseña/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+
+    // Debe bloquearse con aviso claro (no enviar)
+    expect(await screen.findByText(/no se puede guardar|contrase.*no disponible|elige otra visibilidad/i)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'POST')).toBe(false);
+  });
+
+  it('cambia de tipo post->podcast y post->software y refleja secciones', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, existingPost)));
+
+    renderEdit('123');
+    await screen.findByDisplayValue('Post existente');
+
+    // post -> podcast
+    const typeInput = screen.getByLabelText(/tipo/i);
+    fireEvent.mouseDown(typeInput);
+    fireEvent.click(await screen.findByTitle('podcast'));
+    expect(await screen.findByText(/metadatos de podcast/i)).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de software/i)).not.toBeInTheDocument();
+
+    // podcast -> software
+    fireEvent.mouseDown(screen.getByLabelText(/^tipo$/i));
+    fireEvent.click(await screen.findByTitle('software'));
+    expect(await screen.findByText(/metadatos de software/i)).toBeInTheDocument();
+    expect(screen.queryByText(/metadatos de podcast/i)).not.toBeInTheDocument();
+  });
+});
+
