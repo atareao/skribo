@@ -8,11 +8,10 @@ import {
   Space,
   Switch,
   Tabs,
-  Tooltip,
   Typography,
 } from 'antd';
-import { QuestionCircleOutlined } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader.tsx';
+import FormField from '../components/FormField.tsx';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
 import { categoryLabel, labelFor, tooltipFor } from '../settings/catalog';
 import {
@@ -301,71 +300,54 @@ export default function Settings() {
                 key: cat,
                 label: categoryLabel(cat),
                 children: (
-                  <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+                  <div style={{ width: '100%' }}>
                     {fields.map((s) => {
                       const value = values[s.key] ?? '';
                       const label = labelFor(s.key);
                       const tooltip = tooltipFor(s.key);
                       return (
                         <div key={s.key} style={{ maxWidth: 720 }}>
-                          <label
-                            htmlFor={s.key}
-                            style={{ display: 'block', fontWeight: 500, marginBottom: 4 }}
-                          >
-                            <span>{label}</span>
-                            {tooltip && (
-                              // trigger con 'focus' + tabIndex: el icono es
-                              // alcanzable por teclado y el tooltip aparece
-                              // al recibir el foco (no solo al pasar el ratón).
-                              <Tooltip title={tooltip} trigger={['hover', 'focus']}>
-                                <QuestionCircleOutlined
-                                  role="img"
-                                  tabIndex={0}
-                                  aria-label={`Ayuda sobre ${label}`}
-                                  style={{ marginLeft: 6, color: 'rgba(0, 0, 0, 0.45)', cursor: 'help' }}
-                                />
-                              </Tooltip>
-                            )}
-                          </label>
-                          {s.is_secret ? (
-                            <Input.Password
-                              id={s.key}
-                              value={value}
-                              onChange={(e) => touchSecret(s.key, e.target.value)}
-                              placeholder={s.has_value ? MASKED_SECRET : 'Sin valor'}
-                              autoComplete="off"
-                            />
-                          ) : isBooleanSetting(s) ? (
-                            <div>
-                              <Switch
+                          <FormField label={label} htmlFor={s.key} tooltip={tooltip}>
+                            {s.is_secret ? (
+                              <Input.Password
                                 id={s.key}
-                                checked={value === 'true'}
-                                onChange={(checked) =>
-                                  setValue(s.key, checked ? 'true' : 'false')
+                                value={value}
+                                onChange={(e) => touchSecret(s.key, e.target.value)}
+                                placeholder={s.has_value ? MASKED_SECRET : 'Sin valor'}
+                                autoComplete="off"
+                              />
+                            ) : isBooleanSetting(s) ? (
+                              <div>
+                                <Switch
+                                  id={s.key}
+                                  checked={value === 'true'}
+                                  onChange={(checked) =>
+                                    setValue(s.key, checked ? 'true' : 'false')
+                                  }
+                                />
+                              </div>
+                            ) : isNumericSetting(s) ? (
+                              <InputNumber
+                                id={s.key}
+                                style={{ width: '100%' }}
+                                value={value === '' ? null : Number(value)}
+                                onChange={(n) =>
+                                  setValue(s.key, n === null ? '' : String(n))
                                 }
                               />
-                            </div>
-                          ) : isNumericSetting(s) ? (
-                            <InputNumber
-                              id={s.key}
-                              style={{ width: '100%' }}
-                              value={value === '' ? null : Number(value)}
-                              onChange={(n) =>
-                                setValue(s.key, n === null ? '' : String(n))
-                              }
-                            />
-                          ) : (
-                            <Input
-                              id={s.key}
-                              value={value}
-                              onChange={(e) => setValue(s.key, e.target.value)}
-                            />
-                          )}
+                            ) : (
+                              <Input
+                                id={s.key}
+                                value={value}
+                                onChange={(e) => setValue(s.key, e.target.value)}
+                              />
+                            )}
+                          </FormField>
                         </div>
                       );
                     })}
                     {isIntegrationCategory(cat) && (
-                      <div style={{ marginTop: 8 }}>
+                      <div>
                         <Space orientation="vertical" size="small" style={{ width: '100%' }}>
                           <Button
                             onClick={() => void handleTest(cat)}
@@ -384,7 +366,7 @@ export default function Settings() {
                         </Space>
                       </div>
                     )}
-                  </Space>
+                  </div>
                 ),
               };
             })}

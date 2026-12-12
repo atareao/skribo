@@ -7,6 +7,7 @@ import MediaPicker from '../components/MediaPicker';
 import MarkdownToolbar from '../components/MarkdownToolbar';
 import { applyActionToTextarea } from '../utils/markdownFormat';
 import PageHeader from '../components/PageHeader';
+import FormField from '../components/FormField';
 import {
   clearDraft as clearStoredDraft,
   draftKeyForPost,
@@ -818,8 +819,17 @@ export default function PostEditor({ postId }: PostEditorProps) {
   }
 
   const titleField = (
-    <div style={{ marginBottom: '1rem' }}>
-      <label htmlFor="post-title">Título</label>
+    <FormField
+      label="Título"
+      htmlFor="post-title"
+      extra={
+        titleError ? (
+          <div id="post-title-error" style={{ color: token.colorError }}>
+            {titleError}
+          </div>
+        ) : undefined
+      }
+    >
       <Input
         id="post-title"
         value={title}
@@ -829,19 +839,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
         aria-describedby={titleError ? 'post-title-error' : undefined}
         placeholder="Título del post"
       />
-      {titleError ? (
-        <div id="post-title-error" style={{ color: '#ff4d4f' }}>
-          {titleError}
-        </div>
-      ) : null}
-    </div>
+    </FormField>
   );
 
   const contentEditor = (
-    <div style={{ marginBottom: '1rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <label htmlFor="post-content">Contenido (Markdown)</label>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+    <FormField
+      label="Contenido (Markdown)"
+      htmlFor="post-content"
+      headerRight={
+        <div style={{ display: 'flex', alignItems: 'center', gap: token.marginXS, flexWrap: 'wrap' }}>
           <Segmented<EditorViewMode>
             aria-label="Modo de edición"
             value={viewMode}
@@ -856,10 +862,10 @@ export default function PostEditor({ postId }: PostEditorProps) {
             Insertar imagen
           </Button>
         </div>
-      </div>
-
+      }
+    >
       {viewMode !== 'preview' ? (
-        <div style={{ marginTop: '0.5rem' }}>
+        <div>
           <MarkdownToolbar
             textareaRef={contentRef}
             value={contentMd}
@@ -895,9 +901,10 @@ export default function PostEditor({ postId }: PostEditorProps) {
       ) : viewMode === 'preview' ? (
         <div
           style={{
+            marginTop: token.marginXS,
             border: `1px solid ${token.colorBorderSecondary}`,
             borderRadius: token.borderRadius,
-            padding: '0.75rem 1rem',
+            padding: `${token.paddingSM}px ${token.padding}px`,
             minHeight: '18rem',
             background: token.colorBgContainer,
           }}
@@ -935,7 +942,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
             style={{
               border: `1px solid ${token.colorBorderSecondary}`,
               borderRadius: token.borderRadius,
-              padding: '0.75rem 1rem',
+              padding: `${token.paddingSM}px ${token.padding}px`,
               minHeight: '18rem',
               background: token.colorBgContainer,
             }}
@@ -945,13 +952,12 @@ export default function PostEditor({ postId }: PostEditorProps) {
           </div>
         </div>
       )}
-    </div>
+    </FormField>
   );
 
   const settingsPanel = (
     <div>
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-slug">Slug</label>
+      <FormField label="Slug" htmlFor="post-slug">
         <Input
           id="post-slug"
           value={slug}
@@ -962,14 +968,13 @@ export default function PostEditor({ postId }: PostEditorProps) {
           placeholder="slug-del-post"
         />
         {slugError ? (
-          <div id="post-slug-error" style={{ color: '#ff4d4f' }}>
+          <div id="post-slug-error" style={{ color: token.colorError }}>
             {slugError}
           </div>
         ) : null}
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-type">Tipo</label>
+      <FormField label="Tipo" htmlFor="post-type">
         <Select
           id="post-type"
           aria-label="Tipo"
@@ -978,10 +983,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
           options={POST_TYPES.map((value) => ({ value, label: value }))}
           style={{ width: '100%' }}
         />
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-status">Estado</label>
+      <FormField label="Estado" htmlFor="post-status">
         <Select
           id="post-status"
           aria-label="Estado"
@@ -990,10 +994,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
           options={POST_STATUSES.map((value) => ({ value, label: value }))}
           style={{ width: '100%' }}
         />
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-visibility">Visibilidad</label>
+      <FormField label="Visibilidad" htmlFor="post-visibility">
         <Select
           id="post-visibility"
           aria-label="Visibilidad"
@@ -1013,20 +1016,18 @@ export default function PostEditor({ postId }: PostEditorProps) {
           />
         ) : null}
         {visibilityError ? (
-          <div id="post-visibility-error" style={{ color: '#ff4d4f' }}>
+          <div id="post-visibility-error" style={{ color: token.colorError }}>
             {visibilityError}
           </div>
         ) : null}
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <span>Imagen destacada</span>
+      <FormField label="Imagen destacada">
         <div
           style={{
             display: 'flex',
             flexDirection: 'column',
             gap: '0.5rem',
-            marginTop: '0.25rem',
           }}
         >
           {featuredImageUrl ? (
@@ -1068,20 +1069,18 @@ export default function PostEditor({ postId }: PostEditorProps) {
             </Button>
           )}
         </div>
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-summary">Resumen</label>
+      <FormField label="Resumen" htmlFor="post-summary">
         <Input
           id="post-summary"
           value={summary}
           onChange={(e) => setSummary(e.target.value)}
           placeholder="Resumen opcional"
         />
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-tutorial">Tutorial ID</label>
+      <FormField label="Tutorial ID" htmlFor="post-tutorial">
         <Input
           id="post-tutorial"
           value={tutorialId}
@@ -1092,14 +1091,13 @@ export default function PostEditor({ postId }: PostEditorProps) {
           placeholder="ID del tutorial (opcional)"
         />
         {tutorialError ? (
-          <div id="post-tutorial-error" style={{ color: '#ff4d4f' }}>
+          <div id="post-tutorial-error" style={{ color: token.colorError }}>
             {tutorialError}
           </div>
         ) : null}
-      </div>
+      </FormField>
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-chapter-order">Orden del capítulo</label>
+      <FormField label="Orden del capítulo" htmlFor="post-chapter-order">
         <InputNumber
           id="post-chapter-order"
           value={chapterOrder}
@@ -1107,12 +1105,11 @@ export default function PostEditor({ postId }: PostEditorProps) {
           min={0}
           style={{ width: '100%' }}
         />
-      </div>
+      </FormField>
 
       {/* TODO(follow-up): hash + preservar-en-ausencia en backend */}
 
-      <div style={{ marginBottom: '1rem' }}>
-        <label htmlFor="post-terms">Términos</label>
+      <FormField label="Términos" htmlFor="post-terms">
         <Input
           id="post-terms"
           value={termInput}
@@ -1120,14 +1117,13 @@ export default function PostEditor({ postId }: PostEditorProps) {
           onKeyDown={handleTermsKeyDown}
           placeholder="react, rust… (separadas por coma o Enter)"
         />
-      </div>
+      </FormField>
 
       {postType === 'podcast' ? (
-        <section style={{ marginBottom: '1rem' }}>
+        <section style={{ marginBottom: token.margin }}>
           <h3>Metadatos de podcast</h3>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-audio-url">URL de audio</label>
+          <FormField label="URL de audio" htmlFor="podcast-audio-url">
             <Input
               id="podcast-audio-url"
               value={podcastAudioUrl}
@@ -1138,24 +1134,22 @@ export default function PostEditor({ postId }: PostEditorProps) {
               placeholder="https://…/episodio.mp3"
             />
             {podcastAudioUrlError ? (
-              <div id="podcast-audio-url-error" style={{ color: '#ff4d4f' }}>
+              <div id="podcast-audio-url-error" style={{ color: token.colorError }}>
                 {podcastAudioUrlError}
               </div>
             ) : null}
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-audio-type">Tipo de audio</label>
+          <FormField label="Tipo de audio" htmlFor="podcast-audio-type">
             <Input
               id="podcast-audio-type"
               value={podcastAudioType}
               onChange={(e) => setPodcastAudioType(e.target.value)}
               placeholder="audio/mpeg"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-duration">Duración (segundos)</label>
+          <FormField label="Duración (segundos)" htmlFor="podcast-duration">
             <InputNumber
               id="podcast-duration"
               value={podcastDurationSeconds}
@@ -1163,10 +1157,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
               min={0}
               style={{ width: '100%' }}
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-episode-number">Número de episodio</label>
+          <FormField label="Número de episodio" htmlFor="podcast-episode-number">
             <InputNumber
               id="podcast-episode-number"
               value={podcastEpisodeNumber}
@@ -1174,10 +1167,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
               min={0}
               style={{ width: '100%' }}
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-season-number">Número de temporada</label>
+          <FormField label="Número de temporada" htmlFor="podcast-season-number">
             <InputNumber
               id="podcast-season-number"
               value={podcastSeasonNumber}
@@ -1185,20 +1177,18 @@ export default function PostEditor({ postId }: PostEditorProps) {
               min={0}
               style={{ width: '100%' }}
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-episode-type">Tipo de episodio</label>
+          <FormField label="Tipo de episodio" htmlFor="podcast-episode-type">
             <Input
               id="podcast-episode-type"
               value={podcastEpisodeType}
               onChange={(e) => setPodcastEpisodeType(e.target.value)}
               placeholder="full, trailer, bonus…"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-explicit">Explícito</label>
+          <FormField label="Explícito" htmlFor="podcast-explicit">
             <div>
               <Switch
                 id="podcast-explicit"
@@ -1207,26 +1197,24 @@ export default function PostEditor({ postId }: PostEditorProps) {
                 onChange={(checked) => setPodcastExplicit(checked)}
               />
             </div>
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="podcast-guid">GUID</label>
+          <FormField label="GUID" htmlFor="podcast-guid">
             <Input
               id="podcast-guid"
               value={podcastGuid}
               onChange={(e) => setPodcastGuid(e.target.value)}
               placeholder="Identificador estable (opcional)"
             />
-          </div>
+          </FormField>
         </section>
       ) : null}
 
       {postType === 'software' ? (
-        <section style={{ marginBottom: '1rem' }}>
+        <section style={{ marginBottom: token.margin }}>
           <h3>Metadatos de software</h3>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-version">Versión</label>
+          <FormField label="Versión" htmlFor="software-version">
             <Input
               id="software-version"
               value={softwareVersion}
@@ -1237,44 +1225,40 @@ export default function PostEditor({ postId }: PostEditorProps) {
               placeholder="1.0.0"
             />
             {softwareVersionError ? (
-              <div id="software-version-error" style={{ color: '#ff4d4f' }}>
+              <div id="software-version-error" style={{ color: token.colorError }}>
                 {softwareVersionError}
               </div>
             ) : null}
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-license">Licencia</label>
+          <FormField label="Licencia" htmlFor="software-license">
             <Input
               id="software-license"
               value={softwareLicense}
               onChange={(e) => setSoftwareLicense(e.target.value)}
               placeholder="MIT, GPL-3.0…"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-repository-url">URL del repositorio</label>
+          <FormField label="URL del repositorio" htmlFor="software-repository-url">
             <Input
               id="software-repository-url"
               value={softwareRepositoryUrl}
               onChange={(e) => setSoftwareRepositoryUrl(e.target.value)}
               placeholder="https://…"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-download-url">URL de descarga</label>
+          <FormField label="URL de descarga" htmlFor="software-download-url">
             <Input
               id="software-download-url"
               value={softwareDownloadUrl}
               onChange={(e) => setSoftwareDownloadUrl(e.target.value)}
               placeholder="https://…"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-changelog">Changelog (Markdown)</label>
+          <FormField label="Changelog (Markdown)" htmlFor="software-changelog">
             <Input.TextArea
               id="software-changelog"
               value={softwareChangelogMd}
@@ -1282,10 +1266,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
               rows={4}
               placeholder="## Cambios"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-requirements">Requisitos</label>
+          <FormField label="Requisitos" htmlFor="software-requirements">
             <Input.TextArea
               id="software-requirements"
               value={softwareRequirementsMd}
@@ -1293,27 +1276,25 @@ export default function PostEditor({ postId }: PostEditorProps) {
               rows={3}
               placeholder="Requisitos de ejecución"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-platform">Plataforma</label>
+          <FormField label="Plataforma" htmlFor="software-platform">
             <Input
               id="software-platform"
               value={softwarePlatform}
               onChange={(e) => setSoftwarePlatform(e.target.value)}
               placeholder="linux, macos, windows…"
             />
-          </div>
+          </FormField>
 
-          <div style={{ marginBottom: '1rem' }}>
-            <label htmlFor="software-architecture">Arquitectura</label>
+          <FormField label="Arquitectura" htmlFor="software-architecture">
             <Input
               id="software-architecture"
               value={softwareArchitecture}
               onChange={(e) => setSoftwareArchitecture(e.target.value)}
               placeholder="x86_64, aarch64…"
             />
-          </div>
+          </FormField>
         </section>
       ) : null}
     </div>
@@ -1415,7 +1396,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
               style={{
                 border: `1px solid ${token.colorBorderSecondary}`,
                 borderRadius: token.borderRadius,
-                padding: '1rem',
+                padding: token.padding,
                 background: token.colorBgContainer,
               }}
             >
