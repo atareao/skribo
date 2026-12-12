@@ -20,6 +20,13 @@ CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de WordPr
   - Fix: `room_id` de Matrix percent-encoded como segmento único.
   - Auditorías `@rust-reviewer` y `@react-reviewer` **APROBADAS**; OpenSpec archivado (`openspec/changes/archive/2026-12-12-settings-integrations/`); docs `dynamic-config.md`/`admin-panel.md` actualizadas.
   - Verificación: backend **251 tests** ✅ · clippy/fmt ✅ · frontend build/lint/**83 tests** ✅.
+- **Fase 5 · capability 2 `mcp-native` (issue #22) COMPLETA y MERGEADA en `development`** (PR #23, merge commit `6ee12f0`).
+  - **Servidor MCP nativo** con `rmcp` tras **feature Cargo `mcp` opt-in** (sin ella no se compilan `rmcp`/`schemars`, `/mcp` → 404 y `mcp-stdio` avisa «no compilado»).
+  - **6 tools de contenido** delegando en `content::*`: `list_posts`, `get_post`, `search_posts` (lectura) · `create_post`, `update_post`, `delete_post` (escritura, invalidan sitemap). Errores de dominio → tool errors (`isError:true`) con códigos estables.
+  - **Transportes mutuamente excluyentes**: HTTP Streamable en `mcp.http_path` (default `/mcp`) con `Authorization: Bearer {mcp.bearer_token}` (comparación en tiempo constante, fail-closed: token vacío → 401) y `skribo mcp-stdio` (JSON-RPC limpio por stdout).
+  - Gating runtime fail-closed: `enabled`/`transport`/`bearer_token` en vivo; `http_path` fijo en arranque.
+  - Auditorías `@rust-reviewer` **APROBADAS** (tras fix de exención dinámica de `http_path` y tests de protocolo); OpenSpec archivado (`openspec/changes/archive/2026-12-12-mcp-native/`); spec consolidada en `openspec/specs/mcp-server/`; `docs/mcp-native.md`.
+  - Verificación: **254 tests** sin feature ✅ · **284 tests** con `--features mcp` ✅ · clippy `-D warnings` (con y sin feature) ✅ · fmt ✅.
 
 ## Punto de partida
 ```bash
@@ -32,7 +39,7 @@ cd .. && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --
 ```
 
 ## Tarea pendiente
-Continuar la **Fase 5**. Capability 1 (integraciones reales) cerrada. Siguientes: **MCP nativo** (HTTP `/mcp` Bearer + `skribo mcp-stdio`), **subida de media** y **migrador WordPress** (ver follow-ups de `docs/admin-panel.md`). Flujo: issue → OpenSpec change → plan → TDD → auditoría → archive → PR.
+Continuar la **Fase 5**. Capabilities 1 (integraciones reales) y 2 (**MCP nativo**) cerradas. Siguientes: **subida de media** y **migrador WordPress**. Flujo: issue → OpenSpec change → plan → TDD → auditoría → archive → PR.
 
 ## APIs admin (backend, `src/api.rs` `admin_routes`)
 `GET /api/admin/me` · `GET|PUT /api/admin/settings` · `POST /api/admin/settings/test/{matrix,valet,mastodon,opengist,umami,mail}` · `GET /api/admin/search` (acepta `q`,`post_type`,`status`,`limit`,`offset`) · `GET|POST /api/admin/posts` · `GET|PUT|DELETE /api/admin/posts/{id}` (`GET` devuelve `AdminPostResponse`). Auth por cookie `skribo_session`.
@@ -46,4 +53,5 @@ Continuar la **Fase 5**. Capability 1 (integraciones reales) cerrada. Siguientes
 
 ## Riesgos y notas
 - (Heredados Fase 3) El lookup de `redirects` degrada destinos inseguros a 404 renderizada en silencio. `ring 0.17.14` con `#[allow(deprecated)]` justificado en `emails_match()`.
+- Follow-ups MCP (en `docs/mcp-native.md`): comparación de token con fuga de longitud (usar digest/HMAC); hot-reload de `mcp.http_path`; tools de settings/media.
 - Follow-ups Fase 4 (en `docs/admin-panel.md`): integraciones reales de `/settings/test/*`; contraseñas de post (hash + preservar-en-ausencia); extracción de subcomponentes del editor; `lazy()` por ruta; test combinado de filtros de búsqueda; normalizar eco de `limit`/`offset` en `/api/admin/search`.
