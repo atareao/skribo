@@ -13,6 +13,13 @@ CMS monousuario en Rust (binario único, despliegue inmutable) sucesor de WordPr
   - Auditorías `@rust-reviewer` y `@react-reviewer` **APROBADAS** (tras fixes).
   - OpenSpec `admin-panel` **archivado** (`openspec/changes/archive/2026-12-12-admin-panel/`); specs consolidadas en `openspec/specs/`.
   - `docs/admin-panel.md` escrito con decisiones y follow-ups.
+- **Fase 5 · capability 1 `settings-integrations` (issue #17) COMPLETA y MERGEADA en `development`** (PR #18, merge commit `bdfd8fb`).
+  - **HTTP real** (`reqwest`, rustls, timeout ~10 s): `matrix`, `valet`, `mastodon`, `opengist`, `umami` → 2xx `{ok:true}`, si no `{ok:false, error}`.
+  - **Correo vía apimail**: `smtp.*` → `mail.*` (`enabled`, `api_url`, `api_key` [secreto], `from_email`, `from_name`); `test/mail` verifica `GET {api_url}/api/whoami` con Bearer. **`lettre` eliminado.**
+  - **Contrato de máscara**: `resolve_secret` usa el valor persistido en BD si el campo llega con la máscara exacta.
+  - Fix: `room_id` de Matrix percent-encoded como segmento único.
+  - Auditorías `@rust-reviewer` y `@react-reviewer` **APROBADAS**; OpenSpec archivado (`openspec/changes/archive/2026-12-12-settings-integrations/`); docs `dynamic-config.md`/`admin-panel.md` actualizadas.
+  - Verificación: backend **251 tests** ✅ · clippy/fmt ✅ · frontend build/lint/**83 tests** ✅.
 
 ## Punto de partida
 ```bash
@@ -25,10 +32,10 @@ cd .. && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --
 ```
 
 ## Tarea pendiente
-Iniciar la **Fase 5** (integraciones reales y MCP, subida de media, migrador WordPress — ver no-goals de Fase 4 y follow-ups de `docs/admin-panel.md`).
+Continuar la **Fase 5**. Capability 1 (integraciones reales) cerrada. Siguientes: **MCP nativo** (HTTP `/mcp` Bearer + `skribo mcp-stdio`), **subida de media** y **migrador WordPress** (ver follow-ups de `docs/admin-panel.md`). Flujo: issue → OpenSpec change → plan → TDD → auditoría → archive → PR.
 
 ## APIs admin (backend, `src/api.rs` `admin_routes`)
-`GET /api/admin/me` · `GET|PUT /api/admin/settings` · `POST /api/admin/settings/test/{matrix,valet,mastodon,opengist,umami,smtp}` · `GET /api/admin/search` (acepta `q`,`post_type`,`status`,`limit`,`offset`) · `GET|POST /api/admin/posts` · `GET|PUT|DELETE /api/admin/posts/{id}` (`GET` devuelve `AdminPostResponse`). Auth por cookie `skribo_session`.
+`GET /api/admin/me` · `GET|PUT /api/admin/settings` · `POST /api/admin/settings/test/{matrix,valet,mastodon,opengist,umami,mail}` · `GET /api/admin/search` (acepta `q`,`post_type`,`status`,`limit`,`offset`) · `GET|POST /api/admin/posts` · `GET|PUT|DELETE /api/admin/posts/{id}` (`GET` devuelve `AdminPostResponse`). Auth por cookie `skribo_session`.
 
 ## Metodología / reglas
 - SDD + TDD: issue → OpenSpec change → plan → RED→GREEN→REFACTOR → archive; `docs/<feature>.md` por capability.
