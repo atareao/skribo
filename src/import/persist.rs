@@ -38,6 +38,13 @@ pub struct BatchReport {
     pub created: usize,
     pub already_imported: usize,
     pub skipped: Vec<SkippedItem>,
+    /// Medios nuevos almacenados (filas creadas en `media_files`).
+    pub media_imported: usize,
+    /// Medios omitidos por deduplicación (`sha256` ya presente) o rechazo.
+    pub media_skipped: usize,
+    /// Avisos de adjuntos ausentes en disco o no resueltos. Su longitud es
+    /// el contador de ausentes; el post asociado se importa igualmente.
+    pub media_missing: Vec<super::media::MissingMedia>,
 }
 
 /// Ítem omitido con motivo.
@@ -129,18 +136,24 @@ async fn find_by_type_and_slug(
     }))
 }
 
+/// Datos derivados para insertar un post importado (evita listas largas).
+struct InsertPostData<'a> {
+    post_type: PostType,
+    status: PostStatus,
+    slug: &'a str,
+    external_id: &'a str,
+    featured_media_id: Option<&'a str>,
+}
+
 async fn insert_post(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &WxrItem,
     converted: &ConvertedContent,
-    post_type: PostType,
-    status: PostStatus,
-    slug: &str,
-    external_id: &str,
+    data: InsertPostData<'_>,
 ) -> AppResult<crate::content::Post> {
     let id = uuid::Uuid::now_v7().to_string();
     let now = now_utc();
-    let published_at = if status == PostStatus::Published {
+    let published_at = if data.status == PostStatus::Published {
         normalize_post_date(&item.post_date).or_else(|| Some(now.clone()))
     } else {
         None
@@ -148,20 +161,21 @@ async fn insert_post(
 
     sqlx::query(
         "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'public', NULL, ?, ?, ?, NULL, NULL, 0, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'public', NULL, ?, ?, ?, NULL, ?, 0, ?)",
     )
     .bind(&id)
-    .bind(slug)
-    .bind(post_type.as_str())
+    .bind(data.slug)
+    .bind(data.post_type.as_str())
     .bind(&item.title)
     .bind(None::<String>)
     .bind(&converted.content_md)
     .bind(&converted.content_html)
-    .bind(status.as_str())
+    .bind(data.status.as_str())
     .bind(&published_at)
     .bind(&now)
     .bind(&now)
-    .bind(external_id)
+    .bind(data.featured_media_id)
+    .bind(data.external_id)
     .execute(&mut **tx)
     .await
     .map_err(AppError::Database)?;
@@ -184,6 +198,17 @@ pub async fn persist_post_tx(
     item: &WxrItem,
     converted: &ConvertedContent,
     custom_map: &HashMap<String, String>,
+) -> AppResult<PersistOutcome> {
+    persist_post_tx_with_featured(tx, item, converted, custom_map, None).await
+}
+
+/// Variante de [`persist_post_tx`] que permite fijar `featured_media_id`.
+pub async fn persist_post_tx_with_featured(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    item: &WxrItem,
+    converted: &ConvertedContent,
+    custom_map: &HashMap<String, String>,
+    featured_media_id: Option<String>,
 ) -> AppResult<PersistOutcome> {
     let external_id = external_id_for(item);
 
@@ -220,7 +245,19 @@ pub async fn persist_post_tx(
         });
     }
 
-    let post = insert_post(tx, item, converted, post_type, status, &slug, &external_id).await?;
+    let post = insert_post(
+        tx,
+        item,
+        converted,
+        InsertPostData {
+            post_type,
+            status,
+            slug: &slug,
+            external_id: &external_id,
+            featured_media_id: featured_media_id.as_deref(),
+        },
+    )
+    .await?;
     Ok(PersistOutcome::Created(Box::new(post)))
 }
 
@@ -254,6 +291,106 @@ pub async fn persist_posts_batch(
         let converted = super::content::convert_wordpress_html(&item.content_html_raw)
             .map_err(|e| AppError::Internal(format!("conversión de contenido falló: {e}")))?;
         let outcome = persist_post_tx(&mut tx, item, &converted, custom_map).await?;
+        match outcome {
+            PersistOutcome::Created(_) => report.created += 1,
+            PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
+            PersistOutcome::Skipped {
+                external_id,
+                reason,
+            } => report.skipped.push(SkippedItem {
+                external_id,
+                reason,
+            }),
+        }
+    }
+
+    tx.commit().await.map_err(AppError::Database)?;
+    Ok(report)
+}
+
+/// Persiste un lote importando también los medios adjuntos.
+///
+/// Primero se importan los adjuntos (`wp:attachment_url`) resolviéndolos por
+/// basename en `media_config.source_dir` y almacenándolos con
+/// `crate::media::store_media` en `media_config.target_dir` (dedup `sha256`).
+/// Después se persisten los posts, asignando `featured_media_id` desde
+/// `_thumbnail_id` cuando el adjunto se importó. Un adjunto ausente genera
+/// un aviso en [`BatchReport::media_missing`], nunca aborta el lote.
+pub async fn persist_posts_batch_with_media(
+    db: &crate::db::Database,
+    items: &[WxrItem],
+    custom_map: &HashMap<String, String>,
+    media_config: &super::media::MediaImportConfig,
+) -> AppResult<BatchReport> {
+    use super::media::{self, MediaImportOutcome};
+
+    // Mapa wp_post_id (del adjunto) -> id en media_files.
+    let mut attachment_media: HashMap<String, String> = HashMap::new();
+    let mut media_imported: usize = 0;
+    let mut media_skipped: usize = 0;
+    let mut media_missing: Vec<media::MissingMedia> = Vec::new();
+
+    for item in items {
+        let Some(url) = item
+            .attachment_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let outcome = media::import_attachment(db, media_config, url).await?;
+        match outcome {
+            MediaImportOutcome::Imported(file) => {
+                attachment_media.insert(item.post_id.trim().to_string(), file.id);
+                media_imported += 1;
+            }
+            MediaImportOutcome::AlreadyPresent(file) => {
+                attachment_media.insert(item.post_id.trim().to_string(), file.id);
+                media_skipped += 1;
+            }
+            MediaImportOutcome::Missing {
+                reference,
+                basename,
+            } => {
+                media_missing.push(media::MissingMedia {
+                    external_id: external_id_for(item),
+                    reference,
+                    basename,
+                    reason: "adjunto no encontrado en media_dir".to_string(),
+                });
+            }
+            MediaImportOutcome::Failed { reference, reason } => {
+                media_missing.push(media::MissingMedia {
+                    external_id: external_id_for(item),
+                    reference,
+                    basename: media::basename_from_url(url),
+                    reason,
+                });
+            }
+        }
+    }
+
+    let mut tx = db.write_pool.begin().await.map_err(AppError::Database)?;
+    let mut report = BatchReport {
+        media_imported,
+        media_skipped,
+        media_missing,
+        ..BatchReport::default()
+    };
+
+    for item in items {
+        let converted = super::content::convert_wordpress_html(&item.content_html_raw)
+            .map_err(|e| AppError::Internal(format!("conversión de contenido falló: {e}")))?;
+        let featured_media_id = item
+            .thumbnail_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|tid| attachment_media.get(tid).cloned());
+        let outcome =
+            persist_post_tx_with_featured(&mut tx, item, &converted, custom_map, featured_media_id)
+                .await?;
         match outcome {
             PersistOutcome::Created(_) => report.created += 1,
             PersistOutcome::AlreadyImported { .. } => report.already_imported += 1,
