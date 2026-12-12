@@ -12,7 +12,6 @@
 //! - Traversal: se rechaza `..`, rutas absolutas, separadores invertidos, NUL y
 //!   cualquier ruta que, normalizada, no quede bajo `media_dir`.
 
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use image::GenericImageView;
@@ -238,9 +237,9 @@ fn validate_media_lengths(
     Ok(())
 }
 
-fn remove_files_quietly(paths: &[PathBuf]) {
+async fn remove_files_quietly(paths: &[PathBuf]) {
     for p in paths {
-        let _ = fs::remove_file(p);
+        let _ = tokio::fs::remove_file(p).await;
     }
 }
 
@@ -269,11 +268,18 @@ pub fn resolve_media_path(media_dir: &Path, rel: &str) -> Option<PathBuf> {
     let full = media_dir.join(&clean);
     // Defensa en profundidad: el path resultante debe quedar bajo media_dir.
     let base = media_dir.canonicalize().ok()?;
-    // Si el fichero no existe aún, canonicalize falla; comprobamos por prefijo lógico.
-    // Normalizamos el full sin requerir existencia del fichero final.
     let full_norm = normalize_under(&base, &clean)?;
-    // full_norm ya garantizado bajo base
-    let _ = full; // usamos full_norm
+    let _ = full;
+    // Si el destino existe, canonicalizarlo (resuelve symlinks en el propio
+    // fichero y en directorios intermedios) y exigir que siga bajo la base
+    // canonicalizada; si escapa, rechazar. Si no existe aún, se devuelve la
+    // ruta lógica normalizada (el caller confirmará ausencia -> 404).
+    if let Ok(canon) = full_norm.canonicalize() {
+        if canon.starts_with(&base) {
+            return Some(canon);
+        }
+        return None;
+    }
     Some(full_norm)
 }
 
@@ -293,6 +299,9 @@ fn normalize_under(base: &Path, rel: &Path) -> Option<PathBuf> {
         None
     }
 }
+
+/// Resultado de decodificar una imagen y generar sus miniaturas en memoria.
+type DecodedImage = (Option<i64>, Option<i64>, Vec<(MediaVariant, Vec<u8>)>);
 
 pub struct UploadInput {
     pub original_name: String,
@@ -337,10 +346,6 @@ pub async fn store_media(
     let rel_dir = format!("{:04}/{:02}", now.0, now.1);
     let filename = format!("{}/{}.{}", rel_dir, id, ext);
     if is_image_mime(sniffed) {
-        let img = store_media_decode(&input.bytes)?;
-        let (w, h) = img.dimensions();
-        width = Some(w as i64);
-        height = Some(h as i64);
         let widths = match parse_thumbnail_widths(thumbnail_widths) {
             Ok(v) => v,
             Err(e) => {
@@ -348,40 +353,58 @@ pub async fn store_media(
                 parse_thumbnail_widths("320,768,1280").unwrap_or_default()
             }
         };
-        let orig_w = img.width();
-        for tw in widths {
-            if tw >= orig_w {
-                continue;
+        // Decodificación + miniaturas son CPU-bound: fuera del executor async.
+        // Todo se genera en memoria antes de escribir nada a disco.
+        let decode_bytes = input.bytes.clone();
+        let id_c = id.clone();
+        let rel_dir_c = rel_dir.clone();
+        let (w, h, pending) = tokio::task::spawn_blocking(move || -> AppResult<DecodedImage> {
+            let img = store_media_decode(&decode_bytes)?;
+            let (iw, ih) = img.dimensions();
+            let orig_w = img.width();
+            let mut pending: Vec<(MediaVariant, Vec<u8>)> = Vec::new();
+            for tw in widths {
+                if tw >= orig_w {
+                    continue;
+                }
+                let thumb = img.thumbnail(tw, u32::MAX);
+                let (vw, vh) = thumb.dimensions();
+                if vw == 0 || vh == 0 {
+                    continue;
+                }
+                let vname = format!("{}_{}.webp", id_c, vw);
+                let vrel = format!("{}/{}", rel_dir_c, vname);
+                let mut buf = std::io::Cursor::new(Vec::new());
+                thumb
+                    .write_to(&mut buf, image::ImageFormat::WebP)
+                    .map_err(|e| AppError::Internal(format!("Error generando miniatura: {}", e)))?;
+                let vbytes = buf.into_inner();
+                let vsize = vbytes.len() as u64;
+                pending.push((
+                    MediaVariant {
+                        width: vw,
+                        height: vh,
+                        url: format!("/media/{}", vrel),
+                        path: vrel,
+                        size_bytes: vsize,
+                    },
+                    vbytes,
+                ));
             }
-            let thumb = img.thumbnail(tw, u32::MAX);
-            let (vw, vh) = thumb.dimensions();
-            if vw == 0 || vh == 0 {
-                continue;
-            }
-            let vname = format!("{}_{}.webp", id, vw);
-            let vrel = format!("{}/{}", rel_dir, vname);
-            let mut buf = std::io::Cursor::new(Vec::new());
-            thumb
-                .write_to(&mut buf, image::ImageFormat::WebP)
-                .map_err(|e| AppError::Internal(format!("Error generando miniatura: {}", e)))?;
-            let vbytes = buf.into_inner();
-            let vsize = vbytes.len() as u64;
-            pending_variants.push((
-                MediaVariant {
-                    width: vw,
-                    height: vh,
-                    url: format!("/media/{}", vrel),
-                    path: vrel,
-                    size_bytes: vsize,
-                },
-                vbytes,
-            ));
-        }
+            Ok((Some(iw as i64), Some(ih as i64), pending))
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("Error en tarea de imagen: {}", e)))??;
+        width = w;
+        height = h;
+        pending_variants = pending;
     }
     let variants: Vec<MediaVariant> = pending_variants.iter().map(|(m, _)| m.clone()).collect();
 
     let dir_path = media_dir.join(&rel_dir);
-    fs::create_dir_all(&dir_path).map_err(AppError::Io)?;
+    tokio::fs::create_dir_all(&dir_path)
+        .await
+        .map_err(AppError::Io)?;
 
     // Escribir a temporales en el mismo directorio (mismo FS para rename).
     let orig_temp_name = format!(".{}.uploading", id);
@@ -390,8 +413,8 @@ pub async fn store_media(
     let mut temp_paths: Vec<PathBuf> = Vec::new();
     let mut final_paths: Vec<PathBuf> = Vec::new();
     // closure-like macro impossible; inline cleanup on each error below.
-    if let Err(e) = fs::write(&orig_temp, &input.bytes) {
-        remove_files_quietly(&temp_paths);
+    if let Err(e) = tokio::fs::write(&orig_temp, &input.bytes).await {
+        remove_files_quietly(&temp_paths).await;
         return Err(AppError::Io(e));
     }
     temp_paths.push(orig_temp.clone());
@@ -402,8 +425,8 @@ pub async fn store_media(
             ".{}.uploading",
             meta.path.rsplit('/').next().unwrap_or("variant")
         ));
-        if let Err(e) = fs::write(&vtemp, bytes) {
-            remove_files_quietly(&temp_paths);
+        if let Err(e) = tokio::fs::write(&vtemp, bytes).await {
+            remove_files_quietly(&temp_paths).await;
             return Err(AppError::Io(e));
         }
         temp_paths.push(vtemp);
@@ -439,7 +462,7 @@ pub async fn store_media(
         Ok(Some(r)) => r,
         Ok(None) => {
             // Conflicto: ya existe (carrera). Borrar temporales y devolver existente.
-            remove_files_quietly(&temp_paths);
+            remove_files_quietly(&temp_paths).await;
             return match find_by_sha256(db, &sha).await? {
                 Some(existing) => Ok(existing),
                 None => Err(AppError::Internal(
@@ -448,18 +471,18 @@ pub async fn store_media(
             };
         }
         Err(e) => {
-            remove_files_quietly(&temp_paths);
+            remove_files_quietly(&temp_paths).await;
             return Err(AppError::from(e));
         }
     };
 
     // INSERT ok: renombrar temporales a rutas finales.
     for (tmp, fin) in temp_paths.iter().zip(final_paths.iter()) {
-        if let Err(e) = fs::rename(tmp, fin) {
+        if let Err(e) = tokio::fs::rename(tmp, fin).await {
             // Limpieza total: finales ya renombrados + temporales restantes + fila.
             let mut cleanup: Vec<PathBuf> = final_paths.clone();
             cleanup.extend(temp_paths.iter().cloned());
-            remove_files_quietly(&cleanup);
+            remove_files_quietly(&cleanup).await;
             let _ = sqlx::query("DELETE FROM media_files WHERE id = ?")
                 .bind(&id)
                 .execute(&db.write_pool)
@@ -471,9 +494,33 @@ pub async fn store_media(
     Ok(row_to_media_file(&row))
 }
 
+/// Dimensiones y asignación máximas aceptadas al decodificar imágenes
+/// subidas: acota el coste de un fichero hostil (bombas de descompresión).
+pub const MAX_IMAGE_DIMENSION: u32 = 16384;
+pub const MAX_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
+
 fn store_media_decode(bytes: &[u8]) -> AppResult<image::DynamicImage> {
-    image::load_from_memory(bytes)
-        .map_err(|e| AppError::Validation(format!("Imagen no válida: {}", e)))
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| AppError::Validation(format!("Imagen no válida: {}", e)))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    let mut reader = reader;
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .map_err(|e| AppError::Validation(format!("Imagen no válida: {}", e)))?;
+    // Backstop: ningún decodificador debería superar los límites anteriores.
+    let (w, h) = img.dimensions();
+    if w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION {
+        return Err(AppError::Validation(format!(
+            "Imagen demasiado grande: {}x{} (máx {}px)",
+            w, h, MAX_IMAGE_DIMENSION
+        )));
+    }
+    Ok(img)
 }
 
 async fn find_by_sha256(db: &Database, sha: &str) -> AppResult<Option<MediaFile>> {
@@ -595,14 +642,20 @@ pub async fn update_media_file(
 /// Borra el original y todas las variantes del disco (best-effort).
 /// Las rutas se resuelven dentro de `media_dir` (anti-traversal); los
 /// ficheros ya ausentes se ignoran.
-pub fn delete_media_files_on_disk(media_dir: &Path, file: &MediaFile) {
+///
+/// Orden de borrado (F9): PRIMERO disco y DESPUÉS la fila (ver
+/// `delete_media`). Si el borrado de la fila fallara quedarían filas sin
+/// fichero (404 al servir, recuperable); al revés quedarían huérfanos en
+/// disco sin referencia en BD (peor: invisibles y permanentes). Por eso el
+/// orden es disco -> fila, consistente con el handler.
+pub async fn delete_media_files_on_disk(media_dir: &Path, file: &MediaFile) {
     let mut rels: Vec<String> = vec![file.filename.clone()];
     let variants: Vec<MediaVariant> = serde_json::from_str(&file.variants).unwrap_or_default();
     rels.extend(variants.into_iter().map(|v| v.path));
     for rel in rels {
         match resolve_media_path(media_dir, &rel) {
             Some(path) => {
-                if let Err(e) = fs::remove_file(&path) {
+                if let Err(e) = tokio::fs::remove_file(&path).await {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         tracing::warn!(path = %path.display(), error = %e, "no se pudo borrar fichero de media");
                     }
@@ -763,6 +816,24 @@ mod tests {
         assert!(resolve_media_path(&dir, "../Cargo.toml").is_none());
         assert!(resolve_media_path(&dir, "/etc/passwd").is_none());
         assert!(resolve_media_path(&dir, "2026/12/a.png\0").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_symlink_escape_blocked() {
+        let dir = tempfile::tempdir().unwrap();
+        let media_dir = dir.path().join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let outside = dir.path().join("secret.png");
+        std::fs::write(&outside, b"secret").unwrap();
+        std::os::unix::fs::symlink(&outside, media_dir.join("escape.png")).unwrap();
+        assert!(
+            resolve_media_path(&media_dir, "escape.png").is_none(),
+            "symlink que escapa de media_dir debe rechazarse"
+        );
+        // Fichero legítimo dentro de media_dir sí resuelve.
+        std::fs::write(media_dir.join("ok.png"), b"x").unwrap();
+        assert!(resolve_media_path(&media_dir, "ok.png").is_some());
     }
 
     fn count_files(p: &std::path::Path) -> usize {

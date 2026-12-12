@@ -726,7 +726,7 @@ pub async fn serve_media(
     let Some(full) = crate::media::resolve_media_path(&state.config.media_dir, &path) else {
         return (StatusCode::NOT_FOUND, "No encontrado").into_response();
     };
-    let meta = match std::fs::metadata(&full) {
+    let meta = match tokio::fs::metadata(&full).await {
         Ok(m) if m.is_file() => m,
         _ => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
     };
@@ -751,6 +751,8 @@ pub async fn serve_media(
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, &etag)
                 .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(header::CONTENT_DISPOSITION, "inline")
                 .body(axum::body::Body::empty())
                 .unwrap();
         }
@@ -760,30 +762,45 @@ pub async fn serve_media(
         .and_then(|v| v.to_str().ok())
     {
         if let (Some(mtime), Ok(since)) = (mtime, httpdate::parse_http_date(ims)) {
-            if mtime <= since {
+            // Comparación a resolución de segundo (HTTP-date no tiene subsegundos).
+            let msecs = mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let ssecs = since
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if msecs <= ssecs {
                 return Response::builder()
                     .status(StatusCode::NOT_MODIFIED)
                     .header(header::ETAG, &etag)
                     .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                    .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                    .header(header::CONTENT_DISPOSITION, "inline")
                     .body(axum::body::Body::empty())
                     .unwrap();
             }
         }
     }
-    let body = match std::fs::read(&full) {
-        Ok(b) => b,
+    // Streaming: no cargar el fichero entero en memoria.
+    let file = match tokio::fs::File::open(&full).await {
+        Ok(f) => f,
         Err(_) => return (StatusCode::NOT_FOUND, "No encontrado").into_response(),
     };
+    let stream = tokio_util::io::ReaderStream::new(file);
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, ct)
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
         .header(header::ETAG, &etag)
-        .header(header::CONTENT_LENGTH, len.to_string());
+        .header(header::CONTENT_LENGTH, len.to_string())
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_DISPOSITION, "inline");
     if let Some(mtime) = mtime {
         builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(mtime));
     }
     builder
-        .body(axum::body::Body::from(body))
+        .body(axum::body::Body::from_stream(stream))
         .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }

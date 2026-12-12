@@ -199,7 +199,7 @@ pub async fn delete_media(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let file = media::get_media_file(&state.db, &id).await?;
-    media::delete_media_files_on_disk(&state.config.media_dir, &file);
+    media::delete_media_files_on_disk(&state.config.media_dir, &file).await;
     media::delete_media_row(&state.db, &id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -418,3 +418,85 @@ async fn upload_corrupt_png_leaves_no_files_or_rows() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn serve_media_nosniff_and_conditional_304() {
+    let (server, _dir) = create_test_server_with(true).await;
+    let (ct, body) = png_multipart(&make_png(100, 80));
+    let r = server
+        .post("/api/admin/media")
+        .add_header("Content-Type", ct)
+        .bytes(Bytes::from(body))
+        .await;
+    r.assert_status(axum::http::StatusCode::CREATED);
+    let json: serde_json::Value = r.json();
+    let url = json["url"].as_str().unwrap().to_string();
+
+    let g = server.get(&url).await;
+    g.assert_status_ok();
+    assert_eq!(
+        g.header("x-content-type-options").to_str().unwrap(),
+        "nosniff",
+        "200 debe llevar nosniff"
+    );
+    let cd = g
+        .header("content-disposition")
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        cd.contains("inline"),
+        "content-disposition inline esperado: {cd}"
+    );
+    let etag = g.header("etag").to_str().unwrap().to_string();
+    let lastmod = g.header("last-modified").to_str().unwrap().to_string();
+
+    let g2 = server
+        .get(&url)
+        .add_header("if-none-match", etag.clone())
+        .await;
+    assert_eq!(
+        g2.status_code(),
+        axum::http::StatusCode::NOT_MODIFIED,
+        "If-None-Match -> 304"
+    );
+    assert_eq!(
+        g2.header("x-content-type-options").to_str().unwrap(),
+        "nosniff",
+        "304 debe llevar nosniff"
+    );
+
+    let g3 = server
+        .get(&url)
+        .add_header("if-modified-since", lastmod)
+        .await;
+    assert_eq!(
+        g3.status_code(),
+        axum::http::StatusCode::NOT_MODIFIED,
+        "If-Modified-Since -> 304"
+    );
+    assert_eq!(
+        g3.header("x-content-type-options").to_str().unwrap(),
+        "nosniff",
+        "304 (IMS) debe llevar nosniff"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn serve_media_symlink_escape_404() {
+    let (server, dir) = create_test_server().await;
+    let media_dir = dir.path().join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    let outside = dir.path().join("secret.txt");
+    std::fs::write(&outside, b"topsecret").unwrap();
+    let link = media_dir.join("escape.txt");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let r = server.get("/media/escape.txt").await;
+    assert_eq!(
+        r.status_code(),
+        axum::http::StatusCode::NOT_FOUND,
+        "symlink escape debe ser 404, got {}",
+        r.status_code()
+    );
+}
