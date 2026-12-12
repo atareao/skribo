@@ -3,16 +3,17 @@
 ## Purpose
 
 Sustituir la validación de formato de los endpoints de prueba de integración por
-verificaciones reales con timeout, con feedback honesto y manejo correcto de secretos.
+verificaciones reales con timeout, y reemplazar el correo SMTP directo por el envío vía la
+API de apimail.
 
 ## MODIFIED Requirements
 
 ### Requirement: Integration Testing
 El panel SHALL exponer botones de prueba para cada integración (`/settings/test/*`) y el
-backend SHALL realizar una verificación REAL con timeout (≈10 s) de las credenciales
-recibidas, respondiendo `{ok:true}` cuando la verificación pase y `{ok:false, error}` con un
-mensaje claro cuando falle o expire. Si un campo secreto llega con la máscara exacta
-(`••••••••••••`), el backend SHALL usar el valor persistido en la BD en lugar de la máscara.
+backend SHALL realizar una verificación REAL con timeout (≈10 s), respondiendo `{ok:true}`
+cuando pase y `{ok:false, error}` con un mensaje claro cuando falle o expire. Si un campo
+secreto llega con la máscara exacta (`••••••••••••`), el backend SHALL usar el valor
+persistido en la BD en lugar de la máscara.
 
 #### Scenario: Prueba de integración exitosa
 - **GIVEN** Una integración está configurada con credenciales válidas y accesible
@@ -36,12 +37,19 @@ mensaje claro cuando falle o expire. Si un campo secreto llega con la máscara e
 
 ## ADDED Requirements
 
-### Requirement: SMTP Connectivity Check
-El endpoint `POST /api/admin/settings/test/smtp` SHALL verificar la conexión SMTP real
-(handshake/autenticación) usando `host`, `port`, `username`, `password`, `from_email` y los
-flags TLS/STARTTLS, respetando el timeout.
+### Requirement: Mail Sending via apimail API
+Skribo SHALL configurar el correo mediante el grupo de settings `mail.*`
+(`mail.enabled`, `mail.api_url`, `mail.api_key` [secreto], `mail.from_email`, `mail.from_name`)
+y SHALL enviar correo a través de la API de apimail (`POST {mail.api_url}/api/messages` con
+`Authorization: Bearer {mail.api_key}`). NO SHALL usar SMTP directo.
 
-#### Scenario: SMTP inaccesible
-- **GIVEN** Un host/puerto SMTP inaccesible
-- **WHEN** Se prueba la integración SMTP
+#### Scenario: Prueba de correo verifica la API
+- **GIVEN** `mail.api_url` y `mail.api_key` configurados
+- **WHEN** El usuario presiona «Probar» en la categoría de correo
+- **THEN** El backend llama a `GET {mail.api_url}/api/whoami` con `Authorization: Bearer {mail.api_key}`
+  y responde `{ok:true}` si la verificación pasa.
+
+#### Scenario: API de correo inaccesible
+- **GIVEN** `mail.api_url` inaccesible o `mail.api_key` inválida
+- **WHEN** Se prueba la categoría de correo
 - **THEN** Responde `{ok:false, error:"..."}` sin bloquear el servidor más allá del timeout.
