@@ -3730,6 +3730,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.36.2",
  "rand 0.9.5",
+ "reqwest",
  "ring",
  "rust-embed",
  "serde",

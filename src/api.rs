@@ -11,6 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::{info, warn};
 use url::Url;
 
@@ -628,125 +629,229 @@ struct TestUmamiPayload {
     script_url: String,
     website_id: String,
 }
-/// POST /api/admin/settings/test/matrix - Prueba conexión Matrix REAL con timeout
-async fn test_matrix(
-    State(_state): State<Arc<AppState>>,
-    Json(payload): Json<TestMatrixPayload>,
-) -> Json<ApiResponse> {
-    // Validación básica de formato
+/// Timeout por defecto de las pruebas reales de integración HTTP.
+const HTTP_TEST_TIMEOUT: Duration = std::time::Duration::from_secs(10);
+
+/// Cliente HTTP reutilizable con timeout (10 s por defecto).
+fn http_client() -> Result<reqwest::Client, reqwest::Error> {
+    http_client_with_timeout(HTTP_TEST_TIMEOUT)
+}
+
+/// Cliente HTTP con timeout configurable (los tests usan timeouts cortos).
+fn http_client_with_timeout(
+    timeout: std::time::Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder().timeout(timeout).build()
+}
+
+/// Resuelve un secreto recibido en un payload de test: si es EXACTAMENTE la
+/// máscara (`MASKED_SECRET`), devuelve el valor persistido en la BD según la
+/// clave; en caso contrario devuelve el valor recibido tal cual. Reutilizable
+/// por SMTP (`smtp.password`) cuando se implemente su prueba real.
+fn resolve_secret(
+    config: &crate::config::settings::RuntimeConfig,
+    key: &str,
+    received: &str,
+) -> String {
+    if received != MASKED_SECRET {
+        return received.to_string();
+    }
+    match key {
+        "matrix.access_token" => config.matrix.access_token.clone(),
+        "valet.api_key" => config.valet.api_key.clone(),
+        "mastodon.client_secret" => config.mastodon.client_secret.clone(),
+        "mastodon.access_token" => config.mastodon.access_token.clone(),
+        "opengist.api_token" => config.opengist.api_token.clone(),
+        "smtp.password" => config.smtp.password.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Traduce el resultado de una llamada HTTP de test a `ApiResponse`:
+/// 2xx → ok; otro status → error con el status; error de red/timeout → error con el motivo.
+async fn http_test_response(
+    name: &str,
+    result: Result<reqwest::Response, reqwest::Error>,
+) -> ApiResponse {
+    match result {
+        Ok(resp) if resp.status().is_success() => ApiResponse::ok(),
+        Ok(resp) => ApiResponse::error(format!("Test {name}: HTTP {}", resp.status())),
+        Err(e) => ApiResponse::error(format!("Test {name}: {e}")),
+    }
+}
+
+async fn run_test_matrix(
+    client: &reqwest::Client,
+    config: &crate::config::settings::RuntimeConfig,
+    payload: &TestMatrixPayload,
+) -> ApiResponse {
     if payload.homeserver.is_empty()
         || payload.room_id.is_empty()
         || payload.access_token.is_empty()
         || !payload.homeserver.starts_with("http")
     {
-        return Json(ApiResponse::error(
-            "Credenciales Matrix inválidas o incompletas".to_string(),
-        ));
+        return ApiResponse::error("Credenciales Matrix inválidas o incompletas".to_string());
     }
-
-    // TODO: Implementar llamada REAL a Matrix API con timeout (ej. 10s)
-    // use reqwest::Client;
-    // let client = Client::new();
-    // let url = format!("{}/_matrix/client/v3/rooms/{}/send/m.room.message", payload.homeserver, payload.room_id);
-    // let resp = client.post(&url)
-    //     .bearer_auth(&payload.access_token)
-    //     .json(&json!({ "msgtype": "m.text", "body": "Test desde Skribo" }))
-    //     .timeout(Duration::from_secs(10))
-    //     .send()
-    //     .await;
-    // match resp { Ok(r) if r.status().is_success() => ..., Ok(r) => ..., Err(e) => ... }
-
-    // Degradación explícita: por ahora solo validación de formato
-    warn!("test_matrix: llamada real NO implementada (TODO); solo validación de formato");
-    Json(ApiResponse::error(
-        "Test Matrix: validación de formato OK, pero llamada real no implementada (TODO)"
-            .to_string(),
-    ))
+    let access_token = resolve_secret(config, "matrix.access_token", &payload.access_token);
+    if access_token.is_empty() {
+        return ApiResponse::error("Credenciales Matrix inválidas o incompletas".to_string());
+    }
+    let url = format!(
+        "{}/_matrix/client/v3/rooms/{}/send/m.room.message",
+        payload.homeserver.trim_end_matches('/'),
+        payload.room_id
+    );
+    let result = client
+        .post(&url)
+        .bearer_auth(&access_token)
+        .json(&serde_json::json!({ "msgtype": "m.text", "body": "Test desde Skribo" }))
+        .send()
+        .await;
+    http_test_response("Matrix", result).await
 }
 
-/// POST /api/admin/settings/test/valet - Validación de formato (degradación explícita)
+/// POST /api/admin/settings/test/matrix - Prueba conexión Matrix REAL con timeout
+async fn test_matrix(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<TestMatrixPayload>,
+) -> Json<ApiResponse> {
+    match http_client() {
+        Ok(client) => Json(run_test_matrix(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test Matrix: {e}"))),
+    }
+}
+
+async fn run_test_valet(
+    client: &reqwest::Client,
+    config: &crate::config::settings::RuntimeConfig,
+    payload: &TestValetPayload,
+) -> ApiResponse {
+    if payload.endpoint.is_empty()
+        || payload.api_key.is_empty()
+        || !payload.endpoint.starts_with("http")
+    {
+        return ApiResponse::error("Credenciales Valet inválidas o incompletas".to_string());
+    }
+    let api_key = resolve_secret(config, "valet.api_key", &payload.api_key);
+    if api_key.is_empty() {
+        return ApiResponse::error("Credenciales Valet inválidas o incompletas".to_string());
+    }
+    // Supuesto: el `endpoint` configurado acepta un POST con
+    // `Authorization: Bearer <api_key>` (sin path ni body adicionales).
+    let result = client
+        .post(&payload.endpoint)
+        .bearer_auth(&api_key)
+        .send()
+        .await;
+    http_test_response("Valet", result).await
+}
+
+/// POST /api/admin/settings/test/valet - Prueba conexión Valet REAL con timeout
 async fn test_valet(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<TestValetPayload>,
 ) -> Json<ApiResponse> {
-    let ok = !payload.endpoint.is_empty()
-        && !payload.api_key.is_empty()
-        && payload.endpoint.starts_with("http");
-    if ok {
-        warn!("test_valet: llamada real NO implementada (TODO); solo validación de formato");
-        Json(ApiResponse::error(
-            "Test Valet: validación de formato OK, pero llamada real no implementada (TODO)"
-                .to_string(),
-        ))
-    } else {
-        Json(ApiResponse::error(
-            "Credenciales Valet inválidas o incompletas".to_string(),
-        ))
+    match http_client() {
+        Ok(client) => Json(run_test_valet(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test Valet: {e}"))),
     }
 }
 
-/// POST /api/admin/settings/test/mastodon - Validación de formato (degradación explícita)
+async fn run_test_mastodon(
+    client: &reqwest::Client,
+    config: &crate::config::settings::RuntimeConfig,
+    payload: &TestMastodonPayload,
+) -> ApiResponse {
+    if payload.instance_url.is_empty()
+        || payload.client_id.is_empty()
+        || payload.client_secret.is_empty()
+        || payload.access_token.is_empty()
+        || !payload.instance_url.starts_with("http")
+    {
+        return ApiResponse::error("Credenciales Mastodon inválidas o incompletas".to_string());
+    }
+    let client_secret = resolve_secret(config, "mastodon.client_secret", &payload.client_secret);
+    let access_token = resolve_secret(config, "mastodon.access_token", &payload.access_token);
+    if client_secret.is_empty() || access_token.is_empty() {
+        return ApiResponse::error("Credenciales Mastodon inválidas o incompletas".to_string());
+    }
+    let url = format!(
+        "{}/api/v1/accounts/verify_credentials",
+        payload.instance_url.trim_end_matches('/')
+    );
+    let result = client.get(&url).bearer_auth(&access_token).send().await;
+    http_test_response("Mastodon", result).await
+}
+
+/// POST /api/admin/settings/test/mastodon - Prueba conexión Mastodon REAL con timeout
 async fn test_mastodon(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<TestMastodonPayload>,
 ) -> Json<ApiResponse> {
-    let ok = !payload.instance_url.is_empty()
-        && !payload.client_id.is_empty()
-        && !payload.client_secret.is_empty()
-        && !payload.access_token.is_empty()
-        && payload.instance_url.starts_with("http");
-    if ok {
-        warn!("test_mastodon: llamada real NO implementada (TODO); solo validación de formato");
-        Json(ApiResponse::error(
-            "Test Mastodon: validación de formato OK, pero llamada real no implementada (TODO)"
-                .to_string(),
-        ))
-    } else {
-        Json(ApiResponse::error(
-            "Credenciales Mastodon inválidas o incompletas".to_string(),
-        ))
+    match http_client() {
+        Ok(client) => Json(run_test_mastodon(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test Mastodon: {e}"))),
     }
 }
 
-/// POST /api/admin/settings/test/opengist - Validación de formato (degradación explícita)
+async fn run_test_opengist(
+    client: &reqwest::Client,
+    config: &crate::config::settings::RuntimeConfig,
+    payload: &TestOpenGistPayload,
+) -> ApiResponse {
+    if payload.instance_url.is_empty()
+        || payload.api_token.is_empty()
+        || !payload.instance_url.starts_with("http")
+    {
+        return ApiResponse::error("Credenciales OpenGist inválidas o incompletas".to_string());
+    }
+    let api_token = resolve_secret(config, "opengist.api_token", &payload.api_token);
+    if api_token.is_empty() {
+        return ApiResponse::error("Credenciales OpenGist inválidas o incompletas".to_string());
+    }
+    let url = format!(
+        "{}/api/v1/gists",
+        payload.instance_url.trim_end_matches('/')
+    );
+    let result = client.get(&url).bearer_auth(&api_token).send().await;
+    http_test_response("OpenGist", result).await
+}
+
+/// POST /api/admin/settings/test/opengist - Prueba conexión OpenGist REAL con timeout
 async fn test_opengist(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<TestOpenGistPayload>,
 ) -> Json<ApiResponse> {
-    let ok = !payload.instance_url.is_empty()
-        && !payload.api_token.is_empty()
-        && payload.instance_url.starts_with("http");
-    if ok {
-        warn!("test_opengist: llamada real NO implementada (TODO); solo validación de formato");
-        Json(ApiResponse::error(
-            "Test OpenGist: validación de formato OK, pero llamada real no implementada (TODO)"
-                .to_string(),
-        ))
-    } else {
-        Json(ApiResponse::error(
-            "Credenciales OpenGist inválidas o incompletas".to_string(),
-        ))
+    match http_client() {
+        Ok(client) => Json(run_test_opengist(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test OpenGist: {e}"))),
     }
 }
 
-/// POST /api/admin/settings/test/umami - Validación de formato (degradación explícita)
+async fn run_test_umami(
+    client: &reqwest::Client,
+    _config: &crate::config::settings::RuntimeConfig,
+    payload: &TestUmamiPayload,
+) -> ApiResponse {
+    if payload.script_url.is_empty()
+        || payload.website_id.is_empty()
+        || !payload.script_url.starts_with("http")
+    {
+        return ApiResponse::error("Credenciales Umami inválidas o incompletas".to_string());
+    }
+    // Sin secreto en el payload: comprobar alcanzabilidad del script (2xx).
+    let result = client.get(&payload.script_url).send().await;
+    http_test_response("Umami", result).await
+}
+
+/// POST /api/admin/settings/test/umami - Prueba conexión Umami REAL con timeout
 async fn test_umami(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<TestUmamiPayload>,
 ) -> Json<ApiResponse> {
-    let ok = !payload.script_url.is_empty()
-        && !payload.website_id.is_empty()
-        && payload.script_url.starts_with("http");
-    if ok {
-        warn!("test_umami: llamada real NO implementada (TODO); solo validación de formato");
-        Json(ApiResponse::error(
-            "Test Umami: validación de formato OK, pero llamada real no implementada (TODO)"
-                .to_string(),
-        ))
-    } else {
-        Json(ApiResponse::error(
-            "Credenciales Umami inválidas o incompletas".to_string(),
-        ))
+    match http_client() {
+        Ok(client) => Json(run_test_umami(&client, &state.settings.get(), &payload).await),
+        Err(e) => Json(ApiResponse::error(format!("Test Umami: {e}"))),
     }
 }
 
@@ -1108,4 +1213,203 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
 
 pub fn public_routes() -> Router<Arc<AppState>> {
     Router::new()
+}
+
+#[cfg(test)]
+mod settings_test_integrations_tests {
+    use super::*;
+    use crate::config::settings::RuntimeConfig;
+    use axum::http::{header::AUTHORIZATION, HeaderMap};
+    use std::time::Duration;
+
+    type StubState = (StatusCode, Duration, Option<String>);
+
+    async fn stub_handler(
+        State((status, delay, expected_auth)): State<StubState>,
+        headers: HeaderMap,
+    ) -> StatusCode {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if let Some(expected) = expected_auth {
+            let auth = headers
+                .get(AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if auth != format!("Bearer {expected}") {
+                return StatusCode::UNAUTHORIZED;
+            }
+        }
+        status
+    }
+
+    /// Levanta un servidor axum local efímero (127.0.0.1:0); sin red externa.
+    async fn spawn_stub_server(
+        status: StatusCode,
+        delay: Duration,
+        expected_auth: Option<&str>,
+    ) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stub server");
+        let addr = listener.local_addr().expect("local addr");
+        let app = Router::new().fallback(stub_handler).with_state((
+            status,
+            delay,
+            expected_auth.map(str::to_string),
+        ));
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("stub server");
+        });
+        format!("http://{addr}")
+    }
+
+    fn client(timeout: Duration) -> reqwest::Client {
+        http_client_with_timeout(timeout).expect("http client")
+    }
+
+    #[test]
+    fn settings_test_resolve_secret_keeps_non_masked_value() {
+        let mut config = RuntimeConfig::default();
+        config.smtp.password = "persisted".to_string();
+        assert_eq!(resolve_secret(&config, "smtp.password", "typed"), "typed");
+        assert_eq!(
+            resolve_secret(&config, "smtp.password", MASKED_SECRET),
+            "persisted"
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_test_matrix_success_on_2xx() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::ZERO, Some("tok")).await;
+        let payload = TestMatrixPayload {
+            homeserver: base,
+            room_id: "!room:test".to_string(),
+            access_token: "tok".to_string(),
+        };
+        let resp = run_test_matrix(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(resp.ok, "error: {:?}", resp.error);
+    }
+
+    #[tokio::test]
+    async fn settings_test_matrix_http_error_on_5xx() {
+        let base = spawn_stub_server(StatusCode::INTERNAL_SERVER_ERROR, Duration::ZERO, None).await;
+        let payload = TestMatrixPayload {
+            homeserver: base,
+            room_id: "room".to_string(),
+            access_token: "tok".to_string(),
+        };
+        let resp = run_test_matrix(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert!(resp.error.expect("error msg").contains("500"));
+    }
+
+    #[tokio::test]
+    async fn settings_test_valet_mastodon_opengist_umami_success_on_2xx() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::ZERO, None).await;
+        let config = RuntimeConfig::default();
+        let c = client(Duration::from_secs(5));
+
+        let valet = run_test_valet(
+            &c,
+            &config,
+            &TestValetPayload {
+                endpoint: base.clone(),
+                api_key: "k".to_string(),
+            },
+        )
+        .await;
+        assert!(valet.ok, "valet: {:?}", valet.error);
+
+        let mastodon = run_test_mastodon(
+            &c,
+            &config,
+            &TestMastodonPayload {
+                instance_url: base.clone(),
+                client_id: "cid".to_string(),
+                client_secret: "cs".to_string(),
+                access_token: "tok".to_string(),
+            },
+        )
+        .await;
+        assert!(mastodon.ok, "mastodon: {:?}", mastodon.error);
+
+        let opengist = run_test_opengist(
+            &c,
+            &config,
+            &TestOpenGistPayload {
+                instance_url: base.clone(),
+                api_token: "tok".to_string(),
+            },
+        )
+        .await;
+        assert!(opengist.ok, "opengist: {:?}", opengist.error);
+
+        let umami = run_test_umami(
+            &c,
+            &config,
+            &TestUmamiPayload {
+                script_url: base,
+                website_id: "wid".to_string(),
+            },
+        )
+        .await;
+        assert!(umami.ok, "umami: {:?}", umami.error);
+    }
+
+    #[tokio::test]
+    async fn settings_test_opengist_masked_token_uses_persisted_secret() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::ZERO, Some("real-token")).await;
+        let mut config = RuntimeConfig::default();
+        config.opengist.api_token = "real-token".to_string();
+        let payload = TestOpenGistPayload {
+            instance_url: base,
+            api_token: MASKED_SECRET.to_string(),
+        };
+        let resp = run_test_opengist(&client(Duration::from_secs(5)), &config, &payload).await;
+        assert!(resp.ok, "error: {:?}", resp.error);
+    }
+
+    #[tokio::test]
+    async fn settings_test_timeout_is_reported_as_error() {
+        let base = spawn_stub_server(StatusCode::OK, Duration::from_secs(5), None).await;
+        let payload = TestUmamiPayload {
+            script_url: base,
+            website_id: "wid".to_string(),
+        };
+        let resp = run_test_umami(
+            &client(Duration::from_millis(100)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert!(resp.error.is_some_and(|e| !e.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn settings_test_validation_rejects_empty_credentials_without_network() {
+        let payload = TestMatrixPayload {
+            homeserver: String::new(),
+            room_id: String::new(),
+            access_token: String::new(),
+        };
+        let resp = run_test_matrix(
+            &client(Duration::from_secs(5)),
+            &RuntimeConfig::default(),
+            &payload,
+        )
+        .await;
+        assert!(!resp.ok);
+    }
 }
