@@ -25,17 +25,17 @@
 - [x] `cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check` en verde.
 
 ## admin-settings
-- [ ] Implementar formulario de settings basado en GET/PUT /api/admin/settings.
-- [ ] Implementar lógica de enmascaramiento de secretos (no enviar valor en claro si no tocado).
-- [ ] Implementar botones de prueba de integración (`/settings/test/*`) con feedback.
-- [ ] Ejecutar pruebas unitarias/integración (Vitest) para settings.
+- [x] Implementar formulario de settings basado en GET/PUT /api/admin/settings.
+- [x] Implementar lógica de enmascaramiento de secretos (no enviar valor en claro si no tocado).
+- [x] Implementar botones de prueba de integración (`/settings/test/*`) con feedback.
+- [x] Ejecutar pruebas unitarias/integración (Vitest) para settings.
 
 ## Global Checks
-- [ ] Ejecutar `npx tsc --noEmit` (Type Check).
-- [ ] Ejecutar `npm run lint` (Linting).
-- [ ] Ejecutar `npx vitest run` (Test Suite).
-- [ ] Ejecutar `npm run build` (Build).
-- [ ] Ejecutar `cargo test` (Backend verification).
+- [x] Ejecutar `npx tsc --noEmit` (Type Check).
+- [x] Ejecutar `npm run lint` (Linting).
+- [x] Ejecutar `npx vitest run` (Test Suite).
+- [x] Ejecutar `npm run build` (Build).
+- [x] Ejecutar `cargo test` (Backend verification).
 
 ## admin-search-filters (backend)
 - [x] Extender `SearchParams` (`src/api/posts.rs`) con `post_type: Option<String>` y `status: Option<String>`, validando ambos (inválidos → 400).
