@@ -65,6 +65,7 @@ tempfile = "3.10"
 pretty_assertions = "1.4"
 wiremock = "0.5"
 axum-test = "21.1"
+http-body-util = "0.1.5"
 httptest = "0.15"
 quick-xml = "0.36"
 

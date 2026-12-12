@@ -15,7 +15,11 @@ mod enabled {
             wrapper::{Json, Parameters},
         },
         model::{Implementation, ServerCapabilities, ServerConfig},
-        tool, tool_handler, tool_router, ServerHandler,
+        tool, tool_handler, tool_router,
+        transport::streamable_http_server::{
+            session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+        },
+        ServerHandler,
     };
     use serde::Deserialize;
 
@@ -426,6 +430,24 @@ mod enabled {
         }
     }
 
+    /// Construye el servidor MCP como servicio Tower para el transporte
+    /// Streamable HTTP, listo para `nest_service(path, …)` en el router axum.
+    ///
+    /// No abre puerto propio: comparte el listener existente (el guard
+    /// `mcp_guard` de `web.rs` aporta el gating runtime + Bearer). La factory
+    /// se invoca una vez por sesión y clona el `Arc<AppState>`, así que cada
+    /// sesión ve el mismo estado que el panel admin. Las sesiones se siguen
+    /// en memoria (`LocalSessionManager`) con la config por defecto del SDK.
+    pub fn streamable_http_service(
+        state: Arc<AppState>,
+    ) -> StreamableHttpService<SkriboMcp, LocalSessionManager> {
+        StreamableHttpService::new(
+            move || Ok(SkriboMcp::new(state.clone())),
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default(),
+        )
+    }
+
     /// Fallo al servir MCP por stdio.
     #[derive(Debug, thiserror::Error)]
     pub enum McpServeError {
@@ -810,4 +832,4 @@ mod enabled {
 
 #[cfg(feature = "mcp")]
 #[allow(unused_imports)]
-pub use enabled::{serve_stdio, McpServeError, SkriboMcp};
+pub use enabled::{serve_stdio, streamable_http_service, McpServeError, SkriboMcp};

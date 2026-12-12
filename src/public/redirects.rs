@@ -22,7 +22,9 @@ pub fn is_exempt(path: &str) -> bool {
         return true;
     }
     // Endpoints operativos/estáticos bien conocidos sin barra final.
-    if path == "/health" {
+    // `/mcp` es el endpoint operativo MCP (Streamable HTTP): sin la feature
+    // `mcp` debe responder 404 vía el fallback público, no un 301 a `/mcp/`.
+    if path == "/health" || path == "/mcp" {
         return true;
     }
     // Extensión de fichero: el último segmento contiene un '.'

@@ -3747,6 +3747,7 @@ dependencies = [
  "comrak",
  "cookie",
  "dashmap",
+ "http-body-util",
  "httptest",
  "mime_guess",
  "minijinja",
