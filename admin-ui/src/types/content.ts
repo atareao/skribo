@@ -44,6 +44,8 @@ export interface Post {
   og_image_id?: string | null;
   robots_noindex?: number;
   focus_keyword?: string | null;
+  // Plantilla pública opcional; null/ausente = automática por tipo.
+  template_name?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -92,6 +94,8 @@ export interface NewPost {
   og_image_id?: string | null;
   robots_noindex?: 0 | 1;
   focus_keyword?: string | null;
+  // Plantilla pública opcional; null = automática por tipo.
+  template_name?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];

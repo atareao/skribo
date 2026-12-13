@@ -515,7 +515,13 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
     expect(titleError).toHaveAttribute('id');
     expect(titleInput).toHaveAttribute('aria-describedby', titleError.getAttribute('id'));
     expect(document.activeElement).toBe(titleInput);
-    expect(fetchMock).not.toHaveBeenCalled();
+    // No se envía ningún POST/PUT (el GET de plantillas del montaje es esperado).
+    const mutatingCalls = (fetchMock.mock.calls as unknown[][]).filter((call) =>
+      ['POST', 'PUT'].includes(
+        (((call[1] as RequestInit | undefined)?.method ?? 'GET') as string).toUpperCase(),
+      ),
+    );
+    expect(mutatingCalls).toHaveLength(0);
   });
 
   it('la alerta 404 de carga ofrece acción para volver al listado', async () => {
@@ -1034,5 +1040,167 @@ describe('buildMediaMarkdown (F1: inserción Markdown saneada)', () => {
 
   it('codifica los paréntesis de la URL para no romper la etiqueta', () => {
     expect(buildMediaMarkdown('alt', '/media/a(1).png')).toBe('![alt](/media/a%281%29.png)');
+  });
+});
+
+describe('Editor de posts: plantilla (template_name)', () => {
+  // Mezcla seleccionables (subconjunto de detalle) y no seleccionables para
+  // comprobar el filtrado.
+  const templatesList = [
+    { name: 'base.html', modified: false, version: null, updated_at: null },
+    { name: 'chapter.html', modified: false, version: null, updated_at: null },
+    { name: 'detail.html', modified: true, version: 2, updated_at: '2026-01-01T00:00:00Z' },
+    { name: 'home.html', modified: false, version: null, updated_at: null },
+    { name: 'podcast.html', modified: false, version: null, updated_at: null },
+    { name: 'software.html', modified: false, version: null, updated_at: null },
+    { name: 'tutorial.html', modified: false, version: null, updated_at: null },
+  ];
+
+  function makeTemplateFetchMock(post: Post = existingPost) {
+    return vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/admin/templates' && method === 'GET') {
+        return jsonResponse(200, { items: templatesList });
+      }
+      if (url === `/api/admin/posts/${post.id}` && method === 'GET') {
+        return jsonResponse(200, post);
+      }
+      if (url === '/api/admin/posts' && method === 'POST') {
+        return jsonResponse(201, post);
+      }
+      if (url.startsWith('/api/admin/posts/') && method === 'PUT') {
+        return jsonResponse(200, post);
+      }
+      return jsonResponse(200, post);
+    });
+  }
+
+  async function chooseTemplateOption(label: string) {
+    // El selector de plantilla está presente
+    const select = await screen.findByLabelText(/^plantilla$/i);
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByTitle(label));
+  }
+
+  it('carga solo las plantillas de detalle seleccionables y muestra «Automática (por defecto)»', async () => {
+    vi.stubGlobal('fetch', makeTemplateFetchMock());
+    renderNew();
+
+    const select = await screen.findByLabelText(/^plantilla$/i);
+    expect(select).toBeInTheDocument();
+
+    // Abre el selector y comprueba las opciones
+    fireEvent.mouseDown(select);
+    // AntD marca con title tanto el valor seleccionado como la opción del
+    // desplegable: por eso findAllByTitle (puede haber ambos).
+    expect((await screen.findAllByTitle('Automática (por defecto)')).length).toBeGreaterThan(0);
+    // Seleccionables (subconjunto)
+    expect(await screen.findByTitle('detail.html (modificada)')).toBeInTheDocument();
+    expect(await screen.findByTitle('podcast.html')).toBeInTheDocument();
+    expect(await screen.findByTitle('software.html')).toBeInTheDocument();
+    expect(await screen.findByTitle('tutorial.html')).toBeInTheDocument();
+    expect(await screen.findByTitle('chapter.html')).toBeInTheDocument();
+    // No seleccionables: se filtran
+    expect(screen.queryByTitle('base.html')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('home.html')).not.toBeInTheDocument();
+  });
+
+  it('al elegir una plantilla concreta el payload incluye template_name', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeTemplateFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/^título$/i), 'Post con plantilla');
+    await user.type(screen.getByLabelText(/slug/i), 'post-con-plantilla');
+
+    await chooseTemplateOption('detail.html (modificada)');
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.template_name).toBe('detail.html');
+  });
+
+  it('con «Automática» seleccionada el payload envía template_name null', async () => {
+    const user = userEvent.setup();
+    const postWithTemplate: Post = { ...existingPost, template_name: 'detail.html' };
+    const fetchMock = makeTemplateFetchMock(postWithTemplate);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('123');
+    await screen.findByDisplayValue('Post existente');
+
+    // El selector precarga la plantilla del post; se cambia a Automática
+    await chooseTemplateOption('Automática (por defecto)');
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.template_name).toBeNull();
+  });
+
+  it('restaura la selección de plantilla desde el borrador local', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      'skribo-post-draft:new',
+      JSON.stringify({
+        title: 'Borrador con plantilla',
+        slug: 'borrador-plantilla',
+        contentMd: 'x',
+        templateName: 'home.html',
+      }),
+    );
+    vi.stubGlobal('fetch', makeTemplateFetchMock());
+    renderNew();
+
+    await user.click(await screen.findByRole('button', { name: /recuperar borrador/i }));
+
+    // Al guardar viaja template_name de la plantilla restaurada del borrador.
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const postCall = fetchMock.mock.calls.find(
+      (call) => (call[1] as RequestInit | undefined)?.method === 'POST',
+    );
+    const body = JSON.parse((postCall?.[1] as RequestInit).body as string) as Record<string, unknown>;
+    expect(body.template_name).toBe('home.html');
+  });
+
+  it('al cambiar a un tipo no soportado limpia template_name y el payload lo envía null', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeTemplateFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/^título$/i), 'Post con plantilla');
+    await user.type(screen.getByLabelText(/slug/i), 'post-con-plantilla');
+
+    // Se elige una plantilla en un tipo soportado (post)
+    await chooseTemplateOption('detail.html (modificada)');
+
+    // Cambia a un tipo fuera de TEMPLATE_POST_TYPES: el selector se oculta
+    // y la selección debe limpiarse (no debe viajar invisible).
+    fireEvent.mouseDown(screen.getByLabelText(/^tipo$/i));
+    fireEvent.click(await screen.findByTitle('podcast'));
+    expect(screen.queryByLabelText(/^plantilla$/i)).not.toBeInTheDocument();
+
+    // Rellena el audio obligatorio del podcast y guarda
+    await user.type(screen.getByLabelText(/url de audio/i), 'https://example.com/ep.mp3');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body.post_type).toBe('podcast');
+    expect(body.template_name).toBeNull();
   });
 });

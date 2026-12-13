@@ -173,6 +173,9 @@ pub struct Post {
     /// Reservado para futuras integraciones (p. ej. SEO scoring, análisis semántico).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus_keyword: Option<String>,
+    /// Nombre de plantilla pública (allowlist). NULL = por defecto del tipo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_name: Option<String>,
 }
 
 /// Payload de creación/actualización (sin id ni content_html: se deriva).
@@ -219,6 +222,9 @@ pub struct NewPost {
     /// Reservado para futuras integraciones (p. ej. SEO scoring, análisis semántico).
     #[serde(default)]
     pub focus_keyword: Option<String>,
+    /// Nombre de plantilla pública (allowlist). NULL/vacío = por defecto del tipo.
+    #[serde(default)]
+    pub template_name: Option<String>,
 
     // ── Metadatos 1:1 (opcionales en este alcance; se persisten si vienen) ──
     #[serde(default)]

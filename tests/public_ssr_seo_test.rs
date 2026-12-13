@@ -98,6 +98,7 @@ fn base_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
         og_image_id: None,
         robots_noindex: 0,
         focus_keyword: None,
+        template_name: None,
         podcast: None,
         software: None,
         term_slugs: Vec::new(),
@@ -290,6 +291,106 @@ async fn page_and_note_detail_return_200() {
     let note_res = server.get("/note/nota-rapida/").await;
     assert_eq!(note_res.status_code(), 200, "body: {}", note_res.text());
     assert!(note_res.text().contains("Nota rápida"));
+}
+
+#[tokio::test]
+async fn page_detail_uses_template_name_when_valid_and_distinct_from_default() {
+    let (_server, _dir, db) = create_test_server().await;
+    // Publicamos un override distinguible de `detail.html` para una plantilla
+    // SELECCIONABLE (podcast.html) vía TemplateStore + BD. Así el render usa
+    // esa plantilla (seleccionable válida) y es observablemente distinto.
+    skribo::content::templates::publish_version(
+        &db.write_pool,
+        "podcast.html",
+        "<html><body>PLANTILLA-PODCAST {{ post.title }}</body></html>",
+        Some("test override"),
+        None,
+    )
+    .await
+    .unwrap();
+    // El store del servidor ya está cargado; recargar no es posible desde aquí,
+    // así que construimos un segundo server sobre la misma BD para que lea el
+    // override al arrancar.
+    let settings = skribo::config::settings::SettingsStore::new(&db)
+        .await
+        .unwrap();
+    let config = AppConfig {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        database_path: _dir.path().join("test.db"),
+        media_dir: _dir.path().join("media"),
+        log_level: "info".to_string(),
+        log_format: "json".to_string(),
+        trust_proxy: false,
+    };
+    let router = create_router(db.clone(), config, settings).await.unwrap();
+    let server = TestServer::new(router);
+
+    let post = seed_post(
+        &db,
+        base_post("con-plantilla-propia", PostType::Page, "Contacto Propio"),
+    )
+    .await;
+    sqlx::query("UPDATE posts SET template_name = 'podcast.html' WHERE id = ?")
+        .bind(&post.id)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    let res = server.get("/page/con-plantilla-propia/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("PLANTILLA-PODCAST Contacto Propio"),
+        "debió renderizar con el override de podcast.html (seleccionable): {body}"
+    );
+    assert!(
+        !body.contains("<h1>Contacto Propio</h1>"),
+        "detail.html por defecto no debió usarse: {body}"
+    );
+}
+
+#[tokio::test]
+async fn page_detail_falls_back_to_detail_when_template_name_unresolvable() {
+    let (server, _dir, db) = create_test_server().await;
+    let post = seed_post(
+        &db,
+        base_post("con-plantilla-rota", PostType::Page, "Contacto Roto"),
+    )
+    .await;
+    // Nombre no resoluble en el entorno vigente (p. ej. dejó de existir):
+    // se siembra saltando la validación de la API, como haría un estado legado.
+    sqlx::query("UPDATE posts SET template_name = 'no-existe.html' WHERE id = ?")
+        .bind(&post.id)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    let res = server.get("/page/con-plantilla-rota/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<h1>Contacto Roto</h1>"),
+        "debió caer a detail.html: {body}"
+    );
+}
+
+#[tokio::test]
+async fn page_detail_with_null_template_name_uses_default_detail() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_post(
+        &db,
+        base_post("sin-override", PostType::Page, "Página Estándar"),
+    )
+    .await;
+
+    let res = server.get("/page/sin-override/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<h1>Página Estándar</h1>"),
+        "NULL debe usar detail.html como antes: {body}"
+    );
 }
 
 // ── public-ssr: tutorial + capítulos ────────────────────────────────────────

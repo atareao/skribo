@@ -43,6 +43,7 @@ async fn test_reindex_rebuilds_content_html_for_all_posts() {
         og_image_id: None,
         robots_noindex: 0,
         focus_keyword: None,
+        template_name: None,
         podcast: None,
         software: None,
         term_slugs: vec![],

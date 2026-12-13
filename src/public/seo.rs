@@ -510,6 +510,7 @@ mod tests {
             og_image_id: None,
             robots_noindex: 0,
             focus_keyword: None,
+            template_name: None,
         }
     }
 
@@ -672,6 +673,7 @@ mod tests {
             og_image_id: None,
             robots_noindex: 0,
             focus_keyword: None,
+            template_name: None,
         }
     }
 

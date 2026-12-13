@@ -149,6 +149,147 @@ async fn test_chapter_without_tutorial_id_returns_400() {
 }
 
 #[tokio::test]
+async fn test_create_post_roundtrip_template_name() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("page-con-plantilla");
+    payload["post_type"] = json!("page");
+    payload["template_name"] = json!("detail.html");
+
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["template_name"], "detail.html");
+    let id = body["id"].as_str().unwrap();
+
+    let get = server.get(&format!("/api/admin/posts/{id}")).await;
+    assert_eq!(get.status_code(), 200, "body: {}", get.text());
+    let got: serde_json::Value = get.json();
+    assert_eq!(got["template_name"], "detail.html");
+}
+
+#[tokio::test]
+async fn test_create_post_rejects_template_name_outside_allowlist() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("plantilla-mala");
+    payload["template_name"] = json!("../../evil.html");
+
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 400, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    let err = body["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("template_name") || err.contains("plantilla"),
+        "error inesperado: {body}"
+    );
+}
+
+#[tokio::test]
+async fn test_create_post_allows_null_template_name() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("sin-plantilla");
+    payload["template_name"] = serde_json::Value::Null;
+
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert!(body.get("template_name").is_none() || body["template_name"].is_null());
+}
+
+#[tokio::test]
+async fn test_create_post_rejects_non_selectable_but_allowlisted_template() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    // home.html está en la allowlist embebida pero NO es de detalle seleccionable.
+    let mut payload = sample_post("home-no-seleccionable");
+    payload["template_name"] = json!("home.html");
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 400, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    let err = body["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("no es una plantilla de detalle seleccionable"),
+        "error inesperado: {err}"
+    );
+}
+
+#[tokio::test]
+async fn test_create_post_rejects_template_name_for_non_detail_post_type() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("tutorial-con-template");
+    payload["post_type"] = json!("tutorial");
+    payload["template_name"] = json!("detail.html");
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 400, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    let err = body["error"].as_str().unwrap_or_default();
+    assert!(
+        err.contains("solo se admite en posts de tipo post/page/note"),
+        "error inesperado: {err}"
+    );
+}
+
+#[tokio::test]
+async fn test_create_post_empty_template_name_normalizes_to_null() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("tpl-vacio");
+    payload["template_name"] = json!("   ");
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let body: serde_json::Value = res.json();
+    let id = body["id"].as_str().unwrap();
+    assert!(
+        body.get("template_name").is_none() || body["template_name"].is_null(),
+        "espacios deben normalizarse a NULL: {body}"
+    );
+
+    let get = server.get(&format!("/api/admin/posts/{id}")).await;
+    let got: serde_json::Value = get.json();
+    assert!(
+        got.get("template_name").is_none() || got["template_name"].is_null(),
+        "get debe devolver None tras normalizar: {got}"
+    );
+}
+
+#[tokio::test]
+async fn test_update_post_empty_template_name_normalizes_to_null() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let mut payload = sample_post("tpl-vacio-upd");
+    payload["template_name"] = json!("detail.html");
+    let res = server.post("/api/admin/posts").json(&payload).await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let id = res.json::<serde_json::Value>()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut upd_payload = sample_post("tpl-vacio-upd");
+    upd_payload["template_name"] = json!("");
+    let upd = server
+        .put(&format!("/api/admin/posts/{id}"))
+        .json(&upd_payload)
+        .await;
+    assert_eq!(upd.status_code(), 200, "body: {}", upd.text());
+    let upd_body: serde_json::Value = upd.json();
+    assert!(
+        upd_body.get("template_name").is_none() || upd_body["template_name"].is_null(),
+        "cadena vacía debe normalizarse a NULL: {upd_body}"
+    );
+}
+
+#[tokio::test]
 async fn test_delete_post_respects_fk_tutorial_id_set_null() {
     let (mut server, _dir, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings).await;
@@ -377,4 +518,70 @@ async fn test_list_posts_pagination_anomalous_values_are_clamped() {
     assert_eq!(res_neg.status_code(), 200, "body: {}", res_neg.text());
     let body_neg: serde_json::Value = res_neg.json();
     assert_eq!(body_neg["items"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn test_update_rejects_invalid_template_name_and_does_not_persist() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let res = server
+        .post("/api/admin/posts")
+        .json(&sample_post("update-plantilla-mala"))
+        .await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let created_body: serde_json::Value = res.json();
+    let id = created_body["id"].as_str().unwrap().to_string();
+
+    let mut payload = sample_post("update-plantilla-mala");
+    payload["template_name"] = json!("no-existe.html");
+    let upd = server
+        .put(&format!("/api/admin/posts/{id}"))
+        .json(&payload)
+        .await;
+    assert_eq!(upd.status_code(), 400, "body: {}", upd.text());
+
+    let get = server.get(&format!("/api/admin/posts/{id}")).await;
+    let got: serde_json::Value = get.json();
+    assert!(
+        got.get("template_name").is_none() || got["template_name"].is_null(),
+        "no debió persistir template_name inválido: {got}"
+    );
+}
+
+#[tokio::test]
+async fn test_update_persists_and_clears_template_name() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    let res = server
+        .post("/api/admin/posts")
+        .json(&sample_post("update-plantilla-ok"))
+        .await;
+    assert_eq!(res.status_code(), 201, "body: {}", res.text());
+    let created_body: serde_json::Value = res.json();
+    let id = created_body["id"].as_str().unwrap().to_string();
+
+    let mut payload = sample_post("update-plantilla-ok");
+    payload["template_name"] = json!("podcast.html");
+    let upd = server
+        .put(&format!("/api/admin/posts/{id}"))
+        .json(&payload)
+        .await;
+    assert_eq!(upd.status_code(), 200, "body: {}", upd.text());
+    let upd_body: serde_json::Value = upd.json();
+    assert_eq!(upd_body["template_name"], "podcast.html");
+
+    let mut payload2 = sample_post("update-plantilla-ok");
+    payload2["template_name"] = serde_json::Value::Null;
+    let upd2 = server
+        .put(&format!("/api/admin/posts/{id}"))
+        .json(&payload2)
+        .await;
+    assert_eq!(upd2.status_code(), 200, "body: {}", upd2.text());
+    let cleared: serde_json::Value = upd2.json();
+    assert!(
+        cleared.get("template_name").is_none() || cleared["template_name"].is_null(),
+        "null debe limpiar template_name: {cleared}"
+    );
 }

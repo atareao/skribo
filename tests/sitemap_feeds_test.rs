@@ -83,6 +83,7 @@ fn mk_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
         og_image_id: None,
         robots_noindex: 0,
         focus_keyword: None,
+        template_name: None,
         podcast: None,
         software: None,
         term_slugs: Vec::new(),

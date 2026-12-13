@@ -37,6 +37,7 @@ fn new_post(slug: &str, title: &str, content_md: &str) -> NewPost {
         og_image_id: None,
         robots_noindex: 0,
         focus_keyword: None,
+        template_name: None,
         podcast: None,
         software: None,
         term_slugs: vec![],

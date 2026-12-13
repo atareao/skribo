@@ -37,6 +37,7 @@ export interface UsePostEditorStateResult {
   ogImageUrl: string | null;
   robotsNoindex: boolean;
   focusKeyword: string;
+  templateName: string | null;
   termInput: string;
   podcastAudioUrl: string;
   podcastAudioType: string;
@@ -74,6 +75,7 @@ export interface UsePostEditorStateResult {
   setOgImageUrl: React.Dispatch<React.SetStateAction<string | null>>;
   setRobotsNoindex: React.Dispatch<React.SetStateAction<boolean>>;
   setFocusKeyword: React.Dispatch<React.SetStateAction<string>>;
+  setTemplateName: React.Dispatch<React.SetStateAction<string | null>>;
   setTermInput: React.Dispatch<React.SetStateAction<string>>;
   setPodcastAudioUrl: React.Dispatch<React.SetStateAction<string>>;
   setPodcastAudioType: React.Dispatch<React.SetStateAction<string>>;
@@ -130,6 +132,7 @@ export default function usePostEditorState({
   const [ogImageUrl, setOgImageUrl] = useState<string | null>(null);
   const [robotsNoindex, setRobotsNoindex] = useState(false);
   const [focusKeyword, setFocusKeyword] = useState('');
+  const [templateName, setTemplateName] = useState<string | null>(null);
   const [termInput, setTermInput] = useState('');
 
   // Metadatos 1:1
@@ -175,6 +178,7 @@ export default function usePostEditorState({
       ogImageUrl,
       robotsNoindex,
       focusKeyword,
+      templateName,
       termInput,
       podcastAudioUrl,
       podcastAudioType,
@@ -196,7 +200,7 @@ export default function usePostEditorState({
     [
       slug, postType, title, summary, contentMd, postStatus, visibility, tutorialId,
       chapterOrder, featuredMediaId, featuredImageUrl, metaTitle, metaDescription, canonicalUrl,
-      ogTitle, ogDescription, ogImageId, ogImageUrl, robotsNoindex, focusKeyword, termInput, podcastAudioUrl,
+      ogTitle, ogDescription, ogImageId, ogImageUrl, robotsNoindex, focusKeyword, templateName, termInput, podcastAudioUrl,
       podcastAudioType, podcastDurationSeconds, podcastEpisodeNumber, podcastSeasonNumber,
       podcastEpisodeType, podcastExplicit, podcastGuid, softwareVersion, softwareLicense,
       softwareRepositoryUrl, softwareDownloadUrl, softwareChangelogMd, softwareRequirementsMd,
@@ -245,6 +249,7 @@ export default function usePostEditorState({
     setOgImageUrl(data.ogImageUrl);
     setRobotsNoindex(data.robotsNoindex);
     setFocusKeyword(data.focusKeyword);
+    setTemplateName(data.templateName);
     setTermInput(data.termInput);
     setPodcastAudioUrl(data.podcastAudioUrl);
     setPodcastAudioType(data.podcastAudioType);
@@ -268,7 +273,7 @@ export default function usePostEditorState({
     slug, postType, title, summary, contentMd, postStatus, visibility, tutorialId,
     chapterOrder, featuredMediaId, featuredImageUrl, metaTitle, metaDescription,
     canonicalUrl, ogTitle, ogDescription, ogImageId, ogImageUrl, robotsNoindex,
-    focusKeyword, termInput, podcastAudioUrl, podcastAudioType, podcastDurationSeconds,
+    focusKeyword, templateName, termInput, podcastAudioUrl, podcastAudioType, podcastDurationSeconds,
     podcastEpisodeNumber, podcastSeasonNumber, podcastEpisodeType, podcastExplicit,
     podcastGuid, softwareVersion, softwareLicense, softwareRepositoryUrl,
     softwareDownloadUrl, softwareChangelogMd, softwareRequirementsMd, softwarePlatform,
@@ -277,7 +282,7 @@ export default function usePostEditorState({
     setVisibility, setTutorialId, setChapterOrder, setFeaturedMediaId,
     setFeaturedImageUrl, setMetaTitle, setMetaDescription, setCanonicalUrl, setOgTitle,
     setOgDescription, setOgImageId, setOgImageUrl, setRobotsNoindex, setFocusKeyword,
-    setTermInput, setPodcastAudioUrl, setPodcastAudioType, setPodcastDurationSeconds,
+    setTemplateName, setTermInput, setPodcastAudioUrl, setPodcastAudioType, setPodcastDurationSeconds,
     setPodcastEpisodeNumber, setPodcastSeasonNumber, setPodcastEpisodeType,
     setPodcastExplicit, setPodcastGuid, setSoftwareVersion, setSoftwareLicense,
     setSoftwareRepositoryUrl, setSoftwareDownloadUrl, setSoftwareChangelogMd,
