@@ -15,6 +15,7 @@ import type { MenuProps } from 'antd';
 import {
   DashboardOutlined,
   FileTextOutlined,
+  LayoutOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -48,6 +49,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: '/admin/posts', label: 'Posts', icon: <FileTextOutlined /> },
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
   { key: '/admin/redirects', label: 'Redirecciones', icon: <SwapOutlined /> },
+  { key: '/admin/templates', label: 'Plantillas', icon: <LayoutOutlined /> },
   { key: '/admin/settings', label: 'Settings', icon: <SettingOutlined /> },
 ];
 

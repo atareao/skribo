@@ -20,6 +20,7 @@ use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
 use crate::public::sitemap::SitemapCache;
+use crate::public::templates::TemplateStore;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
 #[derive(RustEmbed)]
@@ -38,8 +39,8 @@ pub struct AppState {
     /// Se usa solo en el handler de setup; el resto de la app no lo toca.
     pub setup_lock: Arc<Mutex<()>>,
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
-    /// Motor MiniJinja público (autoescape HTML ON), construido una vez.
-    pub ui: Arc<minijinja::Environment<'static>>,
+    /// Motor MiniJinja público recargable en caliente (autoescape HTML ON).
+    pub templates: Arc<TemplateStore>,
     /// Caché RAM del sitemap (índice + hijos). `None` = sucio/no construido.
     /// Se sirve sin golpear BD cuando está poblada; se invalida en mutaciones de posts.
     pub sitemap_cache: Arc<tokio::sync::RwLock<Option<SitemapCache>>>,
@@ -47,15 +48,19 @@ pub struct AppState {
 
 impl AppState {
     /// Construye el estado compartido (reutilizable por `serve` y `mcp-stdio`).
-    pub fn new(db: Database, config: AppConfig, settings: SettingsStore) -> AppResult<Arc<Self>> {
-        let ui = Arc::new(crate::public::templates::build_environment()?);
+    pub async fn new(
+        db: Database,
+        config: AppConfig,
+        settings: SettingsStore,
+    ) -> AppResult<Arc<Self>> {
+        let templates = Arc::new(TemplateStore::new(&db).await?);
         Ok(Arc::new(Self {
             db,
             config,
             settings,
             setup_lock: Arc::new(Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-            ui,
+            templates,
             sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
         }))
     }
@@ -67,7 +72,7 @@ pub async fn create_router(
     config: AppConfig,
     settings: SettingsStore,
 ) -> AppResult<Router> {
-    let state = AppState::new(db, config, settings)?;
+    let state = AppState::new(db, config, settings).await?;
 
     // Rutas públicas (sin middleware de setup wizard/auth)
     let public_router =
@@ -457,13 +462,18 @@ mod tests {
             trust_proxy: false,
         };
         std::fs::create_dir_all(&config.media_dir).unwrap();
+        let templates = Arc::new(
+            crate::public::templates::TemplateStore::new(&db)
+                .await
+                .unwrap(),
+        );
         let state = Arc::new(AppState {
             db,
             config,
             settings,
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-            ui: Arc::new(crate::public::templates::build_environment().unwrap()),
+            templates,
             sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
         });
         (state, dir)

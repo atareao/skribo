@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod models;
+pub mod templates;
 
 #[allow(unused_imports)]
 pub use db::{
@@ -13,4 +14,9 @@ pub use db::{
 pub use models::{
     AdminPostResponse, NewPost, NewRedirect, PodcastMeta, Post, PostStatus, PostType, Redirect,
     SearchHit, SearchPostsQuery, SoftwareMeta, Visibility,
+};
+#[allow(unused_imports)]
+pub use templates::{
+    current_overrides, get_template_detail, list_templates, list_versions, publish_version,
+    version_source, TemplateDetail, TemplateSummary, TemplateVersion,
 };

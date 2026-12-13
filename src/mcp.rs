@@ -550,13 +550,18 @@ mod enabled {
                 trust_proxy: false,
             };
             std::fs::create_dir_all(&config.media_dir).unwrap();
+            let templates = Arc::new(
+                crate::public::templates::TemplateStore::new(&db)
+                    .await
+                    .unwrap(),
+            );
             let state = Arc::new(AppState {
                 db,
                 config,
                 settings,
                 setup_lock: Arc::new(tokio::sync::Mutex::new(())),
                 oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-                ui: Arc::new(crate::public::templates::build_environment().unwrap()),
+                templates,
                 sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
             });
             (state, dir)
