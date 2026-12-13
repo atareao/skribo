@@ -413,3 +413,424 @@ async fn test_preview_reflects_candidate_base_when_extending_template() {
         "debe renderizar contenido: {html}"
     );
 }
+
+// ── Plantillas ad-hoc (#73, custom-templates) ─────────────────────────────
+
+async fn create_custom(server: &TestServer, name: &str, source: &str) -> axum_test::TestResponse {
+    server
+        .post("/api/admin/templates")
+        .json(&serde_json::json!({ "name": name, "source": source }))
+        .await
+}
+
+#[tokio::test]
+async fn test_create_custom_template_appears_in_list_and_preview_works() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let created = create_custom(&server, "landing.html", "LANDING {{ site_name }}").await;
+    assert_eq!(created.status_code(), 201, "body: {}", created.text());
+    let cjson: serde_json::Value = created.json();
+    assert_eq!(cjson["template_name"], "landing.html");
+    assert_eq!(cjson["version"], 1);
+    assert_eq!(cjson["source"], "LANDING {{ site_name }}");
+
+    // Listado: la ad-hoc aparece marcada; las embebidas llevan is_default.
+    let list = server.get("/api/admin/templates").await;
+    list.assert_status_ok();
+    let ljson: serde_json::Value = list.json();
+    let items = ljson["items"].as_array().unwrap();
+    assert_eq!(items.len(), 11, "10 embebidas + 1 ad-hoc: {ljson}");
+    let landing = items
+        .iter()
+        .find(|i| i["name"] == "landing.html")
+        .expect("landing.html en listado");
+    assert_eq!(landing["is_custom"], true, "{landing}");
+    assert_eq!(landing["is_default"], false, "{landing}");
+    assert_eq!(landing["selectable"], true, "{landing}");
+    assert_eq!(landing["has_override"], true, "{landing}");
+    assert_eq!(landing["current_version"], 1, "{landing}");
+    let home = items.iter().find(|i| i["name"] == "home.html").unwrap();
+    assert_eq!(home["is_default"], true, "{home}");
+    assert_eq!(home["is_custom"], false, "{home}");
+    assert_eq!(home["selectable"], false, "{home}");
+    let detail = items.iter().find(|i| i["name"] == "detail.html").unwrap();
+    assert_eq!(detail["is_default"], true, "{detail}");
+    assert_eq!(detail["selectable"], true, "{detail}");
+
+    // Detalle de la ad-hoc.
+    let det = server.get("/api/admin/templates/landing.html").await;
+    det.assert_status_ok();
+    let djson: serde_json::Value = det.json();
+    assert_eq!(djson["name"], "landing.html");
+    assert_eq!(djson["source"], "LANDING {{ site_name }}");
+    assert_eq!(djson["original_source"], "");
+    assert_eq!(djson["is_default"], false);
+    assert_eq!(djson["is_custom"], true);
+    assert_eq!(djson["selectable"], true);
+    assert_eq!(djson["current_version"], 1);
+
+    // Preview funciona sin persistir.
+    let preview = server
+        .post("/api/admin/templates/landing.html/preview")
+        .json(&serde_json::json!({ "source": "PREV {{ site_name }}" }))
+        .await;
+    preview.assert_status_ok();
+    let pjson: serde_json::Value = preview.json();
+    assert!(pjson["html"].as_str().unwrap().contains("PREV"));
+
+    // PUT sobre la ad-hoc existente publica v2; historial y restore operan.
+    let put = server
+        .put("/api/admin/templates/landing.html")
+        .json(&serde_json::json!({ "source": "V2 {{ site_name }}" }))
+        .await;
+    put.assert_status_ok();
+    assert_eq!(put.json::<serde_json::Value>()["version"], 2);
+
+    let versions = server
+        .get("/api/admin/templates/landing.html/versions")
+        .await;
+    versions.assert_status_ok();
+    let vjson: serde_json::Value = versions.json();
+    assert_eq!(vjson["items"].as_array().unwrap().len(), 2);
+
+    let restored = server
+        .post("/api/admin/templates/landing.html/versions/1/restore")
+        .await;
+    restored.assert_status_ok();
+    let rjson: serde_json::Value = restored.json();
+    assert_eq!(rjson["version"], 3);
+    assert_eq!(rjson["source"], "LANDING {{ site_name }}");
+}
+
+#[tokio::test]
+async fn test_create_custom_template_invalid_name_is_400_and_not_persisted() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let too_long = format!("{}.html", "a".repeat(76)); // 81 chars > 80
+    for name in [
+        "../x.html",
+        "Landing.html",
+        "bad name.html",
+        " landing.html",
+        "landing.html ",
+        " landing.html ",
+        "-x.html",
+        "x-.html",
+        "x--y.html",
+        "x..html",
+        "noext",
+        "x.htm",
+        ".html",
+        too_long.as_str(),
+    ] {
+        let res = create_custom(&server, name, "OK {{ site_name }}").await;
+        assert_eq!(
+            res.status_code(),
+            400,
+            "nombre {name:?} debe ser 400: {}",
+            res.text()
+        );
+    }
+
+    // Nada quedó persistido: el listado sigue con las 10 embebidas.
+    let list = server.get("/api/admin/templates").await;
+    let ljson: serde_json::Value = list.json();
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 10);
+}
+
+#[tokio::test]
+async fn test_create_custom_template_duplicate_embedded_is_409() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = create_custom(&server, "home.html", "OK").await;
+    assert_eq!(res.status_code(), 409, "body: {}", res.text());
+    // home.html sigue siendo la embebida sin override.
+    let det = server.get("/api/admin/templates/home.html").await;
+    let djson: serde_json::Value = det.json();
+    assert!(djson["current_version"].is_null());
+    assert_eq!(djson["is_default"], true);
+}
+
+#[tokio::test]
+async fn test_create_custom_template_duplicate_custom_is_409() {
+    let (server, _dir, _db) = create_test_server().await;
+    create_custom(&server, "landing.html", "V1 {{ site_name }}")
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+    let dup = create_custom(&server, "landing.html", "V2 {{ site_name }}").await;
+    assert_eq!(dup.status_code(), 409, "body: {}", dup.text());
+    // La vigente sigue siendo v1.
+    let det = server.get("/api/admin/templates/landing.html").await;
+    let djson: serde_json::Value = det.json();
+    assert_eq!(djson["current_version"], 1);
+    assert_eq!(djson["source"], "V1 {{ site_name }}");
+}
+
+#[tokio::test]
+async fn test_create_custom_template_invalid_source_is_400_and_not_persisted() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = create_custom(&server, "broken.html", "{{ roto").await;
+    assert_eq!(res.status_code(), 400, "body: {}", res.text());
+    server
+        .get("/api/admin/templates/broken.html")
+        .await
+        .assert_status_not_found();
+    let list = server.get("/api/admin/templates").await;
+    let ljson: serde_json::Value = list.json();
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 10);
+}
+
+#[tokio::test]
+async fn test_delete_custom_template_removes_it_and_preview_404() {
+    let (server, _dir, db) = create_test_server().await;
+    create_custom(&server, "landing.html", "LANDING {{ site_name }}")
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+
+    let del = server.delete("/api/admin/templates/landing.html").await;
+    assert_eq!(del.status_code(), 200, "body: {}", del.text());
+
+    // Desaparece del listado, del detalle y del preview/PUT.
+    let list = server.get("/api/admin/templates").await;
+    let ljson: serde_json::Value = list.json();
+    let items = ljson["items"].as_array().unwrap();
+    assert_eq!(items.len(), 10);
+    assert!(!items.iter().any(|i| i["name"] == "landing.html"));
+
+    server
+        .get("/api/admin/templates/landing.html")
+        .await
+        .assert_status_not_found();
+    server
+        .post("/api/admin/templates/landing.html/preview")
+        .json(&serde_json::json!({ "source": "x" }))
+        .await
+        .assert_status_not_found();
+    server
+        .put("/api/admin/templates/landing.html")
+        .json(&serde_json::json!({ "source": "x" }))
+        .await
+        .assert_status_not_found();
+    // Segundo DELETE: ya no existe → 404.
+    server
+        .delete("/api/admin/templates/landing.html")
+        .await
+        .assert_status_not_found();
+
+    // BD limpia: no quedan versiones huérfanas de la ad-hoc borrada.
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM template_versions WHERE template_name = 'landing.html'",
+    )
+    .fetch_one(&db.read_pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        remaining, 0,
+        "template_versions debe quedar vacío tras DELETE"
+    );
+}
+
+#[tokio::test]
+async fn test_delete_embedded_template_is_403() {
+    let (server, _dir, _db) = create_test_server().await;
+    let del = server.delete("/api/admin/templates/detail.html").await;
+    assert_eq!(del.status_code(), 403, "body: {}", del.text());
+    server
+        .get("/api/admin/templates/detail.html")
+        .await
+        .assert_status_ok();
+}
+
+#[tokio::test]
+async fn test_reset_custom_template_is_400_and_intact() {
+    let (server, _dir, _db) = create_test_server().await;
+    create_custom(&server, "landing.html", "LANDING {{ site_name }}")
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+
+    let reset = server.post("/api/admin/templates/landing.html/reset").await;
+    assert_eq!(reset.status_code(), 400, "body: {}", reset.text());
+
+    let det = server.get("/api/admin/templates/landing.html").await;
+    let djson: serde_json::Value = det.json();
+    assert_eq!(djson["source"], "LANDING {{ site_name }}");
+    assert_eq!(djson["current_version"], 1);
+}
+
+#[tokio::test]
+async fn test_post_can_use_custom_template_and_falls_back_after_delete() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    create_custom(&server, "landing.html", "LANDING_CUSTOM {{ post.title }}")
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+
+    // Un page publicado con template_name ad-hoc se crea vía API admin.
+    let created = server
+        .post("/api/admin/posts")
+        .json(&serde_json::json!({
+            "slug": "mi-landing",
+            "post_type": "page",
+            "title": "Mi Landing",
+            "summary": "Resumen",
+            "content_md": "# Hola\n\nTexto",
+            "status": "published",
+            "visibility": "public",
+            "template_name": "landing.html"
+        }))
+        .await;
+    assert_eq!(created.status_code(), 201, "body: {}", created.text());
+    let cjson: serde_json::Value = created.json();
+    assert_eq!(cjson["template_name"], "landing.html");
+
+    // El render público usa la ad-hoc.
+    let page = server.get("/page/mi-landing/").await;
+    page.assert_status_ok();
+    let html = page.text();
+    assert!(html.contains("LANDING_CUSTOM Mi Landing"), "{html}");
+
+    // Al borrar la ad-hoc, el render cae a detail.html (fallback existente).
+    server
+        .delete("/api/admin/templates/landing.html")
+        .await
+        .assert_status_ok();
+    let page2 = server.get("/page/mi-landing/").await;
+    page2.assert_status_ok();
+    let html2 = page2.text();
+    assert!(!html2.contains("LANDING_CUSTOM"), "{html2}");
+    assert!(html2.contains("Mi Landing"), "{html2}");
+}
+
+#[tokio::test]
+async fn test_post_with_non_selectable_or_unknown_template_is_rejected() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    // home.html es embebida pero NO de detalle: 400.
+    let res = server
+        .post("/api/admin/posts")
+        .json(&serde_json::json!({
+            "slug": "bad-tpl-home",
+            "post_type": "page",
+            "title": "X",
+            "content_md": "# X",
+            "status": "draft",
+            "visibility": "public",
+            "template_name": "home.html"
+        }))
+        .await;
+    assert_eq!(res.status_code(), 400, "body: {}", res.text());
+
+    // Nombre inexistente (ni embebido de detalle ni ad-hoc): 400.
+    let res2 = server
+        .post("/api/admin/posts")
+        .json(&serde_json::json!({
+            "slug": "bad-tpl-ghost",
+            "post_type": "post",
+            "title": "X",
+            "content_md": "# X",
+            "status": "draft",
+            "visibility": "public",
+            "template_name": "ghost.html"
+        }))
+        .await;
+    assert_eq!(res2.status_code(), 400, "body: {}", res2.text());
+}
+
+// ── Regresiones del code-review (fixpoint, carrera dup, espacios) ─────────
+
+/// Una ad-hoc que extiende otra ad-hoc posterior en orden alfabético
+/// (`landing.html` < `layout.html`) debe persistir Y quedar activa:
+/// el entorno efectivo se construye en fixpoint multipasada. Antes la
+/// pasada única descartaba la dependiente en reload y el POST devolvía
+/// 409 tras persistir (divergencia BD/runtime).
+#[tokio::test]
+async fn test_create_custom_template_extending_later_custom_is_active() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let layout = create_custom(
+        &server,
+        "layout.html",
+        "LAYOUT[{% block content %}{% endblock %}]",
+    )
+    .await;
+    assert_eq!(layout.status_code(), 201, "body: {}", layout.text());
+
+    let landing = create_custom(
+        &server,
+        "landing.html",
+        "{% extends \"layout.html\" %}{% block content %}LANDING {{ post.title }}{% endblock %}",
+    )
+    .await;
+    assert_eq!(landing.status_code(), 201, "body: {}", landing.text());
+
+    // Ambas activas en el listado/detalle.
+    let list = server.get("/api/admin/templates").await;
+    list.assert_status_ok();
+    let ljson: serde_json::Value = list.json();
+    let items = ljson["items"].as_array().unwrap();
+    assert_eq!(items.len(), 12, "10 embebidas + layout + landing: {ljson}");
+    assert!(items.iter().any(|i| i["name"] == "layout.html"));
+    assert!(items.iter().any(|i| i["name"] == "landing.html"));
+
+    // Render público con ambas: la página usa landing.html que extiende
+    // layout.html; si alguna quedó fuera del entorno, fallaría a detail.html.
+    let created = server
+        .post("/api/admin/posts")
+        .json(&serde_json::json!({
+            "slug": "landing-layout",
+            "post_type": "page",
+            "title": "Mi Landing Layout",
+            "summary": "Resumen",
+            "content_md": "# Hola\n\nTexto",
+            "status": "published",
+            "visibility": "public",
+            "template_name": "landing.html"
+        }))
+        .await;
+    assert_eq!(created.status_code(), 201, "body: {}", created.text());
+
+    let page = server.get("/page/landing-layout/").await;
+    page.assert_status_ok();
+    let html = page.text();
+    assert!(html.contains("LAYOUT["), "layout activo: {html}");
+    assert!(
+        html.contains("LANDING Mi Landing Layout"),
+        "landing activo: {html}"
+    );
+}
+
+/// Duplicado con source inválida: el 409 manda sobre el 400 de validación
+/// (re-chequeo dentro del lock, antes de validate_candidate).
+#[tokio::test]
+async fn test_create_custom_duplicate_with_invalid_source_is_409_not_400() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    create_custom(&server, "landing.html", "V1 {{ site_name }}")
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+
+    let dup = create_custom(&server, "landing.html", "{{ roto").await;
+    assert_eq!(dup.status_code(), 409, "body: {}", dup.text());
+
+    // La vigente sigue siendo v1 sin tocar.
+    let det = server.get("/api/admin/templates/landing.html").await;
+    let djson: serde_json::Value = det.json();
+    assert_eq!(djson["current_version"], 1);
+    assert_eq!(djson["source"], "V1 {{ site_name }}");
+}
+
+/// Carrera de duplicado simulada con join!: dos creates concurrentes del
+/// mismo nombre (sources válidas) → exactamente un 201 y un 409.
+#[tokio::test]
+async fn test_create_custom_concurrent_same_name_one_201_one_409() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let (a, b) = tokio::join!(
+        create_custom(&server, "carrera.html", "A {{ site_name }}"),
+        create_custom(&server, "carrera.html", "B {{ site_name }}"),
+    );
+    let codes = [a.status_code().as_u16(), b.status_code().as_u16()];
+    assert!(
+        codes.contains(&201) && codes.contains(&409),
+        "esperado un 201 y un 409, fueron: {codes:?}"
+    );
+}

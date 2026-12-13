@@ -8,15 +8,19 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   message,
   theme,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import PageHeader from '../components/PageHeader.tsx';
 import FormField from '../components/FormField.tsx';
 import {
+  createTemplate,
+  deleteTemplate,
   getTemplate,
   listTemplates,
   listTemplateVersions,
@@ -59,6 +63,9 @@ function formatDate(value: string | null): string {
   return value ?? '—';
 }
 
+const TEMPLATE_NAME_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*\.html$/;
+const STARTER_SOURCE = '{% extends "base.html" %}\n\n{% block content %}\n{% endblock %}\n';
+
 export default function Templates() {
   const { token } = theme.useToken();
   const [items, setItems] = useState<TemplateSummary[]>([]);
@@ -80,6 +87,13 @@ export default function Templates() {
   const [saving, setSaving] = useState(false);
   const [busyVersion, setBusyVersion] = useState<number | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newSource, setNewSource] = useState(STARTER_SOURCE);
+  const [newNameError, setNewNameError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deletingName, setDeletingName] = useState<string | null>(null);
 
   const isDirty = detail !== null && source !== loadedSource;
 
@@ -153,6 +167,9 @@ export default function Templates() {
   const refreshList = useCallback(async () => {
     try {
       setItems(await listTemplates());
+      // Un refresco con éxito limpia el error de lista previo (p. ej. un
+      // borrado fallido ya superado por una acción posterior con éxito).
+      setListError(null);
     } catch {
       // La lista ya cargó una vez; un refresco fallido no debe tumbar el editor.
     }
@@ -361,18 +378,88 @@ export default function Templates() {
     }
   }, [detail, detailLoading, loadDetail, refreshList]);
 
+
+  const handleCreate = useCallback(async () => {
+    const name = newName.trim();
+    if (!TEMPLATE_NAME_PATTERN.test(name) || name.length > 80) {
+      setNewNameError('Nombre no válido: usa minúsculas, dígitos, guiones o guiones bajos y termina en .html.');
+      return;
+    }
+    setCreating(true);
+    setNewNameError(null);
+    setCreateError(null);
+    try {
+      // El POST devuelve una TemplateVersion sin `name`: no dependemos de
+      // su cuerpo; usamos el nombre ya validado/enviado en la petición.
+      await createTemplate({
+        name,
+        source: newSource,
+      });
+      void message.success('Plantilla creada');
+      setCreateOpen(false);
+      setNewName('');
+      setNewSource(STARTER_SOURCE);
+      await refreshList();
+      // Carga la plantilla creada en el editor (recarga el detalle para
+      // tener el source persistido tal cual).
+      if (!isDirtyRef.current) {
+        await loadDetail(name);
+      }
+    } catch (err) {
+      setCreateError(errorMessage(err, 'Error al crear la plantilla'));
+    } finally {
+      setCreating(false);
+    }
+  }, [loadDetail, newName, newSource, refreshList]);
+
+  const handleDelete = useCallback(
+    async (name: string) => {
+      setDeletingName(name);
+      try {
+        await deleteTemplate(name);
+        setListError(null);
+        void message.success('Plantilla borrada');
+        if (loadedNameRef.current === name) {
+          detailRequestRef.current += 1;
+          loadedNameRef.current = null;
+          sourceRef.current = '';
+          loadedSourceRef.current = '';
+          isDirtyRef.current = false;
+          setDetail(null);
+          setSource('');
+          setLoadedSource('');
+          setVersions([]);
+          setPreviewHtml(null);
+          setPreviewError(null);
+          setSaveError(null);
+          setDetailError(null);
+        }
+        await refreshList();
+      } catch (err) {
+        setListError(errorMessage(err, 'Error al borrar la plantilla'));
+      } finally {
+        setDeletingName(null);
+      }
+    },
+    [refreshList],
+  );
+
   const columns: ColumnsType<TemplateSummary> = useMemo(
     () => [
       { title: 'Nombre', dataIndex: 'name', key: 'name' },
       {
         title: 'Estado',
         key: 'status',
-        render: (_value: unknown, record: TemplateSummary) =>
-          record.modified ? (
-            <Tag color="blue">Modificada</Tag>
-          ) : (
-            <Tag>Original</Tag>
-          ),
+        render: (_value: unknown, record: TemplateSummary) => (
+          <Space size="small" wrap>
+            {record.is_custom ? <Tag color="purple">Ad-hoc</Tag> : <Tag>Default</Tag>}
+            {record.modified ? (
+              <Tag color="blue">Modificada</Tag>
+            ) : record.is_custom ? null : (
+              <Tag>Original</Tag>
+            )}
+          </Space>
+        ),
       },
       {
         title: 'Versión',
@@ -390,17 +477,51 @@ export default function Templates() {
         title: 'Acciones',
         key: 'actions',
         render: (_value: unknown, record: TemplateSummary) => (
-          <Button
-            size="small"
-            aria-label={`Editar ${record.name}`}
-            onClick={() => requestSelectTemplate(record.name)}
-          >
-            Editar
-          </Button>
+          <Space size="small" wrap>
+            <Button
+              size="small"
+              aria-label={`Editar ${record.name}`}
+              onClick={() => requestSelectTemplate(record.name)}
+            >
+              Editar
+            </Button>
+            {record.is_default ? (
+              <Tooltip title="Plantilla por defecto">
+                <span>
+                  <Button
+                    size="small"
+                    danger
+                    disabled
+                    aria-label={`Borrar ${record.name}`}
+                  >
+                    Borrar
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Popconfirm
+                title={`¿Borrar ${record.name}?`}
+                description="Se eliminará la plantilla. Los contenidos que la usen volverán a la plantilla por defecto."
+                okText="Sí, borrar"
+                cancelText="Cancelar"
+                okButtonProps={{ danger: true, loading: deletingName === record.name }}
+                onConfirm={() => handleDelete(record.name)}
+              >
+                <Button
+                  size="small"
+                  danger
+                  aria-label={`Borrar ${record.name}`}
+                  loading={deletingName === record.name}
+                >
+                  Borrar
+                </Button>
+              </Popconfirm>
+            )}
+          </Space>
         ),
       },
     ],
-    [requestSelectTemplate],
+    [handleDelete, requestSelectTemplate, deletingName],
   );
 
   const slugId = 'template-preview-slug';
@@ -410,6 +531,22 @@ export default function Templates() {
       <PageHeader
         title="Plantillas"
         description="Edita las plantillas públicas del sitio. Los cambios se guardan como una nueva versión y el original embebido queda siempre disponible."
+        extra={
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            aria-label="Nueva"
+            onClick={() => {
+              setNewName('');
+              setNewSource(STARTER_SOURCE);
+              setNewNameError(null);
+              setCreateError(null);
+              setCreateOpen(true);
+            }}
+          >
+            Nueva
+          </Button>
+        }
       />
 
       {listError ? (
@@ -436,7 +573,12 @@ export default function Templates() {
         <div style={{ marginTop: token.marginLG }}>
           <Space align="center" wrap style={{ marginBottom: token.margin }}>
             <strong>{detail.name}</strong>
-            {detail.modified ? <Tag color="blue">Modificada</Tag> : <Tag>Original</Tag>}
+            {detail.is_custom ? <Tag color="purple">Ad-hoc</Tag> : <Tag>Default</Tag>}
+            {detail.modified ? (
+              <Tag color="blue">Modificada</Tag>
+            ) : detail.is_custom ? null : (
+              <Tag>Original</Tag>
+            )}
             <span style={{ color: token.colorTextSecondary }}>
               Versión {formatVersion(detail.version)} · Actualizada {formatDate(detail.updated_at)}
             </span>
@@ -533,18 +675,28 @@ export default function Templates() {
             <Button loading={previewing} disabled={detailLoading} onClick={() => void handlePreview()}>
               Vista previa
             </Button>
-            <Popconfirm
-              title="¿Restablecer al original embebido?"
-              description="Se publicará una nueva versión con el source embebido actual. El historial se conserva."
-              okText="Sí, restablecer"
-              cancelText="Cancelar"
-              okButtonProps={{ danger: true, loading: resetting }}
-              onConfirm={() => handleReset()}
-            >
-              <Button danger loading={resetting} disabled={detailLoading}>
-                Restablecer original
-              </Button>
-            </Popconfirm>
+            {detail.is_custom ? (
+              <Tooltip title="Plantilla ad-hoc: sin original embebido para restablecer">
+                <span>
+                  <Button danger disabled>
+                    Restablecer original
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Popconfirm
+                title="¿Restablecer al original embebido?"
+                description="Se publicará una nueva versión con el source embebido actual. El historial se conserva."
+                okText="Sí, restablecer"
+                cancelText="Cancelar"
+                okButtonProps={{ danger: true, loading: resetting }}
+                onConfirm={() => handleReset()}
+              >
+                <Button danger loading={resetting} disabled={detailLoading}>
+                  Restablecer original
+                </Button>
+              </Popconfirm>
+            )}
           </Space>
 
           {previewError ? (
@@ -620,6 +772,7 @@ export default function Templates() {
             )}
           </div>
 
+          {!detail.is_custom ? (
           <div style={{ marginTop: token.marginLG }}>
             <FormField label="Original embebido" htmlFor="template-embedded-source">
               <Input.TextArea
@@ -633,8 +786,73 @@ export default function Templates() {
               />
             </FormField>
           </div>
+          ) : null}
         </div>
       ) : null}
+
+      <Modal
+        title="Nueva plantilla"
+        open={createOpen}
+        okText="Crear"
+        cancelText="Cancelar"
+        confirmLoading={creating}
+        onOk={() => void handleCreate()}
+        onCancel={() => {
+          setCreateOpen(false);
+          setNewNameError(null);
+          setCreateError(null);
+        }}
+      >
+        <FormField
+          label="Nombre"
+          htmlFor="new-template-name"
+          extra={
+            <span style={{ color: token.colorTextSecondary }}>
+              Minúsculas, dígitos, guiones o guiones bajos; termina en .html (p. ej. landing.html).
+            </span>
+          }
+        >
+          <Input
+            id="new-template-name"
+            aria-label="Nombre"
+            placeholder="landing.html"
+            value={newName}
+            status={newNameError ? 'error' : undefined}
+            onChange={(e) => {
+              setNewName(e.target.value);
+              if (newNameError) setNewNameError(null);
+            }}
+          />
+        </FormField>
+        {newNameError ? (
+          <Alert
+            type="error"
+            title={newNameError}
+            showIcon
+            role="alert"
+            style={{ marginBottom: token.margin }}
+          />
+        ) : null}
+        {createError ? (
+          <Alert
+            type="error"
+            title={createError}
+            showIcon
+            role="alert"
+            style={{ marginBottom: token.margin }}
+          />
+        ) : null}
+        <FormField label="Código fuente inicial" htmlFor="new-template-source">
+          <Input.TextArea
+            id="new-template-source"
+            aria-label="Código fuente inicial"
+            value={newSource}
+            rows={8}
+            style={{ fontFamily: token.fontFamilyCode }}
+            onChange={(e) => setNewSource(e.target.value)}
+          />
+        </FormField>
+      </Modal>
 
       <Modal
         title="Cambios sin guardar"

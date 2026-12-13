@@ -69,8 +69,39 @@ pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] = &[
 ];
 
 /// ¿Es `name` una plantilla de detalle seleccionable como `template_name`?
+/// Solo comprueba el subconjunto embebido; para el criterio completo
+/// (subconjunto ∪ ad-hoc existente) véase [`TemplateStore::is_selectable`].
 pub fn is_selectable_template(name: &str) -> bool {
     SELECTABLE_DETAIL_TEMPLATES.contains(&name)
+}
+
+/// ¿Es `name` un nombre válido para una plantilla ad-hoc nueva?
+/// Patrón `^[a-z0-9]+(?:[-_][a-z0-9]+)*\.html$`, máx. 80 caracteres,
+/// sin separadores de ruta ni `..` (implementado a mano, sin regex).
+pub fn is_valid_custom_template_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 80 {
+        return false;
+    }
+    let Some(stem) = name.strip_suffix(".html") else {
+        return false;
+    };
+    if stem.is_empty() {
+        return false;
+    }
+    let mut segment_len = 0usize;
+    for ch in stem.chars() {
+        if ch == '-' || ch == '_' {
+            if segment_len == 0 {
+                return false;
+            }
+            segment_len = 0;
+        } else if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            segment_len += 1;
+        } else {
+            return false;
+        }
+    }
+    segment_len > 0
 }
 
 /// Source embebido actual de una plantilla (el «original» inmutable).
@@ -106,30 +137,65 @@ fn build_env_from_sources(
 }
 
 /// Overrides que realmente compilan sobre la base embebida, de forma
-/// incremental: cada override se prueba con los ya aceptados; el que
-/// rompe el entorno candidato se descarta (fallback embebido).
+/// incremental y en fixpoint multipasada: cada override se prueba con los
+/// ya aceptados; si depende de otro override que aparece después en orden
+/// alfabético (p. ej. `landing.html` extiende `layout.html`), se reintenta
+/// en pasadas sucesivas hasta que no haya progreso. Los que siguen sin
+/// compilar en el punto fijo se descartan con warn (fallback embebido para
+/// las embebidas; fuera del entorno para las ad-hoc). Se aceptan overrides
+/// de embebidas y de ad-hoc con nombre válido; cualquier otro nombre
+/// presente en BD se ignora.
 fn effective_sources(overrides: &[(String, String)]) -> HashMap<String, String> {
-    let mut accepted: HashMap<String, String> = HashMap::new();
-    let mut ordered: Vec<&(String, String)> = overrides
+    let mut pending: Vec<(String, String)> = overrides
         .iter()
-        .filter(|(name, _)| is_allowlisted(name))
+        .filter(|(name, _)| is_allowlisted(name) || is_valid_custom_template_name(name))
+        .cloned()
         .collect();
-    ordered.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, source) in ordered {
+    pending.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut accepted: HashMap<String, String> = HashMap::new();
+    loop {
+        let mut progress = false;
+        let mut next_pending: Vec<(String, String)> = Vec::new();
+        for (name, source) in pending {
+            if accepted.contains_key(&name) {
+                continue;
+            }
+            let mut candidate = embedded_sources();
+            for (n, s) in &accepted {
+                candidate.insert(n.clone(), s.clone());
+            }
+            candidate.insert(name.clone(), source.clone());
+            match build_env_from_sources(&candidate) {
+                Ok(_) => {
+                    accepted.insert(name.clone(), source.clone());
+                    progress = true;
+                }
+                Err(_) => {
+                    // Puede fallar por dependencia aún no aceptada: reintentar
+                    // en la siguiente pasada (se avisará solo si queda al final).
+                    next_pending.push((name, source));
+                }
+            }
+        }
+        pending = next_pending;
+        if !progress || pending.is_empty() {
+            break;
+        }
+    }
+
+    // Lo que no entró en el punto fijo es realmente inválido/corrupto.
+    for (name, source) in &pending {
         let mut candidate = embedded_sources();
         for (n, s) in &accepted {
             candidate.insert(n.clone(), s.clone());
         }
         candidate.insert(name.clone(), source.clone());
-        match build_env_from_sources(&candidate) {
-            Ok(_) => {
-                accepted.insert(name.clone(), source.clone());
-            }
-            Err(e) => {
-                warn!(template = %name, error = %e, "override de plantilla inválido en BD; se usa el embebido");
-            }
+        if let Err(e) = build_env_from_sources(&candidate) {
+            warn!(template = %name, error = %e, "plantilla de BD inválida; se descarta del entorno (fallback embebido si aplica)");
         }
     }
+
     accepted
 }
 
@@ -239,6 +305,16 @@ impl TemplateStore {
     /// candidatos y preview con el criterio estricto de `validate_candidate`).
     pub async fn current_overrides(&self) -> AppResult<Vec<(String, String)>> {
         crate::content::templates::current_overrides(&self.read_pool).await
+    }
+
+    /// ¿Es `name` seleccionable como `template_name` de un post?
+    /// Criterio completo (#73): subconjunto embebido de detalle
+    /// ([`is_selectable_template`]) ∪ ad-hoc existente en BD.
+    pub async fn is_selectable(&self, name: &str) -> AppResult<bool> {
+        if is_selectable_template(name) {
+            return Ok(true);
+        }
+        crate::content::templates::exists_custom_template(&self.read_pool, name).await
     }
 
     /// Lock que serializa validate+publish+reload de una mutación.
@@ -427,5 +503,141 @@ mod tests {
         )
         .unwrap();
         assert!(html.contains("No hay publicaciones todavía."), "{html}");
+    }
+
+    #[test]
+    fn custom_template_name_validation_matches_spec_regex() {
+        for valid in [
+            "landing.html",
+            "a.html",
+            "mi-landing_2.html",
+            "post2026.html",
+            "a-b_c-d.html",
+        ] {
+            assert!(is_valid_custom_template_name(valid), "{valid}");
+        }
+        // Frontera de longitud: 80 chars exactos vale, 81 no.
+        let at_max = format!("{}.html", "a".repeat(75));
+        assert_eq!(at_max.len(), 80);
+        assert!(is_valid_custom_template_name(&at_max));
+        let over_max = format!("{}.html", "a".repeat(76));
+        assert_eq!(over_max.len(), 81);
+        assert!(!is_valid_custom_template_name(&over_max));
+
+        for invalid in [
+            "../x.html",
+            "Landing.html",
+            "LANDING.HTML",
+            "bad name.html",
+            "-x.html",
+            "x-.html",
+            "x--y.html",
+            "x__y.html",
+            "x..html",
+            "noext",
+            "x.htm",
+            ".html",
+            "",
+            "a/b.html",
+            "a\\b.html",
+            "ñandú.html",
+        ] {
+            assert!(!is_valid_custom_template_name(invalid), "{invalid:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn valid_custom_template_loads_without_restart() {
+        let (db, _dir) = migrated_db().await;
+        let store = TemplateStore::new(&db).await.unwrap();
+
+        let version_id = sqlx::query(
+            "INSERT INTO template_versions (template_name, version, source) \
+             VALUES ('landing.html', 1, 'LANDING {{ site_name }}')",
+        )
+        .execute(&db.write_pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+        sqlx::query("INSERT INTO templates (name, current_version_id) VALUES ('landing.html', ?)")
+            .bind(version_id)
+            .execute(&db.write_pool)
+            .await
+            .unwrap();
+        store.reload().await.unwrap();
+
+        let env = store.get();
+        let html = render_template(
+            &env,
+            "landing.html",
+            &serde_json::json!({ "site_name": "MiSitio" }),
+        )
+        .unwrap();
+        assert!(html.contains("LANDING MiSitio"), "{html}");
+        assert!(store.is_selectable("landing.html").await.unwrap());
+        assert!(store.is_selectable("detail.html").await.unwrap());
+        assert!(!store.is_selectable("home.html").await.unwrap());
+        assert!(!store.is_selectable("ghost.html").await.unwrap());
+        assert!(
+            crate::content::templates::exists_custom_template(&db.read_pool, "landing.html")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !crate::content::templates::exists_custom_template(&db.read_pool, "ghost.html")
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn corrupt_custom_template_is_discarded_without_startup_error() {
+        let (db, _dir) = migrated_db().await;
+        let version_id = sqlx::query(
+            "INSERT INTO template_versions (template_name, version, source) \
+             VALUES ('rotten.html', 1, '{{')",
+        )
+        .execute(&db.write_pool)
+        .await
+        .unwrap()
+        .last_insert_rowid();
+        sqlx::query("INSERT INTO templates (name, current_version_id) VALUES ('rotten.html', ?)")
+            .bind(version_id)
+            .execute(&db.write_pool)
+            .await
+            .unwrap();
+
+        // El arranque NO debe fallar y la corrupta queda fuera del entorno.
+        let store = TemplateStore::new(&db).await.unwrap();
+        let env = store.get();
+        assert!(env.get_template("rotten.html").is_err());
+        assert!(env.get_template("home.html").is_ok());
+    }
+
+    #[test]
+    fn effective_sources_fixpoints_dependent_templates() {
+        // `landing.html` extiende `layout.html` pero va antes en orden
+        // alfabético: el fixpoint multipasada lo acepta igual que si fueran
+        // en el otro orden. La corrupta sigue fuera (warn en el punto fijo).
+        let overrides = vec![
+            (
+                "landing.html".to_string(),
+                "{% extends \"layout.html\" %}{% block content %}L{% endblock %}".to_string(),
+            ),
+            (
+                "layout.html".to_string(),
+                "LAYOUT[{% block content %}{% endblock %}]".to_string(),
+            ),
+            ("rotten.html".to_string(), "{{".to_string()),
+        ];
+        let accepted = effective_sources(&overrides);
+        assert!(accepted.contains_key("layout.html"), "{accepted:?}");
+        assert!(accepted.contains_key("landing.html"), "{accepted:?}");
+        assert!(!accepted.contains_key("rotten.html"), "{accepted:?}");
+
+        // Y el entorno construido con ambas renderiza la cadena completa.
+        let env = build_effective_environment(&overrides).expect("env");
+        let html = render_template(&env, "landing.html", &serde_json::json!({})).unwrap();
+        assert!(html.contains("LAYOUT[L"), "{html}");
     }
 }
