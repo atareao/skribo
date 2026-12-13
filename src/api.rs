@@ -23,6 +23,7 @@ pub mod auth;
 pub mod media;
 pub mod posts;
 pub mod redirects;
+pub mod templates;
 
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
@@ -1271,6 +1272,27 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             get(crate::api::media::list_media)
                 .post(crate::api::media::upload_media)
                 .layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route("/templates", get(crate::api::templates::list_templates))
+        .route(
+            "/templates/{name}",
+            get(crate::api::templates::get_template).put(crate::api::templates::put_template),
+        )
+        .route(
+            "/templates/{name}/preview",
+            post(crate::api::templates::preview_template),
+        )
+        .route(
+            "/templates/{name}/versions",
+            get(crate::api::templates::list_versions),
+        )
+        .route(
+            "/templates/{name}/versions/{version}/restore",
+            post(crate::api::templates::restore_version),
+        )
+        .route(
+            "/templates/{name}/reset",
+            post(crate::api::templates::reset_template),
         )
         .route(
             "/media/{id}",

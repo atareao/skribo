@@ -169,7 +169,7 @@ fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
         "json_ld": "",
         "robots_noindex": false,
     });
-    match render_template(&state.ui, "404.html", &ctx) {
+    match render_template(&state.templates.get(), "404.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::NOT_FOUND),
         Err(_) => html_response(
             "<!DOCTYPE html><html lang=\"es\"><head><title>404</title></head><body><h1>404 — Página no encontrada</h1></body></html>".to_string(),
@@ -254,7 +254,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
         "next_url": if has_next { format!("/?page={}", page + 1) } else { String::new() },
     });
 
-    match render_template(&state.ui, "home.html", &ctx) {
+    match render_template(&state.templates.get(), "home.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, "/", &e),
     }
@@ -364,7 +364,7 @@ async fn render_post_detail(
         "software": software,
     });
 
-    match render_template(&state.ui, template, &ctx) {
+    match render_template(&state.templates.get(), template, &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, path, &e),
     }
@@ -515,7 +515,7 @@ pub async fn software_detail(
         "software": software_json,
         "podcast": Value::Null,
     });
-    match render_template(&state.ui, "software.html", &ctx) {
+    match render_template(&state.templates.get(), "software.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, &path, &e),
     }
@@ -599,7 +599,7 @@ pub async fn tutorial_index(
         },
         "chapters": chapter_cards,
     });
-    match render_template(&state.ui, "tutorial.html", &ctx) {
+    match render_template(&state.templates.get(), "tutorial.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, &path, &e),
     }
@@ -687,7 +687,7 @@ pub async fn chapter_detail(
         },
         "tutorial": {"title": tutorial.title, "slug": tutorial.slug},
     });
-    match render_template(&state.ui, "chapter.html", &ctx) {
+    match render_template(&state.templates.get(), "chapter.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, &path, &e),
     }
@@ -745,7 +745,7 @@ async fn taxonomy_response(
         "page": page,
         "total_pages": total_pages,
     });
-    match render_template(&state.ui, "taxonomy.html", &ctx) {
+    match render_template(&state.templates.get(), "taxonomy.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, &path, &e),
     }
@@ -805,7 +805,7 @@ pub async fn search_page(
             "query": "",
             "results": [],
         });
-        return match render_template(&state.ui, "search.html", &ctx) {
+        return match render_template(&state.templates.get(), "search.html", &ctx) {
             Ok(body) => html_response(body, StatusCode::OK),
             Err(e) => error_response(&state, "/search/", &e),
         };
@@ -852,7 +852,7 @@ pub async fn search_page(
         "query": query,
         "results": visible,
     });
-    match render_template(&state.ui, "search.html", &ctx) {
+    match render_template(&state.templates.get(), "search.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, "/search/", &e),
     }

@@ -43,6 +43,13 @@ export const routes: RouteObject[] = [
           return { Component: mod.default };
         },
       },
+      {
+        path: 'templates',
+        lazy: async () => {
+          const mod = await import('./pages/Templates.tsx');
+          return { Component: mod.default };
+        },
+      },
     ],
   },
   { path: '*', element: <Navigate to="/admin" replace /> },

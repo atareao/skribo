@@ -171,7 +171,7 @@ async fn build_app_state(config: AppConfig) -> Result<std::sync::Arc<crate::web:
     let db = Database::new(&config.database_path).await?;
     db.migrate().await?;
     let settings = SettingsStore::new(&db).await?;
-    Ok(crate::web::AppState::new(db, config, settings)?)
+    Ok(crate::web::AppState::new(db, config, settings).await?)
 }
 
 async fn run_other(command: Commands, config: AppConfig) -> Result<()> {
