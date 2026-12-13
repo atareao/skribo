@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
@@ -26,8 +27,27 @@ export interface ThemeProviderProps {
   children: ReactNode;
 }
 
+/**
+ * Fondo del `body` por modo: `colorBgLayout` de Ant Design
+ * (oscuro `#000000`, claro `#f5f5f5`). Sin esto, el margen por defecto
+ * del navegador (8px) se ve como un marco blanco alrededor de la app
+ * en modo oscuro.
+ */
+const BODY_BACKGROUND: Record<ThemeMode, string> = {
+  light: '#f5f5f5',
+  dark: '#000000',
+};
+
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const [mode, setMode] = useState<ThemeMode>(resolveInitialMode);
+
+  useEffect(() => {
+    const { body } = document;
+    body.style.margin = '0';
+    body.style.background = BODY_BACKGROUND[mode];
+    body.style.minHeight = '100vh';
+    body.style.colorScheme = mode;
+  }, [mode]);
 
   const toggle = useCallback(() => {
     const next: ThemeMode = mode === 'light' ? 'dark' : 'light';

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 import { createAppRouter } from './router.tsx';
 import { ThemeProvider } from './theme/ThemeContext.tsx';
+import './index.css';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
