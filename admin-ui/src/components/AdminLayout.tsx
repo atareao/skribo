@@ -21,6 +21,7 @@ import {
   PictureOutlined,
   SettingOutlined,
   SunOutlined,
+  SwapOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -41,6 +42,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
   { key: '/admin/posts', label: 'Posts', icon: <FileTextOutlined /> },
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
+  { key: '/admin/redirects', label: 'Redirecciones', icon: <SwapOutlined /> },
   { key: '/admin/settings', label: 'Settings', icon: <SettingOutlined /> },
 ];
 
