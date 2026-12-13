@@ -302,3 +302,27 @@ pub struct SearchHit {
     pub post: Post,
     pub rank: f64,
 }
+
+/// Redirect almacenado en BD.
+#[derive(Debug, Clone, Serialize)]
+pub struct Redirect {
+    pub id: String,
+    pub from_path: String,
+    pub to_path: String,
+    pub status_code: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Payload de creación/actualización de redirect.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewRedirect {
+    pub from_path: String,
+    pub to_path: String,
+    #[serde(default = "default_redirect_status_code")]
+    pub status_code: i64,
+}
+
+fn default_redirect_status_code() -> i64 {
+    301
+}
