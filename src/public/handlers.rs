@@ -13,6 +13,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::config::settings::RuntimeConfig;
 use crate::content::models::Post;
 use crate::web::AppState;
 
@@ -91,6 +92,52 @@ fn post_card(post: &Post, tutorial_slug: Option<&str>) -> Value {
     })
 }
 
+/// Contexto SEO global común a todas las páginas públicas (issue #60):
+/// título compuesto con la plantilla configurada, metas de verificación
+/// (solo tokens válidos) y script de Umami (solo si está activado y es válido).
+struct SeoContext {
+    full_title: String,
+    google_site_verification: String,
+    bing_site_verification: String,
+    umami_script_url: String,
+    umami_website_id: String,
+}
+
+fn seo_context(cfg: &RuntimeConfig, page_title: &str) -> SeoContext {
+    let umami_active = cfg.umami.enabled
+        && seo::is_valid_umami_script_url(&cfg.umami.script_url)
+        && !cfg.umami.website_id.trim().is_empty();
+    SeoContext {
+        full_title: seo::compose_title(
+            &cfg.seo.title_template,
+            page_title,
+            &cfg.general.site_title,
+        ),
+        google_site_verification: if seo::is_valid_verification_token(
+            &cfg.seo.google_site_verification,
+        ) {
+            cfg.seo.google_site_verification.clone()
+        } else {
+            String::new()
+        },
+        bing_site_verification: if seo::is_valid_verification_token(&cfg.seo.bing_site_verification)
+        {
+            cfg.seo.bing_site_verification.clone()
+        } else {
+            String::new()
+        },
+        umami_script_url: if umami_active {
+            cfg.umami.script_url.clone()
+        } else {
+            String::new()
+        },
+        umami_website_id: if umami_active {
+            cfg.umami.website_id.clone()
+        } else {
+            String::new()
+        },
+    }
+}
 fn html_response(body: String, status: StatusCode) -> Response {
     Response::builder()
         .status(status)
@@ -104,10 +151,16 @@ fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
     // No reflejamos el path de la request en canonical/atributos: evita inyección
     // reflejada en 404 y evita canonicalizar URLs inexistentes.
     let canonical = seo::canonical_for(&cfg.general.site_url, "/");
+    let seo_ctx = seo_context(&cfg, "No encontrado");
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": "No encontrado",
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": cfg.general.site_description,
         "canonical": canonical,
         "og_type": "website",
@@ -175,10 +228,16 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
     let has_prev = page > 1;
     let has_next = page < total_pages;
 
+    let seo_ctx = seo_context(&cfg, "");
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": cfg.general.site_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": cfg.general.site_description,
         "canonical": canonical,
         "og_type": "website",
@@ -273,11 +332,17 @@ async fn render_post_detail(
         og_image_url,
         json_ld,
     );
+    let seo_ctx = seo_context(&cfg, &resolved.page_title);
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": resolved.page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": resolved.meta_description,
         "canonical": resolved.canonical,
         "og_type": resolved.og_type,
@@ -408,6 +473,7 @@ pub async fn software_detail(
         site_description: cfg.general.site_description.clone(),
     };
     let resolved = seo::resolve_seo(&post, &path, &site_config, None, og_image_url, json_ld);
+    let seo_ctx = seo_context(&cfg, &resolved.page_title);
 
     let software_json = profile.as_ref().map(|s| {
         json!({
@@ -424,6 +490,11 @@ pub async fn software_detail(
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": resolved.page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": resolved.meta_description,
         "canonical": resolved.canonical,
         "og_type": resolved.og_type,
@@ -497,6 +568,7 @@ pub async fn tutorial_index(
         site_description: cfg.general.site_description.clone(),
     };
     let resolved = seo::resolve_seo(&tutorial, &path, &site_config, None, og_image_url, json_ld);
+    let seo_ctx = seo_context(&cfg, &resolved.page_title);
 
     let chapter_cards: Vec<Value> = chapters
         .iter()
@@ -506,6 +578,11 @@ pub async fn tutorial_index(
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": resolved.page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": resolved.meta_description,
         "canonical": resolved.canonical,
         "og_type": resolved.og_type,
@@ -579,11 +656,17 @@ pub async fn chapter_detail(
         site_description: cfg.general.site_description.clone(),
     };
     let resolved = seo::resolve_seo(chapter, &path, &site_config, None, og_image_url, json_ld);
+    let seo_ctx = seo_context(&cfg, &resolved.page_title);
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": resolved.page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": resolved.meta_description,
         "canonical": resolved.canonical,
         "og_type": resolved.og_type,
@@ -640,14 +723,20 @@ async fn taxonomy_response(
     let cfg = state.settings.get();
     let canonical = seo::canonical_for(&cfg.general.site_url, &path);
     let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
+    let seo_ctx = seo_context(&cfg, &term.name);
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
-        "page_title": term.name,
+        "page_title": term.name.clone(),
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": cfg.general.site_description,
         "canonical": canonical,
         "og_type": "website",
-        "og_title": term.name,
+        "og_title": term.name.clone(),
         "og_description": cfg.general.site_description,
         "json_ld": "",
         "robots_noindex": false,
@@ -695,11 +784,17 @@ pub async fn search_page(
     let query = q.q.clone().unwrap_or_default();
     let cfg = state.settings.get();
     let canonical = seo::canonical_for(&cfg.general.site_url, "/search/");
+    let seo_ctx = seo_context(&cfg, "Buscar");
     if query.trim().is_empty() {
         let ctx = json!({
             "site_name": cfg.general.site_title,
             "site_description": cfg.general.site_description,
             "page_title": "Buscar",
+            "full_title": seo_ctx.full_title,
+            "google_site_verification": seo_ctx.google_site_verification,
+            "bing_site_verification": seo_ctx.bing_site_verification,
+            "umami_script_url": seo_ctx.umami_script_url,
+            "umami_website_id": seo_ctx.umami_website_id,
             "meta_description": cfg.general.site_description,
             "canonical": canonical,
             "og_type": "website",
@@ -742,6 +837,11 @@ pub async fn search_page(
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
         "page_title": "Buscar",
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
         "meta_description": cfg.general.site_description,
         "canonical": canonical,
         "og_type": "website",

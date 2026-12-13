@@ -100,6 +100,60 @@ pub fn canonical_for(site_url: &str, path: &str) -> String {
     url
 }
 
+/// Plantilla de título por defecto: `{page_title} - {site_name}`.
+pub const DEFAULT_TITLE_TEMPLATE: &str = "{page_title} - {site_name}";
+
+/// Compone el `<title>` final aplicando la plantilla configurable.
+///
+/// - `page_title` vacío o solo espacios → solo `site_name` (home sin duplicado).
+/// - Plantilla inválida (vacía tras trim, sin `{page_title}` o sin `{site_name}`,
+///   o con CR/LF) → se usa [`DEFAULT_TITLE_TEMPLATE`].
+/// - La plantilla se trimmea antes de sustituir los placeholders.
+pub fn compose_title(template: &str, page_title: &str, site_name: &str) -> String {
+    if page_title.trim().is_empty() {
+        return site_name.to_string();
+    }
+    let trimmed = template.trim();
+    let effective = if trimmed.is_empty()
+        || !trimmed.contains("{page_title}")
+        || !trimmed.contains("{site_name}")
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+    {
+        DEFAULT_TITLE_TEMPLATE
+    } else {
+        trimmed
+    };
+    effective
+        .replace("{page_title}", page_title)
+        .replace("{site_name}", site_name)
+}
+
+/// Validador conservador de tokens de verificación (Google/Bing).
+/// Rechaza vacíos y cualquier espacio/control o `` <>"' `` que pudiera
+/// romper el atributo HTML donde se emite.
+pub fn is_valid_verification_token(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '<' | '>' | '"' | '\''))
+}
+
+/// Validador de URL del script de Umami: debe ser URL http/https parseable.
+pub fn is_valid_umami_script_url(url: &str) -> bool {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\''))
+    {
+        return false;
+    }
+    match url::Url::parse(url) {
+        Ok(parsed) => matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some(),
+        Err(_) => false,
+    }
+}
+
 fn author_value(author_name: &str) -> Value {
     let name = if author_name.trim().is_empty() {
         "Autor"
@@ -740,5 +794,83 @@ mod tests {
         let graph = v["@graph"].as_array().expect("graph");
         assert!(graph.iter().any(|n| n["@type"] == "HowTo"));
         assert!(graph.iter().any(|n| n["@type"] == "Chapter"));
+    }
+
+    #[test]
+    fn compose_title_default_template() {
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "Hola", "Sitio"),
+            "Hola - Sitio"
+        );
+    }
+
+    #[test]
+    fn compose_title_empty_page_title_returns_site_name_only() {
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "", "Sitio"),
+            "Sitio"
+        );
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "   ", "Sitio"),
+            "Sitio"
+        );
+    }
+
+    #[test]
+    fn compose_title_custom_template() {
+        assert_eq!(
+            compose_title("{site_name} | {page_title}", "Hola", "Sitio"),
+            "Sitio | Hola"
+        );
+    }
+
+    #[test]
+    fn compose_title_invalid_template_falls_back_to_default() {
+        for tpl in [
+            "",
+            "   ",
+            "Solo titulo",
+            "{page_title} sin sitio",
+            "{site_name} sin pagina",
+            "{page_title} - {site_name}\ninyectado",
+            "{page_title} - {site_name}\rinyeccion",
+        ] {
+            assert_eq!(
+                compose_title(tpl, "Hola", "Sitio"),
+                "Hola - Sitio",
+                "plantilla inválida: {tpl:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compose_title_trims_template_spaces() {
+        assert_eq!(
+            compose_title("  {page_title} - {site_name}  ", "Hola", "Sitio"),
+            "Hola - Sitio"
+        );
+    }
+
+    #[test]
+    fn verification_token_validation_is_conservative() {
+        assert!(is_valid_verification_token("abc-123_XYZ"));
+        assert!(!is_valid_verification_token(""));
+        assert!(!is_valid_verification_token("con espacios"));
+        assert!(!is_valid_verification_token("<script>"));
+        assert!(!is_valid_verification_token("a\"b"));
+        assert!(!is_valid_verification_token("a'b"));
+        assert!(!is_valid_verification_token("a\tb"));
+        assert!(!is_valid_verification_token("a\nb"));
+    }
+
+    #[test]
+    fn umami_script_url_validation_requires_http_https() {
+        assert!(is_valid_umami_script_url("https://umami.example/script.js"));
+        assert!(is_valid_umami_script_url("http://localhost:3000/script.js"));
+        assert!(!is_valid_umami_script_url(""));
+        assert!(!is_valid_umami_script_url("javascript:alert(1)"));
+        assert!(!is_valid_umami_script_url("ftp://example.com/script.js"));
+        assert!(!is_valid_umami_script_url("no-es-url"));
+        assert!(!is_valid_umami_script_url("https://exa mple.com/script.js"));
     }
 }

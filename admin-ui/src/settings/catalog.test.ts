@@ -53,6 +53,10 @@ const EXPECTED_KEYS = [
   'mail.api_key',
   'mail.from_email',
   'mail.from_name',
+  'seo.robots_txt',
+  'seo.google_site_verification',
+  'seo.bing_site_verification',
+  'seo.title_template',
 ] as const;
 
 const EXPECTED_CATEGORIES = [
@@ -66,6 +70,7 @@ const EXPECTED_CATEGORIES = [
   'opengist',
   'umami',
   'mail',
+  'seo',
 ] as const;
 
 describe('settings catalog', () => {
@@ -105,5 +110,34 @@ describe('settings catalog', () => {
     expect(categoryLabel('auth')).toBe('Autenticación');
     expect(categoryLabel('custom_cat')).toBe('Custom_cat');
     expect(categoryLabel('')).toBe('');
+  });
+
+  it("categoryLabel('seo') devuelve 'SEO'", () => {
+    expect(categoryLabel('seo')).toBe('SEO');
+    expect(CATEGORY_LABELS['seo']).toBe('SEO');
+  });
+
+  it('las claves seo tienen etiqueta y tooltip no vacíos (sin fallback a la clave)', () => {
+    const seoKeys = [
+      'seo.robots_txt',
+      'seo.google_site_verification',
+      'seo.bing_site_verification',
+      'seo.title_template',
+    ] as const;
+    for (const key of seoKeys) {
+      expect(labelFor(key).trim().length, `etiqueta vacía en ${key}`).toBeGreaterThan(0);
+      expect(labelFor(key), `fallback a la clave en ${key}`).not.toBe(key);
+      expect(tooltipFor(key).trim().length, `tooltip vacío en ${key}`).toBeGreaterThan(0);
+    }
+    expect(labelFor('seo.robots_txt')).toBe('robots.txt');
+    expect(labelFor('seo.google_site_verification')).toBe('Verificación de Google');
+    expect(labelFor('seo.bing_site_verification')).toBe('Verificación de Bing');
+    expect(labelFor('seo.title_template')).toBe('Plantilla de título');
+  });
+
+  it('el tooltip de seo.title_template menciona {page_title} y {site_name}', () => {
+    const tooltip = tooltipFor('seo.title_template');
+    expect(tooltip).toContain('{page_title}');
+    expect(tooltip).toContain('{site_name}');
   });
 });

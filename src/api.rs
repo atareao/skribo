@@ -115,6 +115,18 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             Err(format!("'{}' no es un email válido", v))
         }
     };
+    let validate_robots_txt = |v: &str| -> Result<(), String> {
+        const MAX_BYTES: usize = 16 * 1024;
+        if v.len() > MAX_BYTES {
+            Err(format!(
+                "robots.txt demasiado grande ({} bytes, máximo {})",
+                v.len(),
+                MAX_BYTES
+            ))
+        } else {
+            Ok(())
+        }
+    };
 
     vec![
         // General
@@ -366,6 +378,31 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             is_secret: false,
             validator: None,
         },
+        // SEO global
+        SettingMeta {
+            key: "seo.robots_txt",
+            category: "seo",
+            is_secret: false,
+            validator: Some(validate_robots_txt),
+        },
+        SettingMeta {
+            key: "seo.google_site_verification",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "seo.bing_site_verification",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "seo.title_template",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
         // Correo vía API apimail
         SettingMeta {
             key: "mail.enabled",
@@ -510,6 +547,12 @@ fn extract_config_value(
         "umami.enabled" => config.umami.enabled.to_string(),
         "umami.script_url" => config.umami.script_url.clone(),
         "umami.website_id" => config.umami.website_id.clone(),
+
+        // SEO global
+        "seo.robots_txt" => config.seo.robots_txt.clone(),
+        "seo.google_site_verification" => config.seo.google_site_verification.clone(),
+        "seo.bing_site_verification" => config.seo.bing_site_verification.clone(),
+        "seo.title_template" => config.seo.title_template.clone(),
 
         // Correo vía API apimail
         "mail.enabled" => config.mail.enabled.to_string(),

@@ -39,6 +39,11 @@ function isNumericSetting(s: SettingValue): boolean {
   );
 }
 
+/** Campos cuyo contenido es multilínea y se editan en un textarea. */
+function isMultilineSetting(key: string): boolean {
+  return key.endsWith('robots_txt');
+}
+
 function initialValue(s: SettingValue): string {
   if (s.is_secret) {
     if (s.has_value) return s.masked ?? MASKED_SECRET;
@@ -326,6 +331,13 @@ export default function Settings() {
                                   }
                                 />
                               </div>
+                            ) : isMultilineSetting(s.key) ? (
+                              <Input.TextArea
+                                id={s.key}
+                                rows={6}
+                                value={value}
+                                onChange={(e) => setValue(s.key, e.target.value)}
+                              />
                             ) : isNumericSetting(s) ? (
                               <InputNumber
                                 id={s.key}

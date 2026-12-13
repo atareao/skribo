@@ -511,12 +511,21 @@ pub async fn podcast_feed(State(state): State<Arc<AppState>>) -> Response {
 }
 
 pub async fn robots_txt(State(state): State<Arc<AppState>>) -> Response {
-    let site_url = state.settings.get().general.site_url.clone();
-    let sitemap_url = {
-        let u = canonical_for(&site_url, "/sitemap.xml");
-        u.trim_end_matches('/').to_string()
+    let cfg = state.settings.get();
+    let body = if !cfg.seo.robots_txt.trim().is_empty() {
+        let mut custom = cfg.seo.robots_txt.clone();
+        if !custom.ends_with('\n') {
+            custom.push('\n');
+        }
+        custom
+    } else {
+        let site_url = cfg.general.site_url.clone();
+        let sitemap_url = {
+            let u = canonical_for(&site_url, "/sitemap.xml");
+            u.trim_end_matches('/').to_string()
+        };
+        format!("User-agent: *\nAllow: /\nSitemap: {sitemap_url}\n")
     };
-    let body = format!("User-agent: *\nAllow: /\nSitemap: {sitemap_url}\n");
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")

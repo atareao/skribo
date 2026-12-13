@@ -24,6 +24,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   opengist: 'OpenGist',
   umami: 'Umami',
   mail: 'Correo',
+  seo: 'SEO',
 };
 
 /** Etiqueta amigable + tooltip por clave completa de setting. */
@@ -226,6 +227,28 @@ export const SETTING_META: Record<string, SettingMeta> = {
   'mail.from_name': {
     label: 'Nombre remitente',
     tooltip: 'Nombre visible junto al correo remitente de los correos salientes.',
+  },
+
+  // ── seo ────────────────────────────────────────────────────────────────
+  'seo.robots_txt': {
+    label: 'robots.txt',
+    tooltip:
+      'Contenido completo servido en /robots.txt. Si se deja vacío se sirve el robots.txt generado por defecto, que incluye la referencia al sitemap.',
+  },
+  'seo.google_site_verification': {
+    label: 'Verificación de Google',
+    tooltip:
+      'Código de verificación de Google Search Console; se publica en la meta google-site-verification de las páginas.',
+  },
+  'seo.bing_site_verification': {
+    label: 'Verificación de Bing',
+    tooltip:
+      'Código de verificación de Bing Webmaster Tools; se publica en la meta msvalidate.01 de las páginas.',
+  },
+  'seo.title_template': {
+    label: 'Plantilla de título',
+    tooltip:
+      'Plantilla del título de las páginas. Placeholders: {page_title} (título de la página) y {site_name} (nombre del sitio). Por defecto: {page_title} - {site_name}.',
   },
 };
 
