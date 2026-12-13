@@ -5,17 +5,6 @@ export const POST_STATUSES: PostStatus[] = ['draft', 'published', 'archived'];
 export const VISIBILITIES: Visibility[] = ['public', 'private', 'password'];
 /** Tipos que renderizan con plantilla de detalle pública editable en el editor. */
 export const TEMPLATE_POST_TYPES: PostType[] = ['post', 'page', 'note'];
-/**
- * Plantillas de detalle seleccionables en el editor: subconjunto de las que
- * devuelve `GET /api/admin/templates` que el backend valida como override.
- */
-export const SELECTABLE_DETAIL_TEMPLATE_NAMES: readonly string[] = [
-  'detail.html',
-  'podcast.html',
-  'software.html',
-  'tutorial.html',
-  'chapter.html',
-];
 
 export interface PostDraftData {
   slug: string;

@@ -10,6 +10,12 @@ export interface TemplateSummary {
   modified: boolean;
   version: number | null;
   updated_at: string | null;
+  /** true si es una plantilla embebida (default del sistema). */
+  is_default: boolean;
+  /** true si es una plantilla ad-hoc (no embebida). */
+  is_custom: boolean;
+  /** true si se puede seleccionar como template_name de un post. */
+  selectable: boolean;
 }
 
 export interface TemplateDetail {
@@ -19,6 +25,12 @@ export interface TemplateDetail {
   version: number | null;
   modified: boolean;
   updated_at: string | null;
+  /** true si es una plantilla embebida (default del sistema). */
+  is_default: boolean;
+  /** true si es una plantilla ad-hoc (no embebida). */
+  is_custom: boolean;
+  /** true si se puede seleccionar como template_name de un post. */
+  selectable: boolean;
 }
 
 export interface TemplateVersion {
@@ -39,6 +51,12 @@ export interface TemplatePreviewResponse {
 }
 
 export interface TemplatePutRequest {
+  source: string;
+  note?: string;
+}
+
+export interface TemplateCreateRequest {
+  name: string;
   source: string;
   note?: string;
 }

@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, State},
+    http::StatusCode,
     response::IntoResponse,
     Extension, Json,
 };
@@ -11,11 +12,14 @@ use std::sync::Arc;
 use crate::api::auth::AdminEmail;
 use crate::content::templates as repo;
 use crate::error::{AppError, AppResult};
-use crate::public::templates::{build_candidate_environment, is_allowlisted, validate_candidate};
+use crate::public::templates::{
+    build_candidate_environment, embedded_source, is_allowlisted, is_valid_custom_template_name,
+    validate_candidate,
+};
 use crate::web::AppState;
 
-fn require_allowlisted(name: &str) -> AppResult<()> {
-    if is_allowlisted(name) {
+async fn require_known(state: &AppState, name: &str) -> AppResult<()> {
+    if is_allowlisted(name) || repo::exists_custom_template(&state.db.read_pool, name).await? {
         Ok(())
     } else {
         Err(AppError::NotFound(format!(
@@ -26,6 +30,13 @@ fn require_allowlisted(name: &str) -> AppResult<()> {
 
 #[derive(Debug, Deserialize)]
 pub struct PutTemplatePayload {
+    pub source: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTemplatePayload {
+    pub name: String,
     pub source: String,
     pub note: Option<String>,
 }
@@ -106,11 +117,6 @@ fn fixture_context() -> serde_json::Value {
 
 /// Contexto real cuando se pasa `slug`: busca el contenido publicado por slug
 /// (cualquier tipo) y sustituye `post`/`tutorial`/`term` en la fixture.
-///
-/// Limitación conocida (no bloqueante): para capítulos el `tutorial` padre y
-/// para taxonomías el `term` siguen siendo la fixture de ejemplo; podcast y
-/// software sí hidratan metadatos reales (ver `get_podcast_meta`/
-/// `get_software_meta`). La URL se deriva del `post_type` real.
 async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serde_json::Value> {
     let mut ctx = fixture_context();
     let Some(slug) = slug else {
@@ -197,9 +203,60 @@ pub async fn get_template(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    require_known(&state, &name).await?;
     let detail = repo::get_template_detail(&state.db.read_pool, &name).await?;
     Ok(Json(detail))
+}
+
+pub async fn create_template(
+    State(state): State<Arc<AppState>>,
+    email: Option<Extension<AdminEmail>>,
+    Json(payload): Json<CreateTemplatePayload>,
+) -> AppResult<impl IntoResponse> {
+    let raw_name = payload.name.as_str();
+    if raw_name.trim() != raw_name {
+        return Err(AppError::Validation(format!(
+            "nombre de plantilla inválido: {raw_name} (no debe contener espacios al inicio/fin)"
+        )));
+    }
+    let name = raw_name;
+    if !is_valid_custom_template_name(name) {
+        return Err(AppError::Validation(format!(
+            "nombre de plantilla inválido: {name} (usa ^[a-z0-9]+(?:[-_][a-z0-9]+)*\\.html$, máx 80 chars)"
+        )));
+    }
+    if is_allowlisted(name) || repo::exists_custom_template(&state.db.read_pool, name).await? {
+        return Err(AppError::Conflict(format!(
+            "la plantilla ya existe: {name}"
+        )));
+    }
+
+    // Lock: serializa validate+publish+reload para evitar divergencia.
+    let _guard = state.templates.lock_mutation().await;
+    // Re-chequeo dentro del lock: un perdedor que pasó el pre-check antes de
+    // que el ganador persistiera debe recibir 409 aunque su source sea inválida
+    // (no 400 por validar antes de detectar el duplicado).
+    if is_allowlisted(name) || repo::exists_custom_template(&state.db.read_pool, name).await? {
+        return Err(AppError::Conflict(format!(
+            "la plantilla ya existe: {name}"
+        )));
+    }
+    let overrides = state.templates.current_overrides().await?;
+    validate_candidate(&overrides, name, &payload.source)
+        .map_err(|e| AppError::Validation(format!("plantilla {name} no compila: {e}")))?;
+
+    let created_by = email.map(|Extension(e)| e.0);
+    let version = repo::create_custom_template(
+        &state.db.write_pool,
+        name,
+        &payload.source,
+        payload.note.as_deref(),
+        created_by.as_deref(),
+    )
+    .await?;
+    state.templates.reload().await?;
+    ensure_active(&state, name, &payload.source).await?;
+    Ok((StatusCode::CREATED, Json(version)))
 }
 
 pub async fn put_template(
@@ -208,7 +265,7 @@ pub async fn put_template(
     email: Option<Extension<AdminEmail>>,
     Json(payload): Json<PutTemplatePayload>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    require_known(&state, &name).await?;
     // Lock: serializa validate+publish+reload para que dos mutaciones
     // concurrentes no validen contra el mismo snapshot y diverjan DB/runtime.
     let _guard = state.templates.lock_mutation().await;
@@ -236,7 +293,7 @@ pub async fn preview_template(
     Path(name): Path<String>,
     Json(payload): Json<PreviewPayload>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    require_known(&state, &name).await?;
     let overrides = state.templates.current_overrides().await?;
     let env = build_candidate_environment(&overrides, &name, &payload.source)
         .map_err(|e| AppError::Validation(format!("plantilla {name} no compila: {e}")))?;
@@ -254,7 +311,7 @@ pub async fn list_versions(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    require_known(&state, &name).await?;
     let items = repo::list_versions(&state.db.read_pool, &name).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
@@ -264,7 +321,7 @@ pub async fn restore_version(
     Path((name, version_num)): Path<(String, i64)>,
     email: Option<Extension<AdminEmail>>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    require_known(&state, &name).await?;
     // Lock: evita la carrera validate→publish→reload entre mutaciones.
     let _guard = state.templates.lock_mutation().await;
     // Leer el source histórico y validarlo contra el entorno candidato
@@ -299,13 +356,22 @@ pub async fn reset_template(
     Path(name): Path<String>,
     email: Option<Extension<AdminEmail>>,
 ) -> AppResult<impl IntoResponse> {
-    require_allowlisted(&name)?;
+    if !is_allowlisted(&name) {
+        if repo::exists_custom_template(&state.db.read_pool, &name).await? {
+            return Err(AppError::Validation(format!(
+                "la plantilla ad-hoc no tiene original embebido: {name}"
+            )));
+        }
+        return Err(AppError::NotFound(format!(
+            "plantilla no encontrada: {name}"
+        )));
+    }
     let _guard = state.templates.lock_mutation().await;
     // Reset publica el embebido actual. Se valida igual que cualquier
     // candidato por consistencia (un entorno con overrides corruptos en
     // otras plantillas podría hacerlo fallar; en tal caso mejor 400 claro
     // que persistir y activar fallback silencioso).
-    let source = crate::public::templates::embedded_source(&name).unwrap_or_default();
+    let source = embedded_source(&name).unwrap_or_default();
     let overrides = state.templates.current_overrides().await?;
     validate_candidate(&overrides, &name, &source).map_err(|e| {
         AppError::Validation(format!("plantilla {name} no compila al resetear: {e}"))
@@ -322,6 +388,16 @@ pub async fn reset_template(
     state.templates.reload().await?;
     ensure_active(&state, &name, &source).await?;
     Ok(Json(version))
+}
+
+pub async fn delete_template(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    let _guard = state.templates.lock_mutation().await;
+    repo::delete_custom_template(&state.db.write_pool, &name).await?;
+    state.templates.reload().await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// Verificación post-reload: confirma que la fuente publicada quedó activa

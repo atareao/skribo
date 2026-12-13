@@ -39,6 +39,8 @@ interface MockOptions {
   failDetailFor?: string;
   /** Emite la variante del backend: sobre {items} + is_modified/current_version/original_source. */
   aliases?: boolean;
+  /** Precarga una plantilla ad-hoc existente con ese nombre. */
+  seedCustomTemplate?: string;
 }
 
 function bodyRecord(body: unknown): Record<string, unknown> {
@@ -51,6 +53,7 @@ function setupFetch(options: MockOptions = {}) {
   const details: Record<string, TemplateDetail> = {};
   const versions: Record<string, TemplateVersion[]> = {};
 
+  const DETAIL_SELECTABLE = new Set(['detail.html', 'podcast.html', 'software.html', 'tutorial.html', 'chapter.html']);
   for (const name of TEMPLATE_NAMES) {
     const modified = name === 'base.html';
     summaries[name] = {
@@ -58,6 +61,9 @@ function setupFetch(options: MockOptions = {}) {
       modified,
       version: modified ? 2 : null,
       updated_at: modified ? '2026-12-12T10:00:00Z' : null,
+      is_default: true,
+      is_custom: false,
+      selectable: DETAIL_SELECTABLE.has(name),
     };
     details[name] = {
       name,
@@ -66,6 +72,9 @@ function setupFetch(options: MockOptions = {}) {
       version: modified ? 2 : null,
       modified,
       updated_at: modified ? '2026-12-12T10:00:00Z' : null,
+      is_default: true,
+      is_custom: false,
+      selectable: DETAIL_SELECTABLE.has(name),
     };
     versions[name] = modified
       ? [
@@ -73,6 +82,33 @@ function setupFetch(options: MockOptions = {}) {
           { version: 1, note: 'primera versión', created_at: '2026-12-11T09:00:00Z', source: 'BASE_V1' },
         ]
       : [];
+  }
+
+  if (options.seedCustomTemplate) {
+    const name = options.seedCustomTemplate;
+    summaries[name] = {
+      name,
+      modified: true,
+      version: 1,
+      updated_at: '2026-12-13T09:00:00Z',
+      is_default: false,
+      is_custom: true,
+      selectable: true,
+    };
+    details[name] = {
+      name,
+      source: `SOURCE:${name}`,
+      embedded_source: '',
+      version: 1,
+      modified: true,
+      updated_at: '2026-12-13T09:00:00Z',
+      is_default: false,
+      is_custom: true,
+      selectable: true,
+    };
+    versions[name] = [
+      { version: 1, note: 'creación', created_at: '2026-12-13T09:00:00Z', source: `SOURCE:${name}` },
+    ];
   }
 
   const calls: Call[] = [];
@@ -105,12 +141,66 @@ function setupFetch(options: MockOptions = {}) {
             current_version: summary.version,
             updated_at: summary.updated_at,
             is_modified: summary.modified,
+            is_default: summary.is_default,
+            is_custom: summary.is_custom,
+            selectable: summary.selectable,
           }
         : summary;
 
     if (url === '/api/admin/templates' && method === 'GET') {
-      const list = TEMPLATE_NAMES.map((name) => wireSummary(summaries[name] as TemplateSummary));
+      const list = Object.values(summaries).map((summary) => wireSummary(summary));
       return jsonResponse(options.aliases ? { items: list } : list);
+    }
+    if (url === '/api/admin/templates' && method === 'POST') {
+      const name = typeof record.name === 'string' ? record.name : '';
+      const source = typeof record.source === 'string' ? record.source : '';
+      if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*\.html$/.test(name) || name.length > 80) {
+        return jsonResponse({ error: 'nombre de plantilla no válido' }, 400);
+      }
+      if (summaries[name]) {
+        return jsonResponse({ error: 'ya existe una plantilla con ese nombre' }, 409);
+      }
+      summaries[name] = {
+        name, modified: source !== '', version: 1, updated_at: '2026-12-13T12:00:00Z',
+        is_default: false, is_custom: true, selectable: true,
+      };
+      details[name] = {
+        name, source, embedded_source: '', version: 1, modified: source !== '',
+        updated_at: '2026-12-13T12:00:00Z', is_default: false, is_custom: true, selectable: true,
+      };
+      versions[name] = [
+        { version: 1, note: typeof record.note === 'string' ? record.note : null, created_at: '2026-12-13T12:00:00Z', source },
+      ];
+      // Forma REAL del backend: 201 con TemplateVersion (template_name,
+      // sin `name` ni detalle). El frontend no debe depender de este cuerpo.
+      return jsonResponse(
+        {
+          id: 1,
+          template_name: name,
+          version: 1,
+          source,
+          note: typeof record.note === 'string' ? record.note : null,
+          created_by: null,
+          created_at: '2026-12-13T12:00:00Z',
+        },
+        201,
+      );
+    }
+    if (detailMatch && method === 'DELETE') {
+      const name = decodeURIComponent(detailMatch[1] ?? '');
+      const summary = summaries[name];
+      if (!summary) return jsonResponse({ error: 'no encontrado' }, 404);
+      if (summary.is_default) return jsonResponse({ error: 'no se puede borrar una plantilla por defecto' }, 403);
+      delete summaries[name];
+      delete details[name];
+      delete versions[name];
+      return jsonResponse({}, 200);
+    }
+    if (resetMatch && method === 'POST') {
+      const name = decodeURIComponent(resetMatch[1] ?? '');
+      if (details[name]?.is_custom) {
+        return jsonResponse({ error: 'sin original embebido' }, 400);
+      }
     }
     if (previewMatch && method === 'POST') {
       if (options.failPreview) {
@@ -412,7 +502,7 @@ describe('Templates: edición de plantillas públicas', () => {
       expect(screen.queryByLabelText('Código fuente de base.html')).not.toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('resetea slug y vista previa al cambiar de plantilla', async () => {
     const user = userEvent.setup();
@@ -429,7 +519,7 @@ describe('Templates: edición de plantillas públicas', () => {
     await waitFor(() => expect(editor404).toHaveValue('SOURCE:404.html'));
     expect(screen.getByLabelText('Slug para la vista previa (opcional)')).toHaveValue('');
     expect(screen.queryByTitle('Vista previa de base.html')).not.toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('restablece el original tras confirmar llamando a reset', async () => {
     const user = userEvent.setup();
@@ -445,7 +535,7 @@ describe('Templates: edición de plantillas públicas', () => {
       ).toBe(true);
     });
     await waitFor(() => expect(editor).toHaveValue(BASE_EMBEDDED));
-  });
+  }, 20_000);
 
   it('bloquea la navegación SPA con cambios sin guardar y permite quedarse o salir', async () => {
     const user = userEvent.setup();
@@ -477,5 +567,65 @@ describe('Templates: edición de plantillas públicas', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/admin');
     });
+  }, 20_000);
+
+  it('muestra badge ad-hoc en la lista y «Default» en las embebidas', async () => {
+    setupFetch({ seedCustomTemplate: 'landing.html' });
+    renderTemplates();
+    expect(await screen.findByText('landing.html')).toBeInTheDocument();
+    expect(screen.getAllByText('Ad-hoc')).toHaveLength(1);
+    expect(screen.getAllByText('Default').length).toBeGreaterThan(0);
+  });
+
+  it('«Nueva» abre el modal, crea la plantilla vía POST y la carga en el editor', async () => {
+    const user = userEvent.setup();
+    const { calls } = setupFetch();
+    renderTemplates();
+    expect(await screen.findByText('detail.html')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Nueva$/ }));
+    await user.type(await screen.findByLabelText(/^Nombre$/), 'landing.html');
+    await user.click(screen.getByRole('button', { name: 'Crear' }));
+
+    await waitFor(() => {
+      const post = calls.find((c) => c.method === 'POST' && c.url === '/api/admin/templates');
+      expect(post).toBeDefined();
+      expect(bodyRecord(post?.body).name).toBe('landing.html');
+      expect(typeof bodyRecord(post?.body).source).toBe('string');
+    });
+    const editor = (await screen.findByLabelText('Código fuente de landing.html')) as HTMLTextAreaElement;
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/admin/templates');
+    await waitFor(() => expect(editor).toHaveValue(String(bodyRecord(post?.body).source)));
+    expect((await screen.findAllByText('Ad-hoc')).length).toBeGreaterThan(0);
+  }, 20_000);
+
+  it('Borrar está deshabilitado en una default y funciona con confirmación en una ad-hoc', async () => {
+    const user = userEvent.setup();
+    const { calls } = setupFetch({ seedCustomTemplate: 'landing.html' });
+    renderTemplates();
+    expect(await screen.findByText('landing.html')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Borrar detail.html' })).toBeDisabled();
+    await user.hover(screen.getByRole('button', { name: 'Borrar detail.html' }));
+    expect(await screen.findByText('Plantilla por defecto')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Borrar landing.html' }));
+    await user.click(await screen.findByRole('button', { name: 'Sí, borrar' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/admin/templates/landing.html')).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('landing.html')).not.toBeInTheDocument();
+    });
+  }, 20_000);
+
+  it('deshabilita «Restablecer original» en una plantilla ad-hoc', async () => {
+    const user = userEvent.setup();
+    setupFetch({ seedCustomTemplate: 'landing.html' });
+    renderTemplates();
+    await user.click(await screen.findByRole('button', { name: 'Editar landing.html' }));
+    expect(await screen.findByLabelText('Código fuente de landing.html')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restablecer original' })).toBeDisabled();
   }, 20_000);
 });

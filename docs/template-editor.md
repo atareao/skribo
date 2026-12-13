@@ -52,3 +52,7 @@ Lista de las 10 con badge original/modificada; editor con preview en iframe `san
 
 - **v2 (siguiente feature): campo `template` en el post + selector en el editor.** Hoy `post`/`page`/`note` comparten `detail.html` (p. ej. Contacto y Sobre mí no se pueden diferenciar). v2: migración en `posts`, validación API contra la allowlist/resolución por plantilla, y selector en `PostEditor`. Planificar como feature propia con su issue.
 - Preview con contexto real completo para `chapter.html`/`taxonomy.html`.
+
+## Plantillas ad-hoc (crear/borrar)
+
+Las plantillas que no vienen embebidas en el binario se llaman ad-hoc: se crean desde `/admin/templates` con el botón «Nueva» (nombre kebab `*.html` + source inicial) y se borran con la acción Borrar, deshabilitada en las embebidas (default). La API es `POST /api/admin/templates` (valida nombre, 409 si duplica embebida/existente, valida el entorno candidato completo antes de persistir la v1) y `DELETE /api/admin/templates/{name}` (403 en embebidas; en ad-hoc borra fila y versiones y recarga el store). El listado/detalle exponen `is_default`, `is_custom` y `selectable`; una ad-hoc existente es seleccionable en el selector «Plantilla» de un post (`docs/post-template.md`), y al borrarla los contenidos que la usaban vuelven a `detail.html` con `warn!`. `reset` en ad-hoc responde 400 (no hay original embebido). El store carga las ad-hoc junto a embebidas+overrides resolviendo dependencias entre ellas (una ad-hoc corrupta se descarta con warn, nunca rompe el arranque).

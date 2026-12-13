@@ -1273,10 +1273,15 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
                 .post(crate::api::media::upload_media)
                 .layer(axum::extract::DefaultBodyLimit::disable()),
         )
-        .route("/templates", get(crate::api::templates::list_templates))
+        .route(
+            "/templates",
+            get(crate::api::templates::list_templates).post(crate::api::templates::create_template),
+        )
         .route(
             "/templates/{name}",
-            get(crate::api::templates::get_template).put(crate::api::templates::put_template),
+            get(crate::api::templates::get_template)
+                .put(crate::api::templates::put_template)
+                .delete(crate::api::templates::delete_template),
         )
         .route(
             "/templates/{name}/preview",

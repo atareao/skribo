@@ -1047,13 +1047,13 @@ describe('Editor de posts: plantilla (template_name)', () => {
   // Mezcla seleccionables (subconjunto de detalle) y no seleccionables para
   // comprobar el filtrado.
   const templatesList = [
-    { name: 'base.html', modified: false, version: null, updated_at: null },
-    { name: 'chapter.html', modified: false, version: null, updated_at: null },
-    { name: 'detail.html', modified: true, version: 2, updated_at: '2026-01-01T00:00:00Z' },
-    { name: 'home.html', modified: false, version: null, updated_at: null },
-    { name: 'podcast.html', modified: false, version: null, updated_at: null },
-    { name: 'software.html', modified: false, version: null, updated_at: null },
-    { name: 'tutorial.html', modified: false, version: null, updated_at: null },
+    { name: 'base.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: false },
+    { name: 'chapter.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: true },
+    { name: 'detail.html', modified: true, version: 2, updated_at: '2026-01-01T00:00:00Z', is_default: true, is_custom: false, selectable: true },
+    { name: 'home.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: false },
+    { name: 'podcast.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: true },
+    { name: 'software.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: true },
+    { name: 'tutorial.html', modified: false, version: null, updated_at: null, is_default: true, is_custom: false, selectable: true },
   ];
 
   function makeTemplateFetchMock(post: Post = existingPost) {

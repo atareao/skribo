@@ -87,20 +87,19 @@ async fn validate_featured_media(state: &AppState, payload: &NewPost) -> AppResu
 }
 
 /// Valida `template_name` (si viene no vacío): debe ser una plantilla de
-/// detalle seleccionable ([`crate::public::templates::SELECTABLE_DETAIL_TEMPLATES`])
-/// y el `post_type` debe admitir override por post (post/page/note).
+/// detalle embebida seleccionable o una ad-hoc existente en BD, y el
+/// `post_type` debe admitir override por post (post/page/note).
 /// Vacío o solo espacios = sin override (se normaliza a NULL al persistir).
-fn validate_template_name(payload: &NewPost) -> AppResult<()> {
+async fn validate_template_name(state: &AppState, payload: &NewPost) -> AppResult<()> {
     let Some(name) = payload.template_name.as_deref() else {
         return Ok(());
     };
     if name.trim().is_empty() {
         return Ok(());
     }
-    if !crate::public::templates::is_selectable_template(name) {
+    if !state.templates.is_selectable(name).await? {
         return Err(AppError::Validation(format!(
-            "template_name no es una plantilla de detalle seleccionable: {name} \
-             (permitidas: detail.html, podcast.html, software.html, tutorial.html, chapter.html)"
+            "template_name no es una plantilla de detalle seleccionable: {name}"
         )));
     }
     if !matches!(
@@ -120,7 +119,7 @@ pub async fn create_post(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
-    validate_template_name(&payload)?;
+    validate_template_name(&state, &payload).await?;
     validate_featured_media(&state, &payload).await?;
     let post = content::create_post(&state.db.write_pool, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;
@@ -141,7 +140,7 @@ pub async fn update_post(
     Path(id): Path<String>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
-    validate_template_name(&payload)?;
+    validate_template_name(&state, &payload).await?;
     validate_featured_media(&state, &payload).await?;
     let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;

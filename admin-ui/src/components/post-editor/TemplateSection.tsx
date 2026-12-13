@@ -1,6 +1,5 @@
 import { Select, theme } from 'antd';
 import FormField from '../FormField';
-import { SELECTABLE_DETAIL_TEMPLATE_NAMES } from './postEditorDraft';
 import type { TemplateSummary } from '../../types/templates';
 
 export interface TemplateSectionProps {
@@ -25,25 +24,19 @@ export default function TemplateSection({
 }: TemplateSectionProps) {
   const { token } = theme.useToken();
 
-  // Solo son seleccionables las plantillas de detalle del subconjunto
-  // validado por el backend; el resto del listado se filtra.
-  const selectableTemplates = templates.filter((template) =>
-    SELECTABLE_DETAIL_TEMPLATE_NAMES.includes(template.name),
-  );
+  // Solo se ofrecen las plantillas marcadas como seleccionables por la API.
+  const selectableTemplates = templates.filter((template) => template.selectable === true);
 
-  // Conservación+marcador: si la selección guardada queda fuera del
-  // subconjunto (legada, borrada o aún no cargada) se muestra igualmente
-  // para no perderla en silencio ni forzar «Automática»; fuera del
-  // subconjunto lleva el marcador «(guardada)». Si es seleccionable pero
-  // aún no está en el listado, se conserva sin marcador como hasta ahora.
+  // Conservación+marcador: si la selección guardada no está en la lista
+  // seleccionable (legada, borrada o aún no cargada) se muestra igualmente
+  // para no perderla en silencio ni forzar «Automática», marcada como
+  // «(guardada)».
   const preservedOption = (() => {
     if (!templateName) return [];
-    if (!SELECTABLE_DETAIL_TEMPLATE_NAMES.includes(templateName)) {
-      return [{ value: templateName, label: `${templateName} (guardada)` }];
+    if (selectableTemplates.some((template) => template.name === templateName)) {
+      return [];
     }
-    return templates.some((template) => template.name === templateName)
-      ? []
-      : [{ value: templateName, label: templateName }];
+    return [{ value: templateName, label: `${templateName} (guardada)` }];
   })();
 
   const options = [

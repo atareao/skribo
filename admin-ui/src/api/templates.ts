@@ -1,5 +1,6 @@
 import { apiGet, apiSend } from './client';
 import type {
+  TemplateCreateRequest,
   TemplateDetail,
   TemplatePreviewRequest,
   TemplatePreviewResponse,
@@ -39,13 +40,32 @@ function boolOrFalse(value: unknown): boolean {
   return value === true;
 }
 
+const DEFAULT_SELECTABLE = new Set([
+  'detail.html',
+  'podcast.html',
+  'software.html',
+  'tutorial.html',
+  'chapter.html',
+]);
+
 function normalizeSummary(value: unknown): TemplateSummary | null {
   if (!isRecord(value) || typeof value.name !== 'string') return null;
+  const isDefault =
+    typeof value.is_default === 'boolean'
+      ? value.is_default
+      : typeof value.is_custom === 'boolean'
+        ? !value.is_custom
+        : true;
+  const isCustom = typeof value.is_custom === 'boolean' ? value.is_custom : !isDefault;
+  const selectable = typeof value.selectable === 'boolean' ? value.selectable : DEFAULT_SELECTABLE.has(value.name);
   return {
     name: value.name,
     modified: boolOrFalse(value.modified ?? value.is_modified),
     version: numberOrNull(value.version ?? value.current_version),
     updated_at: stringOrNull(value.updated_at),
+    is_default: isDefault,
+    is_custom: isCustom,
+    selectable,
   };
 }
 
@@ -53,6 +73,14 @@ function normalizeDetail(value: unknown): TemplateDetail {
   if (!isRecord(value) || typeof value.name !== 'string') {
     throw new Error('Respuesta de plantilla no válida');
   }
+  const isDefault =
+    typeof value.is_default === 'boolean'
+      ? value.is_default
+      : typeof value.is_custom === 'boolean'
+        ? !value.is_custom
+        : true;
+  const isCustom = typeof value.is_custom === 'boolean' ? value.is_custom : !isDefault;
+  const selectable = typeof value.selectable === 'boolean' ? value.selectable : DEFAULT_SELECTABLE.has(value.name);
   return {
     name: value.name,
     source: stringOr(value.source, ''),
@@ -60,6 +88,9 @@ function normalizeDetail(value: unknown): TemplateDetail {
     version: numberOrNull(value.version ?? value.current_version),
     modified: boolOrFalse(value.modified ?? value.is_modified),
     updated_at: stringOrNull(value.updated_at),
+    is_default: isDefault,
+    is_custom: isCustom,
+    selectable,
   };
 }
 
@@ -130,5 +161,24 @@ export function restoreTemplateVersion(name: string, version: number): Promise<u
 export function resetTemplate(name: string): Promise<unknown> {
   return apiSend<unknown>(`/api/admin/templates/${encodeURIComponent(name)}/reset`, {
     method: 'POST',
+  });
+}
+
+/**
+ * Crea una plantilla. El POST real devuelve 201 con una `TemplateVersion`
+ * (`{template_name, version, source, ...}`, sin `name`), no un
+ * `TemplateDetail`: por eso el cuerpo se ignora y el llamador debe usar
+ * el nombre ya enviado para cargar el detalle con `getTemplate(name)`.
+ */
+export async function createTemplate(payload: TemplateCreateRequest): Promise<void> {
+  await apiSend<unknown>('/api/admin/templates', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTemplate(name: string): Promise<unknown> {
+  return apiSend<unknown>(`/api/admin/templates/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
   });
 }

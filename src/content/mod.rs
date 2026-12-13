@@ -17,6 +17,7 @@ pub use models::{
 };
 #[allow(unused_imports)]
 pub use templates::{
-    current_overrides, get_template_detail, list_templates, list_versions, publish_version,
-    version_source, TemplateDetail, TemplateSummary, TemplateVersion,
+    create_custom_template, current_overrides, delete_custom_template, exists_custom_template,
+    get_template_detail, list_templates, list_versions, publish_version, version_source,
+    TemplateDetail, TemplateSummary, TemplateVersion,
 };
