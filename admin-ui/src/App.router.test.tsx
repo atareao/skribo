@@ -24,13 +24,22 @@ describe('App router (sesión y navegación)', () => {
 
   it('navegación SPA: con sesión (/api/admin/me → 200) renderiza el shell y navega a Posts sin recarga', async () => {
     mockBreakpoint({ md: true });
-    const fetchMock = vi.fn(() =>
-      Promise.resolve({
+    const fetchMock = vi.fn((input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes('/api/admin/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
+        } as Response);
+      }
+      // Posts listing (y cualquier otro GET admin) devuelve lista vacía.
+      return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
-      } as Response),
-    );
+        json: () => Promise.resolve({ items: [], total: 0, limit: 10, offset: 0 }),
+      } as Response);
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     renderApp();
@@ -41,7 +50,10 @@ describe('App router (sesión y navegación)', () => {
 
     // Navegar a Posts sin recarga - el Sider usa Menu antd con role="menuitem"
     await user.click(screen.getByRole('menuitem', { name: /posts/i }));
-    await screen.findByRole('heading', { name: 'Posts' });
+    // Heading sr-only de Posts (semántico, no visible) + acción principal.
+    expect(await screen.findByRole('heading', { name: 'Posts' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: /nuevo/i });
+    expect(screen.getByPlaceholderText('Buscar posts...')).toBeInTheDocument();
   });
 
   it('sin sesión (/api/admin/me → 401) muestra Login y NO el shell', async () => {

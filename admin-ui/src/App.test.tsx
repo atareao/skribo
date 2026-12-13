@@ -104,8 +104,10 @@ describe('App (vista según sesión)', () => {
       await screen.findByText('admin@ejemplo.com'),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: /dashboard/i }),
+      screen.getByText(/panel de control del administrador/i),
     ).toBeInTheDocument();
+    // Heading semántico sr-only de Dashboard (no visible, sí en el árbol de accesibilidad).
+    expect(screen.getByRole('heading', { name: /dashboard/i })).toBeInTheDocument();
 
     // El logout vive en el dropdown de usuario (cambio de UX admin-theme).
     await user.click(

@@ -318,3 +318,25 @@ describe('deleteMedia', () => {
     expect(call[1].method).toBe('DELETE');
   });
 });
+
+describe('deletePost', () => {
+  it('maneja 204 sin lanzar y usa DELETE con encodeURIComponent', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 204,
+        json: () => Promise.resolve({}),
+      } as Response),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { deletePost } = await import('./client');
+    // ID con caracteres que deben codificarse en la URL.
+    await expect(deletePost('id 1/2?x=1')).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(call[0]).toContain(`/api/admin/posts/${encodeURIComponent('id 1/2?x=1')}`);
+    expect(call[1].method).toBe('DELETE');
+  });
+});

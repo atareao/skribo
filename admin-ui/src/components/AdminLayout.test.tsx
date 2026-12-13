@@ -53,7 +53,7 @@ function renderLayout(initialEntry = '/admin/posts') {
   );
 }
 
-describe('AdminLayout (shell admin-theme)', () => {
+describe('AdminLayout (shell sin barra superior)', () => {
   beforeEach(() => {
     logout.mockClear();
     window.localStorage.clear();
@@ -66,18 +66,22 @@ describe('AdminLayout (shell admin-theme)', () => {
     vi.restoreAllMocks();
   });
 
-  it('muestra el wordmark Skribo y el conmutador de tema', () => {
+  it('no renderiza la barra superior (header/banner) ni migas', () => {
     renderLayout();
-    expect(screen.getAllByText(/skribo/i).length).toBeGreaterThan(0);
-    // Sin preferencia guardada el modo inicial es oscuro.
-    expect(
-      screen.getByRole('button', { name: /cambiar a modo claro/i }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: /breadcrumb/i })).not.toBeInTheDocument();
   });
 
-  it('alterna el tema y persiste la preferencia', async () => {
+  it('muestra el wordmark Skribo y la versión en el sidebar', () => {
+    renderLayout();
+    expect(screen.getAllByText(/skribo/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument();
+  });
+
+  it('muestra el conmutador de tema en el sidebar y persiste la preferencia', async () => {
     const user = userEvent.setup();
     renderLayout();
+    // Sin preferencia guardada el modo inicial es oscuro.
     const toggle = screen.getByRole('button', { name: /cambiar a modo claro/i });
     await user.click(toggle);
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
@@ -92,12 +96,6 @@ describe('AdminLayout (shell admin-theme)', () => {
     expect(menuitem.closest('li')).toHaveClass('ant-menu-item-selected');
   });
 
-  it('muestra breadcrumbs de la sección actual', () => {
-    renderLayout('/admin/posts');
-    const nav = screen.getByRole('navigation', { name: /breadcrumb/i });
-    expect(within(nav).getByText(/posts/i)).toBeInTheDocument();
-  });
-
   it('dropdown de usuario muestra email y permite cerrar sesión', async () => {
     const user = userEvent.setup();
     renderLayout();
@@ -109,16 +107,41 @@ describe('AdminLayout (shell admin-theme)', () => {
     expect(logout).toHaveBeenCalled();
   });
 
-  it('en móvil muestra Drawer al abrir menú y conserva aria-label', async () => {
+  it('sidebar desktop es colapsable y oculta textos al colapsar', async () => {
+    const user = userEvent.setup();
+    renderLayout();
+    const collapseBtn = screen.getByRole('button', { name: /contraer menú lateral/i });
+    expect(screen.getByText('admin@ejemplo.com')).toBeInTheDocument();
+    expect(screen.getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument();
+
+    await user.click(collapseBtn);
+
+    expect(
+      screen.getByRole('button', { name: /expandir menú lateral/i }),
+    ).toBeInTheDocument();
+    // Al colapsar se ocultan email y versión (solo iconos).
+    expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^v\d+\.\d+\.\d+/)).not.toBeInTheDocument();
+    // El menú sigue existiendo (iconos).
+    expect(screen.getByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
+  });
+
+  it('en móvil muestra botón abrir menú, abre Drawer con controles y versión', async () => {
     const user = userEvent.setup();
     mockBreakpoint({ md: false });
     renderLayout();
     const trigger = screen.getByRole('button', { name: /abrir menú/i });
     expect(trigger).toHaveAttribute('aria-label', 'Abrir menú');
     await user.click(trigger);
-    expect(await screen.findByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
-    // El cierre de sesión sigue accesible desde el dropdown de usuario.
-    await user.click(screen.getByRole('button', { name: /admin@ejemplo.com/i }));
+
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
+    // Controles dentro del drawer.
+    expect(within(drawer).getByRole('button', { name: /cambiar a modo claro/i })).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: /admin@ejemplo.com/i })).toBeInTheDocument();
+    expect(within(drawer).getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument();
+    // Cerrar sesión accesible desde el dropdown de usuario dentro del drawer.
+    await user.click(within(drawer).getByRole('button', { name: /admin@ejemplo.com/i }));
     expect(
       await screen.findByRole('menuitem', { name: /cerrar sesión/i }),
     ).toBeInTheDocument();

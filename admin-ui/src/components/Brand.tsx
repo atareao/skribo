@@ -4,13 +4,15 @@ import { BRAND_COLOR } from '../theme/tokens.ts';
 export interface BrandProps {
   /** Tamaño del wordmark (font-size). */
   size?: number;
+  /** Si es true, muestra solo la marca (sidebar colapsado), sin el wordmark. */
+  collapsed?: boolean;
 }
 
 /**
  * Identidad de marca del panel: icono sobre fondo teal + wordmark «Skribo».
  * El color es constante de marca (no depende del algoritmo claro/oscuro).
  */
-export default function Brand({ size = 20 }: BrandProps) {
+export default function Brand({ size = 20, collapsed = false }: BrandProps) {
   return (
     <span
       data-testid="skribo-brand"
@@ -41,7 +43,7 @@ export default function Brand({ size = 20 }: BrandProps) {
       >
         <FileTextOutlined aria-hidden="true" />
       </span>
-      Skribo
+      {collapsed ? null : <span>Skribo</span>}
     </span>
   );
 }
