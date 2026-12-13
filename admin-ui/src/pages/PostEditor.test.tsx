@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { Grid } from 'antd';
 import { buildMediaMarkdown } from '../utils/markdown';
 
@@ -41,27 +41,27 @@ const existingPost: Post = {
 };
 
 function renderNew() {
-  return render(
-    <MemoryRouter initialEntries={['/admin/posts/new']}>
-      <Routes>
-        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
-        <Route path="/admin/posts/new" element={<PostNew />} />
-        <Route path="/admin/posts/:id" element={<PostEdit />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/posts', element: <div>Listado de posts</div> },
+      { path: '/admin/posts/new', element: <PostNew /> },
+      { path: '/admin/posts/:id', element: <PostEdit /> },
+    ],
+    { initialEntries: ['/admin/posts/new'] },
   );
+  return render(<RouterProvider router={router} />);
 }
 
 function renderEdit(id = '123') {
-  return render(
-    <MemoryRouter initialEntries={[`/admin/posts/${id}`]}>
-      <Routes>
-        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
-        <Route path="/admin/posts/new" element={<PostNew />} />
-        <Route path="/admin/posts/:id" element={<PostEdit />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/posts', element: <div>Listado de posts</div> },
+      { path: '/admin/posts/new', element: <PostNew /> },
+      { path: '/admin/posts/:id', element: <PostEdit /> },
+    ],
+    { initialEntries: [`/admin/posts/${id}`] },
   );
+  return render(<RouterProvider router={router} />);
 }
 
 describe('Editor de posts', () => {

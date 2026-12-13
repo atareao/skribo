@@ -1,9 +1,9 @@
 import { screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
 import App from './App.tsx';
+import { createMemoryAppRouter } from './router.tsx';
 import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
@@ -44,7 +44,7 @@ describe('App (vista según sesión)', () => {
     );
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     expect(
@@ -66,7 +66,7 @@ describe('App (vista según sesión)', () => {
     );
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     expect(
@@ -97,7 +97,7 @@ describe('App (vista según sesión)', () => {
     });
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     expect(
@@ -128,7 +128,7 @@ describe('App (vista según sesión)', () => {
     });
 
     renderWithProviders(
-      <MemoryRouter initialEntries={['/admin/setup']}><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin/setup'])} />,
     );
 
     expect(
@@ -144,7 +144,7 @@ describe('App (vista según sesión)', () => {
     );
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/no se pudo comprobar la sesión/i);
@@ -171,7 +171,7 @@ describe('App (vista según sesión)', () => {
     );
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     const trigger = await screen.findByRole('button', { name: /abrir menú/i });
@@ -202,7 +202,7 @@ describe('App (vista según sesión)', () => {
     );
 
     renderWithProviders(
-      <MemoryRouter><App /></MemoryRouter>,
+      <App router={createMemoryAppRouter(['/admin'])} />,
     );
 
     expect(await screen.findByText('admin@ejemplo.com')).toBeInTheDocument();
