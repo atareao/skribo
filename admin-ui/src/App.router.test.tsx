@@ -1,22 +1,17 @@
 import { screen, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import App from './App.tsx';
+import { createMemoryAppRouter } from './router.tsx';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
-import type { ReactNode } from 'react';
 import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
   vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
 }
 
-function renderWithRouter(ui: ReactNode) {
-  return renderWithProviders(
-    <MemoryRouter initialEntries={['/admin']}>
-      {ui}
-    </MemoryRouter>,
-  );
+function renderApp() {
+  return renderWithProviders(<App router={createMemoryAppRouter(['/admin'])} />);
 }
 
 const user = userEvent.setup();
@@ -38,7 +33,7 @@ describe('App router (sesión y navegación)', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
     // Shell rendered con email y control de usuario (logout dentro del dropdown).
     await screen.findByText('admin@ejemplo.com');
@@ -60,7 +55,7 @@ describe('App router (sesión y navegación)', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
     // Muestra Login, no el layout admin
     await screen.findByRole('button', {
@@ -89,7 +84,7 @@ describe('App router (sesión y navegación)', () => {
       );
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
     // Esperar a que cargue con sesión
     await screen.findByText('admin@ejemplo.com');

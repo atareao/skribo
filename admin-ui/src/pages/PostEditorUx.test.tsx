@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { Grid } from 'antd';
 import { renderWithProviders } from '../test/renderWithProviders.tsx';
 import PostNew from './PostNew.tsx';
@@ -40,27 +40,27 @@ function mockBreakpoint(md: boolean) {
 }
 
 function renderNew() {
-  return renderWithProviders(
-    <MemoryRouter initialEntries={['/admin/posts/new']}>
-      <Routes>
-        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
-        <Route path="/admin/posts/new" element={<PostNew />} />
-        <Route path="/admin/posts/:id" element={<PostEdit />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/posts', element: <div>Listado de posts</div> },
+      { path: '/admin/posts/new', element: <PostNew /> },
+      { path: '/admin/posts/:id', element: <PostEdit /> },
+    ],
+    { initialEntries: ['/admin/posts/new'] },
   );
+  return renderWithProviders(<RouterProvider router={router} />);
 }
 
 function renderEdit(id = '123') {
-  return renderWithProviders(
-    <MemoryRouter initialEntries={[`/admin/posts/${id}`]}>
-      <Routes>
-        <Route path="/admin/posts" element={<div>Listado de posts</div>} />
-        <Route path="/admin/posts/new" element={<PostNew />} />
-        <Route path="/admin/posts/:id" element={<PostEdit />} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/posts', element: <div>Listado de posts</div> },
+      { path: '/admin/posts/new', element: <PostNew /> },
+      { path: '/admin/posts/:id', element: <PostEdit /> },
+    ],
+    { initialEntries: [`/admin/posts/${id}`] },
   );
+  return renderWithProviders(<RouterProvider router={router} />);
 }
 
 describe('PostEditor UX: layout dos columnas', () => {
@@ -283,14 +283,130 @@ describe('PostEditor UX: borrador local', () => {
 
   it('avisa antes de cancelar con cambios sin guardar', async () => {
     const user = userEvent.setup();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     mockBreakpoint(true);
     renderNew();
 
     fireEvent.change(screen.getByLabelText(/contenido/i), { target: { value: 'Texto sin guardar' } });
     await user.click(screen.getByRole('button', { name: /cancelar/i }));
 
-    expect(confirmSpy).toHaveBeenCalled();
+    // El guard SPA (useBlocker) muestra la confirmación; quedarse no navega.
+    expect(await screen.findByRole('button', { name: 'Salir sin guardar' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Quedarme' }));
     expect(screen.getByLabelText(/contenido/i)).toHaveValue('Texto sin guardar');
+    expect(screen.queryByText('Listado de posts')).not.toBeInTheDocument();
+  });
+});
+
+
+describe('PostEditor UX: guard de navegación SPA (useBlocker)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  function renderNewDataRouter() {
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/admin/posts',
+          element: <div>Listado de posts</div>,
+        },
+        {
+          path: '/admin/posts/new',
+          element: (
+            <>
+              <Link to="/admin/posts">Ir al listado</Link>
+              <PostNew />
+            </>
+          ),
+        },
+      ],
+      { initialEntries: ['/admin/posts/new'] },
+    );
+    const utils = renderWithProviders(<RouterProvider router={router} />);
+    return { ...utils, router };
+  }
+
+  it('con cambios sucios bloquea navegación SPA y permite quedarse', async () => {
+    const user = userEvent.setup();
+    mockBreakpoint(true);
+    const { router } = renderNewDataRouter();
+
+    const content = screen.getByLabelText(/contenido/i);
+    fireEvent.change(content, { target: { value: 'hola sucio' } });
+    expect(screen.getByText(/cambios sin guardar/i)).toBeInTheDocument();
+
+    await user.click(screen.getByText('Ir al listado'));
+
+    expect(await screen.findByText('Salir sin guardar')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/admin/posts/new');
+
+    await user.click(screen.getByRole('button', { name: 'Quedarme' }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/admin/posts/new');
+    });
+    expect(screen.queryByText('Listado de posts')).not.toBeInTheDocument();
+  });
+
+  it('con cambios sucios permite salir y navega', async () => {
+    const user = userEvent.setup();
+    mockBreakpoint(true);
+    const { router } = renderNewDataRouter();
+
+    const content = screen.getByLabelText(/contenido/i);
+    fireEvent.change(content, { target: { value: 'hola sucio' } });
+
+    await user.click(screen.getByText('Ir al listado'));
+
+    const leave = await screen.findByRole('button', { name: 'Salir sin guardar' });
+    await user.click(leave);
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/admin/posts');
+    });
+  });
+
+  it('sin cambios navega sin confirmación', async () => {
+    const user = userEvent.setup();
+    mockBreakpoint(true);
+    const { router } = renderNewDataRouter();
+
+    // sin tocar nada
+    expect(screen.getByText(/sin cambios pendientes/i)).toBeInTheDocument();
+
+    await user.click(screen.getByText('Ir al listado'));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/admin/posts');
+    });
+    expect(screen.queryByText('Salir sin guardar')).not.toBeInTheDocument();
+  });
+
+  it('guardar con cambios sucios navega al listado sin que el guard bloquee (savedRef)', async () => {
+    const user = userEvent.setup();
+    // POST (crear) exitoso, mismo patrón que el resto del fichero.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(201, { ...existingPost, id: '999', title: 'Mi post nuevo', slug: 'mi-post-nuevo' })),
+    );
+    mockBreakpoint(true);
+    const { router } = renderNewDataRouter();
+
+    await user.type(screen.getByLabelText(/^título$/i), 'Mi post nuevo');
+    await user.type(screen.getByLabelText(/slug/i), 'mi-post-nuevo');
+    fireEvent.change(screen.getByLabelText(/contenido/i), { target: { value: 'hola sucio' } });
+    expect(screen.getByText(/cambios sin guardar/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^guardar$/i }));
+
+    // savedRef=true antes de navigate(): useBlocker no debe interceptar.
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/admin/posts');
+    });
+    expect(screen.queryByText('Salir sin guardar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Salir sin guardar' })).not.toBeInTheDocument();
   });
 });

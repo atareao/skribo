@@ -1,0 +1,59 @@
+import type { RouteObject } from 'react-router-dom';
+import { createBrowserRouter, createMemoryRouter, Navigate } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext.tsx';
+import SetupWizard from './pages/SetupWizard.tsx';
+import AdminGate from './components/AdminGate.tsx';
+import Dashboard from './pages/Dashboard.tsx';
+import Posts from './pages/Posts.tsx';
+import PostNew from './pages/PostNew.tsx';
+import PostEdit from './pages/PostEdit.tsx';
+import Settings from './pages/Settings.tsx';
+import Media from './pages/Media.tsx';
+
+/**
+ * Rutas del panel admin (data router).
+ *
+ * El data router es requisito para `useBlocker` (guard de navegación SPA
+ * del editor): solo funciona dentro de un RouterProvider. Se preservan
+ * exactamente los paths/semántica previos: `/admin/setup` fuera del gate,
+ * layout `/admin` con AuthProvider + AdminGate, índice Dashboard y
+ * fallback `*` → /admin. Redirects se carga con `lazy` de react-router
+ * para mantener el code-splitting anterior (React.lazy + Suspense).
+ */
+export const routes: RouteObject[] = [
+  { path: '/admin/setup', element: <SetupWizard /> },
+  {
+    path: '/admin',
+    element: (
+      <AuthProvider>
+        <AdminGate />
+      </AuthProvider>
+    ),
+    children: [
+      { index: true, element: <Dashboard /> },
+      { path: 'posts', element: <Posts /> },
+      { path: 'posts/new', element: <PostNew /> },
+      { path: 'posts/:id', element: <PostEdit /> },
+      { path: 'settings', element: <Settings /> },
+      { path: 'media', element: <Media /> },
+      {
+        path: 'redirects',
+        lazy: async () => {
+          const mod = await import('./pages/Redirects.tsx');
+          return { Component: mod.default };
+        },
+      },
+    ],
+  },
+  { path: '*', element: <Navigate to="/admin" replace /> },
+];
+
+/** Router de producción (historial del navegador). */
+export function createAppRouter() {
+  return createBrowserRouter(routes);
+}
+
+/** Router en memoria para tests: mismas rutas, historial aislado. */
+export function createMemoryAppRouter(initialEntries: string[] = ['/admin']) {
+  return createMemoryRouter(routes, { initialEntries });
+}

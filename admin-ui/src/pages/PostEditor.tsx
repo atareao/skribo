@@ -1,7 +1,7 @@
-import { Alert, Button, Grid, Input, InputNumber, Segmented, Select, Spin, Switch, Tabs, theme } from 'antd';
+import { Alert, Button, Grid, Input, InputNumber, Modal, Segmented, Select, Spin, Switch, Tabs, theme } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useBlocker, useNavigate } from 'react-router-dom';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
 import MediaPicker from '../components/MediaPicker';
 import MarkdownToolbar from '../components/MarkdownToolbar';
@@ -487,7 +487,16 @@ export default function PostEditor({ postId }: PostEditorProps) {
     data: currentDraftData,
     enabled: !loading && !loadError && !saving && !savedRef.current && isDirty,
   });
-  // SPA nav guard pendiente: requiere data router
+  // Guard de navegación SPA: con cambios sin guardar, el data router
+  // bloquea la salida y este componente pide confirmación (abajo).
+  // La función lee refs para no bloquear la navegación posterior a
+  // guardar: `savedRef` ya es true en ese momento aunque el baseline
+  // aún no se haya re-renderizado.
+  const isDirtyRef = useRef(false);
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+  const blocker = useBlocker(() => isDirtyRef.current && !savedRef.current);
   useUnsavedChangesWarning(isDirty);
 
   function applyDraftData(data: PostDraftData): void {
@@ -744,15 +753,8 @@ export default function PostEditor({ postId }: PostEditorProps) {
   }, [postId]);
 
   function handleCancel(): void {
-    if (isDirty) {
-      let proceed = true;
-      try {
-        proceed = window.confirm('Tienes cambios sin guardar. ¿Seguro que quieres salir sin guardarlos?');
-      } catch {
-        proceed = true;
-      }
-      if (!proceed) return;
-    }
+    // Con cambios sin guardar, useBlocker intercepta esta navegación y
+    // muestra la confirmación Quedarme/Salir; sin cambios, navega directo.
     navigate('/admin/posts');
   }
 
@@ -1679,6 +1681,17 @@ export default function PostEditor({ postId }: PostEditorProps) {
 
         {actionBar}
       </form>
+
+      <Modal
+        title="Cambios sin guardar"
+        open={blocker.state === 'blocked'}
+        okText="Salir sin guardar"
+        cancelText="Quedarme"
+        onOk={() => blocker.proceed?.()}
+        onCancel={() => blocker.reset?.()}
+      >
+        <p>Tienes cambios sin guardar. Si sales ahora, se perderán.</p>
+      </Modal>
 
       <MediaPicker
         open={pickerOpen}
