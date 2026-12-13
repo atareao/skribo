@@ -1,10 +1,10 @@
 # Edición de plantillas públicas (`/admin/templates`)
 
-Edición desde el panel admin de las 10 plantillas públicas de Skribo, persistidas en BD con las embebidas `rust-embed` como original/fallback. Issue #69 · Plan `plans/PLAN-022.md` · Change OpenSpec `template-editor`.
+Edición desde el panel admin de las 10 plantillas públicas de Skribo, persistidas en BD con las embebidas `rust-embed` como original/fallback. Issue #69 · Plan `plans/PLAN-022.md` · Change OpenSpec `template-editor`. Vistas propias por ruta (issue #75 · `plans/PLAN-025.md`).
 
 ## Qué es
 
-Nueva página `/admin/templates` para editar las plantillas MiniJinja del sitio público sin recompilar el binario: preview en vivo, historial de versiones, validación de sintaxis/entorno y reset al original embebido. Un override corrupto nunca rompe el sitio: al arrancar/recargar se descarta con `warn!` y se sirve el embebido.
+Edición de las plantillas MiniJinja del sitio público sin recompilar el binario: listado, creación de plantillas ad-hoc y edición a página completa con preview en vivo, historial de versiones, validación de sintaxis/entorno y reset al original embebido. Un override corrupto nunca rompe el sitio: al arrancar/recargar se descarta con `warn!` y se sirve el embebido.
 
 ## Ficheros implicados
 
@@ -40,13 +40,18 @@ Todas bajo `auth_middleware` (OIDC). El cliente admin normaliza alias (`is_modif
 
 ## UI
 
-Lista de las 10 con badge original/modificada; editor con preview en iframe `sandbox=""` (`srcDoc`), errores 400 inline, historial con restaurar (confirmando descarte de cambios locales), reset con confirmación, confirmación al cambiar de plantilla con cambios sin guardar y bloqueo de navegación SPA (`useBlocker`, mismo patrón que el editor de posts).
+La edición usa vistas propias por ruta (issue #75, PLAN-025):
+
+- **`/admin/templates` (lista):** muestra las 10 plantillas con badge original/modificada y acceso a crear/editar.
+- **`/admin/templates/new` (creación):** formulario con nombre + source + guardar para crear una plantilla ad-hoc. No ofrece preview real hasta que la plantilla exista (aún no hay nombre persistido sobre el que renderizar).
+- **`/admin/templates/:name` (edición, página completa):** editor de source, preview en iframe `sandbox=""` (`srcDoc`), errores 400 inline, historial con restaurar (confirmando descarte de cambios locales). Reset solo visible/operativo en plantillas default (embebidas); borrar solo en plantillas ad-hoc. Guarda cambios sin guardar con confirmación y bloqueo de navegación SPA (`useBlocker`, mismo patrón que el editor de posts).
 
 ## Decisiones
 
 - **BD, no ficheros:** coherente con «cero ficheros de configuración» y el despliegue en contenedor inmutable; el embebido es el original/fallback inmutable.
 - **Publicar = validar + persistir:** no hay estado borrador separado en v1; un source que no compila nunca llega a BD como vigente (incluye restore de históricos).
 - **Serialización de mutaciones:** lock async en `TemplateStore` para validate+publish+reload atómicos a nivel lógico.
+- **Rutas propias por vista (PLAN-025):** la lista, la creación y la edición dejan de compartir un único panel/modal y pasan a rutas dedicadas, lo que permite enlaces directos y un guard de navegación coherente por pantalla.
 
 ## Follow-ups
 
@@ -55,4 +60,4 @@ Lista de las 10 con badge original/modificada; editor con preview en iframe `san
 
 ## Plantillas ad-hoc (crear/borrar)
 
-Las plantillas que no vienen embebidas en el binario se llaman ad-hoc: se crean desde `/admin/templates` con el botón «Nueva» (nombre kebab `*.html` + source inicial) y se borran con la acción Borrar, deshabilitada en las embebidas (default). La API es `POST /api/admin/templates` (valida nombre, 409 si duplica embebida/existente, valida el entorno candidato completo antes de persistir la v1) y `DELETE /api/admin/templates/{name}` (403 en embebidas; en ad-hoc borra fila y versiones y recarga el store). El listado/detalle exponen `is_default`, `is_custom` y `selectable`; una ad-hoc existente es seleccionable en el selector «Plantilla» de un post (`docs/post-template.md`), y al borrarla los contenidos que la usaban vuelven a `detail.html` con `warn!`. `reset` en ad-hoc responde 400 (no hay original embebido). El store carga las ad-hoc junto a embebidas+overrides resolviendo dependencias entre ellas (una ad-hoc corrupta se descarta con warn, nunca rompe el arranque).
+Las plantillas que no vienen embebidas en el binario se llaman ad-hoc. Se crean desde `/admin/templates/new` (botón «Nueva» en el listado) indicando nombre kebab `*.html` + source inicial, y se guardan sin preview real hasta que existen. Se borran desde la vista de edición `/admin/templates/:name` con la acción Borrar, deshabilitada en las embebidas (default). La API es `POST /api/admin/templates` (valida nombre, 409 si duplica embebida/existente, valida el entorno candidato completo antes de persistir la v1) y `DELETE /api/admin/templates/{name}` (403 en embebidas; en ad-hoc borra fila y versiones y recarga el store). El listado/detalle exponen `is_default`, `is_custom` y `selectable`; una ad-hoc existente es seleccionable en el selector «Plantilla» de un post (`docs/post-template.md`), y al borrarla los contenidos que la usaban vuelven a `detail.html` con `warn!`. `reset` en ad-hoc responde 400 (no hay original embebido). El store carga las ad-hoc junto a embebidas+overrides resolviendo dependencias entre ellas (una ad-hoc corrupta se descarta con warn, nunca rompe el arranque).

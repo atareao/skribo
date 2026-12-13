@@ -46,7 +46,21 @@ export const routes: RouteObject[] = [
       {
         path: 'templates',
         lazy: async () => {
-          const mod = await import('./pages/Templates.tsx');
+          const mod = await import('./pages/TemplatesList.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'templates/new',
+        lazy: async () => {
+          const mod = await import('./pages/TemplateNew.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'templates/:name',
+        lazy: async () => {
+          const mod = await import('./pages/TemplateEdit.tsx');
           return { Component: mod.default };
         },
       },
