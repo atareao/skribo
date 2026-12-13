@@ -39,9 +39,11 @@ function isNumericSetting(s: SettingValue): boolean {
   );
 }
 
+const MULTILINE_KEYS = new Set(['seo.robots_txt']);
+
 /** Campos cuyo contenido es multilínea y se editan en un textarea. */
-function isMultilineSetting(key: string): boolean {
-  return key.endsWith('robots_txt');
+function isMultilineSetting(s: SettingValue): boolean {
+  return MULTILINE_KEYS.has(s.key);
 }
 
 function initialValue(s: SettingValue): string {
@@ -331,7 +333,7 @@ export default function Settings() {
                                   }
                                 />
                               </div>
-                            ) : isMultilineSetting(s.key) ? (
+                            ) : isMultilineSetting(s) ? (
                               <Input.TextArea
                                 id={s.key}
                                 rows={6}

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import PageHeader from './PageHeader.tsx';
 
 describe('PageHeader', () => {
-  it('renderiza título, descripción y acciones alineadas', async () => {
+  it('renderiza heading semántico sr-only, descripción y acciones', async () => {
     const user = userEvent.setup();
     const onAction = vi.fn();
     render(
@@ -19,7 +19,13 @@ describe('PageHeader', () => {
         }
       />,
     );
-    expect(screen.getByRole('heading', { name: 'Posts' })).toBeInTheDocument();
+
+    const heading = screen.getByRole('heading', { name: 'Posts' });
+    expect(heading).toBeInTheDocument();
+    expect(heading.tagName).toBe('H2');
+    // Visualmente oculto (sr-only), no título prominente visible.
+    expect(heading).toHaveStyle({ position: 'absolute', width: '1px', height: '1px' });
+
     expect(screen.getByText('Gestiona las entradas')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /nuevo/i }));
     expect(onAction).toHaveBeenCalledTimes(1);
@@ -40,15 +46,8 @@ describe('PageHeader', () => {
 
     const root = container.firstElementChild as HTMLElement;
     expect(root.style.marginBottom).toBe('23px');
-
     expect(root.style.rowGap).toBe('11px');
     expect(root.style.columnGap).toBe('17px');
-
-    const heading = screen.getByRole('heading', { name: 'Posts' });
-    expect(heading.style.marginBottom).toBe('3px');
-    expect(heading.style.marginTop).toBe('0px');
-    expect(heading.style.marginLeft).toBe('0px');
-    expect(heading.style.marginRight).toBe('0px');
 
     const actions = screen.getByRole('button', { name: /nuevo/i }).parentElement as HTMLElement;
     expect(actions.style.gap).toBe('5px');
@@ -68,13 +67,12 @@ describe('PageHeader', () => {
     expect(root.style.rowGap).toBe('12px');
     expect(root.style.columnGap).toBe('16px');
 
-    const heading = screen.getByRole('heading', { name: 'Posts' });
-    expect(heading.style.marginBottom).toBe('4px');
-    expect(heading.style.marginTop).toBe('0px');
-    expect(heading.style.marginLeft).toBe('0px');
-    expect(heading.style.marginRight).toBe('0px');
-
     const actions = screen.getByRole('button', { name: /nuevo/i }).parentElement as HTMLElement;
     expect(actions.style.gap).toBe('8px');
+  });
+
+  it('no renderiza nada cuando no hay título, descripción ni acciones', () => {
+    const { container } = render(<PageHeader />);
+    expect(container.firstChild).toBeNull();
   });
 });

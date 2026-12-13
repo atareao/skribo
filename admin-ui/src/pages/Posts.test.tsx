@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ConfigProvider } from 'antd';
+import { ConfigProvider, message } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import Posts from './Posts';
 
@@ -73,6 +73,7 @@ function renderPostsWithTheme(initialEntry = '/admin/posts') {
 }
 
 afterEach(() => {
+  message.destroy();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -323,6 +324,172 @@ describe('Posts listing', () => {
     const pagination = container.querySelector('.ant-pagination') as HTMLElement | null;
     expect(pagination).not.toBeNull();
     expect(pagination?.style.marginTop).toBe(`${SPACING_TOKENS.marginLG}px`);
+  });
+
+  it('Mostrar enlaza a la URL pública por tipo y no aparece en capítulos', async () => {
+    const fetchMock = mockFetchOk({
+      items: [
+        makePost({ id: '1', title: 'Post público', slug: 'hola-mundo', post_type: 'post', status: 'published', visibility: 'public' }),
+        makePost({ id: '2', title: 'Página pública', slug: 'contacto', post_type: 'page', status: 'published', visibility: 'public' }),
+        makePost({ id: '3', title: 'Capítulo uno', slug: 'capitulo-1', post_type: 'chapter', status: 'published', visibility: 'public' }),
+      ],
+      total: 3,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('Post público')).toBeInTheDocument();
+
+    const showPost = screen.getByRole('link', { name: 'Mostrar Post público' });
+    expect(showPost).toHaveAttribute('href', '/post/hola-mundo/');
+    expect(showPost).toHaveAttribute('target', '_blank');
+
+    const showPage = screen.getByRole('link', { name: 'Mostrar Página pública' });
+    expect(showPage).toHaveAttribute('href', '/page/contacto/');
+    expect(showPage).toHaveAttribute('target', '_blank');
+
+    expect(screen.queryByRole('link', { name: 'Mostrar Capítulo uno' })).not.toBeInTheDocument();
+    // Borrar sí existe para todos, incluidos capítulos.
+    expect(screen.getByRole('button', { name: 'Borrar Capítulo uno' })).toBeInTheDocument();
+  });
+
+  it('no muestra Mostrar en posts draft o privados (solo publicado y público)', async () => {
+    const fetchMock = mockFetchOk({
+      items: [
+        makePost({ id: '1', title: 'Borrador', slug: 'borrador', post_type: 'post', status: 'draft', visibility: 'public' }),
+        makePost({ id: '2', title: 'Privado publicado', slug: 'privado', post_type: 'post', status: 'published', visibility: 'private' }),
+        makePost({ id: '3', title: 'Publicado público', slug: 'visible', post_type: 'post', status: 'published', visibility: 'public' }),
+      ],
+      total: 3,
+      limit: 10,
+      offset: 0,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('Publicado público')).toBeInTheDocument();
+
+    expect(screen.queryByRole('link', { name: 'Mostrar Borrador' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Mostrar Privado publicado' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Mostrar Publicado público' })).toHaveAttribute('href', '/post/visible/');
+  });
+
+  it('Borrar pide confirmación, llama DELETE y refresca el listado', async () => {
+    const user = userEvent.setup();
+    let deleted = false;
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'DELETE') {
+        deleted = true;
+        return { ok: true, status: 204, json: async () => ({}) } as Response;
+      }
+      void url;
+      const items = deleted
+        ? [makePost({ id: '2', title: 'Queda' })]
+        : [
+            makePost({ id: '1', title: 'A borrar' }),
+            makePost({ id: '2', title: 'Queda' }),
+          ];
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ items, total: items.length, limit: 10, offset: 0 }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('A borrar')).toBeInTheDocument();
+    const getCallsBefore = fetchMock.mock.calls.filter((c) => !c[1]?.method).length;
+
+    await user.click(screen.getByRole('button', { name: 'Borrar A borrar' }));
+    // Confirmación previa a la llamada DELETE.
+    expect(
+      fetchMock.mock.calls.some((c) => c[1]?.method === 'DELETE'),
+    ).toBe(false);
+    expect(await screen.findByText('¿Borrar este post?')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Borrar' }));
+
+    await waitFor(() => {
+      const deleteCall = fetchMock.mock.calls.find((c) => c[1]?.method === 'DELETE');
+      expect(deleteCall).toBeDefined();
+      expect(String(deleteCall![0])).toContain('/api/admin/posts/1');
+    });
+
+    // Refresco: nueva GET y el borrado desaparece de la tabla.
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter((c) => !c[1]?.method).length).toBeGreaterThan(getCallsBefore);
+      expect(screen.queryByText('A borrar')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Queda')).toBeInTheDocument();
+  });
+
+  it('al borrar el último de una página >1 retrocede a la página anterior', async () => {
+    const user = userEvent.setup();
+    let deleted = false;
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'DELETE') {
+        deleted = true;
+        return { ok: true, status: 204, json: async () => ({}) } as Response;
+      }
+      const offset = Number(new URLSearchParams(url.split('?')[1] ?? '').get('offset') ?? '0');
+      if (offset > 0 && !deleted) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [makePost({ id: '11', title: 'Último' })],
+            total: 11,
+            limit: 10,
+            offset: 10,
+          }),
+        } as Response;
+      }
+      if (offset > 0 && deleted) {
+        // La página anterior (offset=0) vuelve a mostrar el primer elemento.
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [makePost({ id: '1', title: 'Primero' })],
+            total: 10,
+            limit: 10,
+            offset: 0,
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [makePost({ id: '1', title: 'Primero' })],
+          total: deleted ? 10 : 11,
+          limit: 10,
+          offset: 0,
+        }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPosts('/admin/posts');
+    expect(await screen.findByText('Primero')).toBeInTheDocument();
+    const page2Btn = await screen.findByRole('listitem', { name: '2' });
+    await user.click(within(page2Btn).getByText('2'));
+    expect(await screen.findByText('Último')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Borrar Último' }));
+    await user.click(await screen.findByRole('button', { name: 'Borrar' }));
+
+    expect(await screen.findByText('Primero')).toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    // Tras borrar, la última GET pide offset=0 (página anterior), no offset=10.
+    const lastGet = [...fetchMock.mock.calls].reverse().find((c) => !c[1]?.method);
+    expect(String(lastGet![0])).toContain('offset=0');
+    void urls;
   });
 
   it('aplica marginBottom tokenizado al alert de error', async () => {

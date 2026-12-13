@@ -1,9 +1,9 @@
-import { Table, Input, Select, Pagination, Alert, Button, Empty, Flex, theme } from 'antd';
+import { Table, Input, Select, Pagination, Alert, Button, Empty, Flex, Popconfirm, Space, theme, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../components/PageHeader.tsx';
-import { apiGet } from '../api/client';
+import { apiGet, deletePost } from '../api/client';
 import type { ListPostsResponse, Post, PostStatus, PostType } from '../types/content';
 
 const POST_TYPES: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast', 'software', 'note'];
@@ -23,6 +23,21 @@ function isPostType(v: string | null): v is PostType {
 function isPostStatus(v: string | null): v is PostStatus {
   return v !== null && (POST_STATUSES as readonly string[]).includes(v);
 }
+const PUBLIC_PREFIX = {
+  post: '/post',
+  page: '/page',
+  tutorial: '/tutorial',
+  podcast: '/podcast',
+  software: '/software',
+  note: '/note',
+} as const;
+
+/** URL pública de un post según su tipo; los capítulos no tienen URL propia en el listado. */
+function publicPostUrl(post: Pick<Post, 'post_type' | 'slug'>): string | null {
+  if (post.post_type === 'chapter' || !post.slug) return null;
+  return `${PUBLIC_PREFIX[post.post_type]}/${post.slug}/`;
+}
+
 function errorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : fallback;
   if (!raw) return fallback;
@@ -64,6 +79,8 @@ export default function Posts(props: PostsProps) {
   const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ limit: 10, offset: 0 });
   const [total, setTotal] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,7 +127,7 @@ export default function Posts(props: PostsProps) {
       cancelled = true;
       controller.abort();
     };
-  }, [currentPostType, currentStatus, currentQ, pagination.limit, pagination.offset]);
+  }, [currentPostType, currentStatus, currentQ, pagination.limit, pagination.offset, reloadKey]);
 
   useEffect(() => () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -151,6 +168,31 @@ export default function Posts(props: PostsProps) {
 
   const currentPage = pagination.limit > 0 ? Math.floor(pagination.offset / pagination.limit) + 1 : 1;
 
+  const handleDelete = useCallback(
+    async (post: Post) => {
+      setDeletingId(post.id);
+      try {
+        await deletePost(post.id);
+        void message.success('Post borrado');
+        // Patrón Media: si era el último elemento de una página >1, retroceder
+        // de página ya recarga la lista; en el resto, bump de reloadKey.
+        if (posts.length === 1 && pagination.offset > 0) {
+          setPagination((prev) => ({
+            limit: prev.limit,
+            offset: Math.max(0, prev.offset - prev.limit),
+          }));
+        } else {
+          setReloadKey((k) => k + 1);
+        }
+      } catch (err) {
+        void message.error(errorMessage(err, 'Error al borrar el post'));
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [posts.length, pagination.offset],
+  );
+
   const columns: ColumnsType<Post> = useMemo(() => [
     { title: 'Título', dataIndex: 'title', key: 'title' },
     { title: 'Tipo', dataIndex: 'post_type', key: 'post_type' },
@@ -159,11 +201,38 @@ export default function Posts(props: PostsProps) {
     {
       title: 'Acciones',
       key: 'actions',
-      render: (_v: unknown, record: Post) => (
-        <Button aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
-      ),
+      render: (_v: unknown, record: Post) => {
+        const url = publicPostUrl(record);
+        return (
+          <Space size="small">
+            <Button aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
+            {record.status === "published" && record.visibility === "public" && record.slug && url !== null ? (
+              <Button
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Mostrar ${record.title}`}
+              >
+                Mostrar
+              </Button>
+            ) : null}
+            <Popconfirm
+              title="¿Borrar este post?"
+              description="Esta acción no se puede deshacer."
+              okText="Borrar"
+              cancelText="Cancelar"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <Button danger aria-label={`Borrar ${record.title}`} loading={deletingId === record.id}>
+                Borrar
+              </Button>
+            </Popconfirm>
+          </Space>
+        );
+      },
     },
-  ], [navigate]);
+  ], [navigate, handleDelete, deletingId]);
 
   return (
     <div>

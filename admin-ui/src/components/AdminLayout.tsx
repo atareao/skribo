@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import {
   Alert,
-  Breadcrumb,
   Button,
   Drawer,
   Dropdown,
   Grid,
   Layout,
   Menu,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -16,7 +16,9 @@ import {
   DashboardOutlined,
   FileTextOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
   MenuOutlined,
+  MenuUnfoldOutlined,
   MoonOutlined,
   PictureOutlined,
   SettingOutlined,
@@ -28,9 +30,12 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import Brand from './Brand.tsx';
+import { version } from '../../package.json';
 
-const { Sider, Content, Header, Footer } = Layout;
+const { Sider, Content } = Layout;
 const { Text } = Typography;
+
+export const APP_VERSION = `v${version}`;
 
 interface NavItem {
   key: string;
@@ -46,44 +51,21 @@ const NAV_ITEMS: NavItem[] = [
   { key: '/admin/settings', label: 'Settings', icon: <SettingOutlined /> },
 ];
 
-function breadcrumbLabel(pathname: string): string {
-  const match = NAV_ITEMS.find((item) => item.key === pathname);
-  if (match) {
-    return match.label;
-  }
-  if (pathname.startsWith('/admin/posts/new')) {
-    return 'Nuevo post';
-  }
-  if (pathname.startsWith('/admin/posts/')) {
-    return 'Editar post';
-  }
-  return 'Dashboard';
+export interface SidebarFooterProps {
+  /** Sidebar colapsado (solo escritorio): controles en modo icono, sin textos ni versión. */
+  collapsed?: boolean;
+  /** Si se pasa, muestra el botón para contraer/expandir el sidebar. */
+  onToggleCollapse?: () => void;
 }
 
-export default function AdminLayout() {
-  const { userEmail, logout, error, checkAuth } = useAuth();
+/**
+ * Controles al pie del sidebar/drawer: tema, menú de usuario (email + logout),
+ * colapso (escritorio) y versión.
+ */
+function SidebarFooter({ collapsed = false, onToggleCollapse }: SidebarFooterProps) {
+  const { userEmail, logout } = useAuth();
   const { mode, toggle } = useTheme();
   const { token } = theme.useToken();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const screens = Grid.useBreakpoint();
-  const isDesktop = Boolean(screens.md);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-
-  const selectedKey =
-    NAV_ITEMS.find((item) => item.key === location.pathname)?.key ??
-    (location.pathname.startsWith('/admin/posts') ? '/admin/posts' : '/admin');
-
-  const menuItems: MenuProps['items'] = NAV_ITEMS.map((item) => ({
-    key: item.key,
-    icon: item.icon,
-    label: item.label,
-  }));
-
-  const handleMenuClick = (key: string) => {
-    navigate(key);
-    setDrawerOpen(false);
-  };
 
   const userMenuItems: MenuProps['items'] = [
     {
@@ -104,11 +86,102 @@ export default function AdminLayout() {
     },
   ];
 
-  const currentLabel = breadcrumbLabel(location.pathname);
+  const controlStyle = collapsed
+    ? undefined
+    : { display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: '0.5rem' };
 
-  const menuNode = (
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: token.marginXS,
+        padding: collapsed ? '0.75rem 0.25rem' : '0.75rem',
+        borderTop: `1px solid ${token.colorBorderSecondary}`,
+        alignItems: collapsed ? 'center' : 'stretch',
+      }}
+    >
+      <Tooltip title={collapsed ? (mode === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro') : undefined} placement="right">
+        <Button
+          type="text"
+          aria-label={mode === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+          onClick={toggle}
+          style={controlStyle}
+        />
+      </Tooltip>
+      <Tooltip title={collapsed ? (userEmail ?? 'Usuario') : undefined} placement="right">
+        <Dropdown menu={{ items: userMenuItems }} placement={collapsed ? 'topRight' : 'topLeft'} trigger={['click']}>
+          <Button
+            type="text"
+            aria-label={userEmail ?? 'Usuario'}
+            icon={<UserOutlined />}
+            style={controlStyle}
+          >
+            {collapsed ? null : (
+              <span
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  maxWidth: '10rem',
+                }}
+              >
+                {userEmail ?? 'Usuario'}
+              </span>
+            )}
+          </Button>
+        </Dropdown>
+      </Tooltip>
+      {onToggleCollapse ? (
+        <Tooltip title={collapsed ? 'Expandir menú lateral' : 'Contraer menú lateral'} placement="right">
+          <Button
+            type="text"
+            aria-label={collapsed ? 'Expandir menú lateral' : 'Contraer menú lateral'}
+            icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            onClick={onToggleCollapse}
+            style={controlStyle}
+          />
+        </Tooltip>
+      ) : null}
+      {collapsed ? null : (
+        <Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+          {APP_VERSION}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+export default function AdminLayout() {
+  const { error, checkAuth } = useAuth();
+  const { token } = theme.useToken();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const screens = Grid.useBreakpoint();
+  const isDesktop = Boolean(screens.md);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  const selectedKey =
+    NAV_ITEMS.find((item) => item.key === location.pathname)?.key ??
+    (location.pathname.startsWith('/admin/posts') ? '/admin/posts' : '/admin');
+
+  const menuItems: MenuProps['items'] = NAV_ITEMS.map((item) => ({
+    key: item.key,
+    icon: item.icon,
+    label: item.label,
+  }));
+
+  const handleMenuClick = (key: string) => {
+    navigate(key);
+    setDrawerOpen(false);
+  };
+
+  const renderMenu = (inlineCollapsed: boolean) => (
     <Menu
       mode="inline"
+      inlineCollapsed={inlineCollapsed}
       selectedKeys={[selectedKey]}
       items={menuItems}
       style={{ flex: 1, borderInlineEnd: 0 }}
@@ -120,106 +193,78 @@ export default function AdminLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.75rem',
-          padding: '0 1rem',
-          background: token.colorBgContainer,
-          borderBottom: `1px solid ${token.colorBorderSecondary}`,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
-          {!isDesktop && (
-            <Button
-              type="text"
-              aria-label="Abrir menú"
-              icon={<MenuOutlined />}
-              onClick={() => setDrawerOpen((v) => !v)}
-            />
-          )}
-          <Brand size={18} />
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-          <Button
-            type="text"
-            aria-label={mode === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-            icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
-            onClick={toggle}
-          />
-          <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" trigger={['click']}>
-            <Button type="text" aria-label={userEmail ?? 'Usuario'} icon={<UserOutlined />}>
-              {isDesktop ? (userEmail ?? 'Usuario') : null}
-            </Button>
-          </Dropdown>
-        </div>
-      </Header>
+      {isDesktop ? (
+        <Sider
+          trigger={null}
+          collapsible
+          collapsed={collapsed}
+          onCollapse={(value) => setCollapsed(value)}
+          width={240}
+          style={{
+            background: token.colorBgContainer,
+            borderInlineEnd: `1px solid ${token.colorBorderSecondary}`,
+            position: 'sticky',
+            top: 0,
+            height: '100vh',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+            <div
+              style={{
+                padding: collapsed ? '0.75rem 0' : '0.75rem 1rem',
+                display: 'flex',
+                justifyContent: collapsed ? 'center' : 'flex-start',
+                borderBottom: `1px solid ${token.colorBorderSecondary}`,
+              }}
+            >
+              <Brand size={18} collapsed={collapsed} />
+            </div>
+            <div style={{ flex: 1, padding: '0.75rem 0', overflowY: 'auto' }}>
+              {renderMenu(collapsed)}
+            </div>
+            <SidebarFooter collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} />
+          </div>
+        </Sider>
+      ) : (
+        <Drawer
+          title={<Brand size={16} />}
+          placement="left"
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
+        >
+          <div style={{ flex: 1, padding: '0.75rem 0' }}>{renderMenu(false)}</div>
+          <SidebarFooter />
+        </Drawer>
+      )}
 
       <Layout>
-        {isDesktop ? (
-          <Sider
-            trigger={null}
-            width={240}
-            style={{
-              background: token.colorBgContainer,
-              borderInlineEnd: `1px solid ${token.colorBorderSecondary}`,
-            }}
-          >
-            <div style={{ padding: '0.75rem 0' }}>{menuNode}</div>
-          </Sider>
-        ) : (
-          <Drawer
-            title={<Brand size={16} />}
-            placement="left"
-            open={drawerOpen}
-            onClose={() => setDrawerOpen(false)}
-            styles={{ body: { padding: 0 } }}
-          >
-            <div style={{ padding: '0.75rem 0' }}>{menuNode}</div>
-          </Drawer>
-        )}
-
-        <Layout>
-          <Content style={{ padding: '1.5rem' }}>
-            {error !== null && (
-              <Alert
-                type="error"
-                showIcon
-                message={error}
-                action={
-                  <Button size="small" onClick={() => void checkAuth()}>
-                    Reintentar
-                  </Button>
-                }
-                style={{ marginBottom: '1rem' }}
+        <Content style={{ padding: '1.5rem' }}>
+          {!isDesktop && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Button
+                type="text"
+                aria-label="Abrir menú"
+                icon={<MenuOutlined />}
+                onClick={() => setDrawerOpen(true)}
               />
-            )}
-            <Breadcrumb
-              aria-label="breadcrumb"
+            </div>
+          )}
+          {error !== null && (
+            <Alert
+              type="error"
+              showIcon
+              message={error}
+              action={
+                <Button size="small" onClick={() => void checkAuth()}>
+                  Reintentar
+                </Button>
+              }
               style={{ marginBottom: '1rem' }}
-              items={[
-                { title: 'Admin' },
-                { title: currentLabel },
-              ]}
             />
-            <Outlet />
-          </Content>
-          <Footer
-            style={{
-              padding: '0.75rem 1.5rem',
-              fontSize: 12,
-              color: token.colorTextTertiary,
-              background: 'transparent',
-            }}
-          >
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              Skribo · panel de administración
-            </Text>
-          </Footer>
-        </Layout>
+          )}
+          <Outlet />
+        </Content>
       </Layout>
     </Layout>
   );
