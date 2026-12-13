@@ -99,7 +99,7 @@ describe('Editor de posts', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post nuevo');
+    await user.type(screen.getByLabelText(/^título$/i), 'Mi post nuevo');
     await user.type(screen.getByLabelText(/slug/i), 'mi-post-nuevo');
     await user.type(screen.getByLabelText(/contenido/i), '# Hola mundo');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -159,7 +159,7 @@ describe('Editor de posts', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post');
+    await user.type(screen.getByLabelText(/^título$/i), 'Mi post');
     await user.type(screen.getByLabelText(/slug/i), 'slug-ocupado');
     await user.type(screen.getByLabelText(/contenido/i), 'Texto');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -177,7 +177,7 @@ describe('Editor de posts', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Mi post');
+    await user.type(screen.getByLabelText(/^título$/i), 'Mi post');
     await user.type(screen.getByLabelText(/slug/i), 'mi-slug');
     await user.type(screen.getByLabelText(/contenido/i), 'Texto');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -326,7 +326,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Post con términos');
+    await user.type(screen.getByLabelText(/^título$/i), 'Post con términos');
     await user.type(screen.getByLabelText(/slug/i), 'post-con-terminos');
     await user.type(screen.getByLabelText(/términos/i), ' react, rust , react,, podcast ');
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -509,7 +509,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
 
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
-    const titleInput = await screen.findByLabelText(/t.tulo/i);
+    const titleInput = await screen.findByLabelText(/^título$/i);
     const titleError = await screen.findByText('El título es obligatorio');
     expect(titleInput).toHaveAttribute('aria-invalid', 'true');
     expect(titleError).toHaveAttribute('id');
@@ -541,7 +541,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Capítulo suelto');
+    await user.type(screen.getByLabelText(/^título$/i), 'Capítulo suelto');
     await user.type(screen.getByLabelText(/slug/i), 'capitulo-suelto');
 
     // Cambiar tipo a chapter via el onChange expuesto por AntD Select (combobox)
@@ -569,7 +569,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Secreto');
+    await user.type(screen.getByLabelText(/^título$/i), 'Secreto');
     await user.type(screen.getByLabelText(/slug/i), 'secreto');
 
     const visInput = screen.getByLabelText(/visibilidad/i);
@@ -653,7 +653,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Post con imagen');
+    await user.type(screen.getByLabelText(/^título$/i), 'Post con imagen');
     await user.type(screen.getByLabelText(/slug/i), 'post-con-imagen');
 
     const content = screen.getByLabelText(/contenido/i) as HTMLTextAreaElement;
@@ -676,14 +676,14 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Post destacado');
+    await user.type(screen.getByLabelText(/^título$/i), 'Post destacado');
     await user.type(screen.getByLabelText(/slug/i), 'post-destacado');
 
     await user.click(screen.getByRole('button', { name: /seleccionar imagen destacada/i }));
     await user.click(await screen.findByRole('button', { name: /seleccionar foto\.png/i }));
 
     expect(
-      await screen.findByRole('img', { name: /imagen destacada seleccionada/i }),
+      await screen.findByRole('img', { name: /^imagen destacada seleccionada$/i }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -707,7 +707,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
 
     renderEdit('123');
 
-    const preview = await screen.findByRole('img', { name: /imagen destacada seleccionada/i });
+    const preview = await screen.findByRole('img', { name: /^imagen destacada seleccionada$/i });
     expect(preview).toHaveAttribute('src', '/media/2026/12/destacada.png');
 
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -726,17 +726,17 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
 
     renderNew();
 
-    await user.type(screen.getByLabelText(/t.tulo/i), 'Post sin destacada');
+    await user.type(screen.getByLabelText(/^título$/i), 'Post sin destacada');
     await user.type(screen.getByLabelText(/slug/i), 'post-sin-destacada');
 
     await user.click(screen.getByRole('button', { name: /seleccionar imagen destacada/i }));
     await user.click(await screen.findByRole('button', { name: /seleccionar foto\.png/i }));
     expect(
-      await screen.findByRole('img', { name: /imagen destacada seleccionada/i }),
+      await screen.findByRole('img', { name: /^imagen destacada seleccionada$/i }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /quitar imagen destacada/i }));
-    expect(screen.queryByRole('img', { name: /imagen destacada seleccionada/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /^imagen destacada seleccionada$/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
@@ -819,7 +819,7 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
         await screen.findByText(/hay un borrador local sin guardar/i),
       ).toBeInTheDocument();
 
-      const titleInput = screen.getByLabelText(/t.tulo/i);
+      const titleInput = screen.getByLabelText(/^título$/i);
       await user.clear(titleInput);
       await user.type(titleInput, 'Nuevo título en curso');
 
@@ -833,13 +833,184 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
       expect(saved.title).toBe('Nuevo título en curso');
 
       await user.click(screen.getByRole('button', { name: /recuperar borrador/i }));
-      expect(screen.getByLabelText(/t.tulo/i)).toHaveValue('Título capturado');
+      expect(screen.getByLabelText(/^título$/i)).toHaveValue('Título capturado');
       expect(screen.getByLabelText(/slug/i)).toHaveValue('borrador-capturado');
       expect(screen.getByLabelText(/contenido/i)).toHaveValue('Contenido capturado');
     } finally {
       vi.useRealTimers();
       localStorage.clear();
     }
+  });
+});
+
+describe('Editor de posts: sección SEO', () => {
+  const seoMediaItem: MediaFile = {
+    id: 'm-og',
+    filename: '2026/12/og.png',
+    original_name: 'og.png',
+    mime_type: 'image/png',
+    size_bytes: 2048,
+    width: 1200,
+    height: 630,
+    alt_text: 'Imagen para compartir',
+    caption: null,
+    post_id: null,
+    sha256: 'beef',
+    variants: [
+      { width: 320, height: 168, path: '2026/12/og-320.webp', url: '/media/2026/12/og-320.webp', size_bytes: 1000 },
+    ],
+    url: '/media/2026/12/og.png',
+    created_at: '2026-12-12T10:00:00Z',
+    updated_at: '2026-12-12T10:00:00Z',
+  };
+
+  const seoPost: Post = {
+    ...existingPost,
+    id: 'seo1',
+    meta_title: 'Meta título previo',
+    meta_description: 'Meta descripción previa',
+    canonical_url: 'https://example.com/canonica',
+    og_title: 'Título OG previo',
+    og_description: 'Descripción OG previa',
+    og_image_id: 'm-og',
+    robots_noindex: 1,
+    focus_keyword: 'palabra previa',
+  };
+
+  function makeSeoFetchMock(postResponse: Post = seoPost) {
+    return vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/admin/media')) {
+        return jsonResponse(200, { items: [seoMediaItem], total: 1, limit: 8, offset: 0 });
+      }
+      if (init?.method === 'POST') return jsonResponse(201, postResponse);
+      if (init?.method === 'PUT') return jsonResponse(200, postResponse);
+      return jsonResponse(200, postResponse);
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('renderiza la sección SEO con todos los campos, contadores y el switch sin marcar', async () => {
+    vi.stubGlobal('fetch', makeSeoFetchMock(existingPost));
+
+    renderNew();
+
+    expect(await screen.findByRole('heading', { name: /seo/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/meta título/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/meta descripción/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/url canónica/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/título opengraph/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/descripción opengraph/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/palabra clave objetivo/i)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /no indexar/i })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: /seleccionar imagen opengraph/i })).toBeInTheDocument();
+    // Contadores-guía visibles desde el inicio (0/60 y 0/160).
+    expect(screen.getByText(/0\/60/)).toBeInTheDocument();
+    expect(screen.getByText(/0\/160/)).toBeInTheDocument();
+  });
+
+  it('actualiza el contador al escribir el meta título', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', makeSeoFetchMock(existingPost));
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/meta título/i), 'Hola SEO');
+    expect(await screen.findByText(/8\/60/)).toBeInTheDocument();
+  });
+
+  it('envía todos los campos SEO (con robots_noindex como 0/1) al crear', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeSeoFetchMock(existingPost);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderNew();
+
+    await user.type(screen.getByLabelText(/^título$/i), 'Post SEO');
+    await user.type(screen.getByLabelText(/slug/i), 'post-seo');
+    await user.type(screen.getByLabelText(/meta título/i), 'Meta título SEO');
+    await user.type(screen.getByLabelText(/meta descripción/i), 'Descripción SEO del post');
+    await user.type(screen.getByLabelText(/url canónica/i), 'https://example.com/post-seo');
+    await user.type(screen.getByLabelText(/título opengraph/i), 'Título para compartir');
+    await user.type(screen.getByLabelText(/descripción opengraph/i), 'Resumen para compartir');
+    await user.type(screen.getByLabelText(/palabra clave objetivo/i), 'react rust');
+
+    await user.click(screen.getByRole('button', { name: /seleccionar imagen opengraph/i }));
+    await user.click(await screen.findByRole('button', { name: /seleccionar og\.png/i }));
+    expect(
+      await screen.findByRole('img', { name: /imagen opengraph seleccionada/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('switch', { name: /no indexar/i }));
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const postCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'POST');
+    const body = JSON.parse(postCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      meta_title: 'Meta título SEO',
+      meta_description: 'Descripción SEO del post',
+      canonical_url: 'https://example.com/post-seo',
+      og_title: 'Título para compartir',
+      og_description: 'Resumen para compartir',
+      og_image_id: 'm-og',
+      robots_noindex: 1,
+      focus_keyword: 'react rust',
+    });
+  }, 20000);
+
+  it('precarga los campos SEO al editar y los conserva en el PUT', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeSeoFetchMock(seoPost);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEdit('seo1');
+
+    expect(await screen.findByLabelText(/meta título/i)).toHaveValue('Meta título previo');
+    expect(screen.getByLabelText(/meta descripción/i)).toHaveValue('Meta descripción previa');
+    expect(screen.getByLabelText(/url canónica/i)).toHaveValue('https://example.com/canonica');
+    expect(screen.getByLabelText(/título opengraph/i)).toHaveValue('Título OG previo');
+    expect(screen.getByLabelText(/descripción opengraph/i)).toHaveValue('Descripción OG previa');
+    expect(screen.getByLabelText(/palabra clave objetivo/i)).toHaveValue('palabra previa');
+    expect(screen.getByRole('switch', { name: /no indexar/i })).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Listado de posts')).toBeInTheDocument();
+
+    const putCall = fetchMock.mock.calls.find((call) => call[1]?.method === 'PUT');
+    const body = JSON.parse(putCall?.[1]?.body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      meta_title: 'Meta título previo',
+      meta_description: 'Meta descripción previa',
+      canonical_url: 'https://example.com/canonica',
+      og_title: 'Título OG previo',
+      og_description: 'Descripción OG previa',
+      og_image_id: 'm-og',
+      robots_noindex: 1,
+      focus_keyword: 'palabra previa',
+    });
+  });
+
+  it('sin imagen OpenGraph propia, la vista previa cae a la imagen destacada', async () => {
+    const postWithFeatured: Post = {
+      ...existingPost,
+      featured_media_id: 'm9',
+      featured_image_url: '/media/2026/12/destacada.png',
+    };
+    vi.stubGlobal('fetch', makeSeoFetchMock(postWithFeatured));
+
+    renderEdit('123');
+
+    // La previsualización OG reutiliza la imagen destacada como fallback.
+    // Verificamos que la imagen mostrada en la sección SEO tenga la misma URL que la destacada.
+    const seoPreview = await screen.findByRole('img', { name: /imagen destacada \(fallback opengraph\)/i });
+    expect(seoPreview).toHaveAttribute('src', '/media/2026/12/destacada.png');
+    expect(screen.getByText(/se usará la imagen destacada/i)).toBeInTheDocument();
   });
 });
 
