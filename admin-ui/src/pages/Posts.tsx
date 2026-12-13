@@ -35,7 +35,10 @@ const PUBLIC_PREFIX = {
 /** URL pública de un post según su tipo; los capítulos no tienen URL propia en el listado. */
 function publicPostUrl(post: Pick<Post, 'post_type' | 'slug'>): string | null {
   if (post.post_type === 'chapter' || !post.slug) return null;
-  return `${PUBLIC_PREFIX[post.post_type]}/${post.slug}/`;
+  const path = `${PUBLIC_PREFIX[post.post_type]}/${post.slug}/`;
+  // En dev Vite sirve /admin/ en 5173 y el path relativo caería en Vite (404/base);
+  // apuntar al backend. En prod mismo origen, relativo.
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
 }
 
 function errorMessage(err: unknown, fallback: string): string {

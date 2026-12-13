@@ -62,6 +62,10 @@ function renderPosts(initialEntry = '/admin/posts') {
 
 const SPACING_TOKENS = { marginLG: 23, margin: 17, marginXS: 5 };
 
+// En Vitest import.meta.env.DEV=true (verificado), así que «Mostrar» lleva el
+// origen del backend 127.0.0.1:8080; en prod sería relativo ('').
+const PUBLIC_URL_PREFIX = import.meta.env.DEV ? 'http://127.0.0.1:8080' : '';
+
 function renderPostsWithTheme(initialEntry = '/admin/posts') {
   return render(
     <ConfigProvider theme={{ token: SPACING_TOKENS }}>
@@ -343,11 +347,11 @@ describe('Posts listing', () => {
     expect(await screen.findByText('Post público')).toBeInTheDocument();
 
     const showPost = screen.getByRole('link', { name: 'Mostrar Post público' });
-    expect(showPost).toHaveAttribute('href', '/post/hola-mundo/');
+    expect(showPost).toHaveAttribute('href', `${PUBLIC_URL_PREFIX}/post/hola-mundo/`);
     expect(showPost).toHaveAttribute('target', '_blank');
 
     const showPage = screen.getByRole('link', { name: 'Mostrar Página pública' });
-    expect(showPage).toHaveAttribute('href', '/page/contacto/');
+    expect(showPage).toHaveAttribute('href', `${PUBLIC_URL_PREFIX}/page/contacto/`);
     expect(showPage).toHaveAttribute('target', '_blank');
 
     expect(screen.queryByRole('link', { name: 'Mostrar Capítulo uno' })).not.toBeInTheDocument();
@@ -373,7 +377,7 @@ describe('Posts listing', () => {
 
     expect(screen.queryByRole('link', { name: 'Mostrar Borrador' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Mostrar Privado publicado' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Mostrar Publicado público' })).toHaveAttribute('href', '/post/visible/');
+    expect(screen.getByRole('link', { name: 'Mostrar Publicado público' })).toHaveAttribute('href', `${PUBLIC_URL_PREFIX}/post/visible/`);
   });
 
   it('Borrar pide confirmación, llama DELETE y refresca el listado', async () => {
