@@ -418,7 +418,10 @@ export default function PostEditor({ postId }: PostEditorProps) {
       setTemplatesLoading(true);
       setTemplatesError(null);
       try {
-        const items = await listTemplates();
+        // Sin limit el backend aplica su default (20) y el selector
+        // quedaría truncado si hubiera más plantillas: pedir un límite
+        // amplio explícito para ofrecerlas todas.
+        const { items } = await listTemplates({ limit: 200 });
         if (!cancelled) setTemplates(items);
       } catch {
         if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');

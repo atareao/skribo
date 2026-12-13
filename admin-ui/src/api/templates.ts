@@ -2,6 +2,7 @@ import { apiGet, apiSend } from './client';
 import type {
   TemplateCreateRequest,
   TemplateDetail,
+  TemplateListResponse,
   TemplatePreviewRequest,
   TemplatePreviewResponse,
   TemplatePutRequest,
@@ -113,12 +114,40 @@ function itemsFrom(value: unknown): unknown[] {
   return [];
 }
 
-export async function listTemplates(signal?: AbortSignal): Promise<TemplateSummary[]> {
-  const raw = await apiGet<unknown>('/api/admin/templates', signal ? { signal } : undefined);
-  return itemsFrom(raw).flatMap((item) => {
+export interface ListTemplatesParams {
+  limit?: number;
+  offset?: number;
+}
+
+export async function listTemplates(
+  params: ListTemplatesParams = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<TemplateListResponse> {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  if (params.offset !== undefined) query.set('offset', String(params.offset));
+  const qs = query.toString();
+  const raw = await apiGet<unknown>(
+    `/api/admin/templates${qs ? `?${qs}` : ''}`,
+    options.signal ? { signal: options.signal } : undefined,
+  );
+  const items = itemsFrom(raw).flatMap((item) => {
     const normalized = normalizeSummary(item);
     return normalized ? [normalized] : [];
   });
+  // Compatibilidad: el backend puede responder array plano (legacy) o
+  // sobre paginado {items,total,limit,offset}. Sin limit el backend
+  // aplica su default (20); para listar todo hay que pedir un limit amplio.
+  if (isRecord(raw) && typeof raw.total === 'number') {
+    const total = raw.total;
+    const limit = typeof raw.limit === 'number' ? raw.limit : params.limit ?? items.length;
+    const offset = typeof raw.offset === 'number' ? raw.offset : params.offset ?? 0;
+    return { items, total, limit, offset };
+  }
+  const total = items.length;
+  const limit = params.limit ?? total;
+  const offset = params.offset ?? 0;
+  return { items, total, limit, offset };
 }
 
 export async function getTemplate(name: string): Promise<TemplateDetail> {

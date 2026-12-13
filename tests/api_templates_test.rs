@@ -71,6 +71,121 @@ async fn test_list_templates_returns_ten_embedded_without_override() {
     assert!(items.iter().any(|i| i["name"] == "detail.html"));
 }
 
+fn template_names(json: &serde_json::Value) -> Vec<String> {
+    json["items"]
+        .as_array()
+        .expect("items array")
+        .iter()
+        .map(|i| i["name"].as_str().expect("name").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn test_list_templates_pagination_defaults_return_all_and_total() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    // Sin params: limit efectivo 20 y offset 0; el conjunto (10 embebidas)
+    // cabe entero y `total` lo refleja, ordenado por name ASC.
+    let response = server.get("/api/admin/templates").await;
+    response.assert_status_ok();
+
+    let json: serde_json::Value = response.json();
+    assert_eq!(json["total"], 10, "{json}");
+    assert_eq!(json["limit"], 20, "{json}");
+    assert_eq!(json["offset"], 0, "{json}");
+    let names = template_names(&json);
+    assert_eq!(names.len(), 10, "{json}");
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "orden estable por name ASC: {names:?}");
+}
+
+#[tokio::test]
+async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let first = server.get("/api/admin/templates?limit=2&offset=0").await;
+    first.assert_status_ok();
+    let first_json: serde_json::Value = first.json();
+    assert_eq!(first_json["total"], 10, "{first_json}");
+    assert_eq!(first_json["limit"], 2, "{first_json}");
+    assert_eq!(first_json["offset"], 0, "{first_json}");
+    let first_names = template_names(&first_json);
+    assert_eq!(first_names.len(), 2, "{first_json}");
+
+    let second = server.get("/api/admin/templates?limit=2&offset=2").await;
+    second.assert_status_ok();
+    let second_json: serde_json::Value = second.json();
+    assert_eq!(second_json["total"], 10, "{second_json}");
+    assert_eq!(second_json["limit"], 2, "{second_json}");
+    assert_eq!(second_json["offset"], 2, "{second_json}");
+    let second_names = template_names(&second_json);
+    assert_eq!(second_names.len(), 2, "{second_json}");
+    assert!(
+        second_names.iter().all(|n| !first_names.contains(n)),
+        "páginas disjuntas: {first_names:?} vs {second_names:?}"
+    );
+
+    // Recorrer el resto de páginas: la unión es el total, sin duplicados,
+    // y coincide con el listado completo sin paginar.
+    let mut all = first_names;
+    all.extend(second_names);
+    for offset in [4, 6, 8] {
+        let page = server
+            .get(&format!("/api/admin/templates?limit=2&offset={offset}"))
+            .await;
+        page.assert_status_ok();
+        let page_json: serde_json::Value = page.json();
+        assert_eq!(page_json["total"], 10, "{page_json}");
+        let page_names = template_names(&page_json);
+        assert_eq!(page_names.len(), 2, "{page_json}");
+        assert!(
+            page_names.iter().all(|n| !all.contains(n)),
+            "página offset={offset} disjunta: {page_names:?} vs {all:?}"
+        );
+        all.extend(page_names);
+    }
+    assert_eq!(all.len(), 10, "las páginas suman el total: {all:?}");
+
+    let full = server.get("/api/admin/templates").await;
+    full.assert_status_ok();
+    let full_json: serde_json::Value = full.json();
+    assert_eq!(all, template_names(&full_json));
+}
+
+#[tokio::test]
+async fn test_list_templates_pagination_clamps_anomalous_values() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    // Contrato (mismo que list_posts): limit <= 0 → 20 efectivo en el eco.
+    for limit in ["0", "-5"] {
+        let response = server
+            .get(&format!("/api/admin/templates?limit={limit}"))
+            .await;
+        response.assert_status_ok();
+        let json: serde_json::Value = response.json();
+        assert_eq!(json["limit"], 20, "limit={limit}: {json}");
+        assert_eq!(json["offset"], 0, "limit={limit}: {json}");
+        assert_eq!(json["total"], 10, "limit={limit}: {json}");
+        assert_eq!(template_names(&json).len(), 10, "limit={limit}: {json}");
+    }
+
+    // offset negativo → 0 efectivo en el eco, primera página.
+    let response = server.get("/api/admin/templates?offset=-3").await;
+    response.assert_status_ok();
+    let json: serde_json::Value = response.json();
+    assert_eq!(json["offset"], 0, "{json}");
+    assert_eq!(json["limit"], 20, "{json}");
+    assert_eq!(json["total"], 10, "{json}");
+    let names = template_names(&json);
+    assert_eq!(names.len(), 10, "{json}");
+    assert_eq!(
+        names.first().map(String::as_str),
+        Some("404.html"),
+        "{json}"
+    );
+}
+
 #[tokio::test]
 async fn test_get_template_detail_returns_embedded_source() {
     let (server, _dir, _db) = create_test_server().await;

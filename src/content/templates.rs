@@ -134,7 +134,18 @@ fn selectable_flag(name: &str, is_default: bool) -> bool {
 }
 
 /// Lista las plantillas embebidas + las ad-hoc existentes, con su estado.
-pub async fn list_templates(pool: &SqlitePool) -> AppResult<Vec<TemplateSummary>> {
+///
+/// Devuelve `(items, total)` paginado en memoria (el dataset es pequeño:
+/// embebidas + ad-hoc). Orden estable global por `name ASC` para que la
+/// paginación sea determinista. `limit <= 0` cae a 20; `offset < 0` a 0.
+pub async fn list_templates(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+) -> AppResult<(Vec<TemplateSummary>, i64)> {
+    let limit = if limit <= 0 { 20 } else { limit };
+    let offset = offset.max(0);
+
     let rows = sqlx::query(
         "SELECT t.name AS name, t.updated_at AS updated_at, \
                 v.version AS version, v.source AS source \
@@ -199,7 +210,15 @@ pub async fn list_templates(pool: &SqlitePool) -> AppResult<Vec<TemplateSummary>
             selectable: true,
         });
     }
-    Ok(out)
+
+    // Orden estable global por name ASC (determinista para paginación).
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    let total = out.len() as i64;
+    let start = (offset as usize).min(out.len());
+    let end = start.saturating_add(limit as usize).min(out.len());
+    let items = out.drain(start..end).collect();
+
+    Ok((items, total))
 }
 
 /// Detalle de una plantilla: source vigente (BD o embebido) y original (read_pool).

@@ -1,7 +1,7 @@
 //! Handlers admin para edición de plantillas públicas (BD + preview en vivo).
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     Extension, Json,
@@ -45,6 +45,12 @@ pub struct CreateTemplatePayload {
 pub struct PreviewPayload {
     pub source: String,
     pub slug: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ListParams {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 /// Contexto fixture de ejemplo para preview sin slug.
@@ -194,9 +200,24 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
     Ok(ctx)
 }
 
-pub async fn list_templates(State(state): State<Arc<AppState>>) -> AppResult<impl IntoResponse> {
-    let items = repo::list_templates(&state.db.read_pool).await?;
-    Ok(Json(serde_json::json!({ "items": items })))
+pub async fn list_templates(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ListParams>,
+) -> AppResult<impl IntoResponse> {
+    // Paginación efectiva: limit <= 0 → default 20; offset negativo → 0.
+    // La respuesta ecoa estos valores efectivos (no los solicitados anómalos).
+    let limit = match params.limit {
+        Some(l) if l > 0 => l,
+        _ => 20,
+    };
+    let offset = params.offset.unwrap_or(0).max(0);
+    let (items, total) = repo::list_templates(&state.db.read_pool, limit, offset).await?;
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })))
 }
 
 pub async fn get_template(
