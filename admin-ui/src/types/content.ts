@@ -34,6 +34,16 @@ export interface Post {
   chapter_order: number;
   featured_media_id?: string | null;
   featured_image_url?: string | null;
+  // Campos SEO (override opcional; si no se definen, se derivan en render).
+  // `robots_noindex` lo serializa el backend como i64 (0/1), no boolean.
+  meta_title?: string | null;
+  meta_description?: string | null;
+  canonical_url?: string | null;
+  og_title?: string | null;
+  og_description?: string | null;
+  og_image_id?: string | null;
+  robots_noindex?: number;
+  focus_keyword?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -73,6 +83,15 @@ export interface NewPost {
   chapter_order?: number;
   password_hash?: string;
   featured_media_id?: string | null;
+  // Campos SEO (override opcional). `robots_noindex` va como i64 0/1.
+  meta_title?: string | null;
+  meta_description?: string | null;
+  canonical_url?: string | null;
+  og_title?: string | null;
+  og_description?: string | null;
+  og_image_id?: string | null;
+  robots_noindex?: 0 | 1;
+  focus_keyword?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];

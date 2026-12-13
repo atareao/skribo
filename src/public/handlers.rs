@@ -91,13 +91,6 @@ fn post_card(post: &Post, tutorial_slug: Option<&str>) -> Value {
     })
 }
 
-fn description_for(post: &Post, settings_desc: &str) -> String {
-    post.summary
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| settings_desc.to_string())
-}
-
 fn html_response(body: String, status: StatusCode) -> Response {
     Response::builder()
         .status(status)
@@ -121,6 +114,7 @@ fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
         "og_title": "No encontrado",
         "og_description": cfg.general.site_description,
         "json_ld": "",
+        "robots_noindex": false,
     });
     match render_template(&state.ui, "404.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::NOT_FOUND),
@@ -191,6 +185,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
         "og_title": cfg.general.site_title,
         "og_description": cfg.general.site_description,
         "json_ld": "",
+        "robots_noindex": false,
         "posts": cards,
         "page": page,
         "total_pages": total_pages,
@@ -235,63 +230,62 @@ async fn render_post_detail(
     software: Option<serde_json::Value>,
 ) -> Response {
     let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, path);
-    let description = description_for(post, &cfg.general.site_description);
-    let tutorial_slug = if post.post_type == "chapter" {
-        post.tutorial_id.clone()
-    } else {
-        None
-    };
-    let _ = tutorial_slug;
 
-    // Imagen destacada → og:image absoluto (solo tipos genéricos abajo en JSON-LD).
-    let og_image: Option<String> = match &post.featured_media_id {
-        Some(media_id) => {
-            let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
-                .bind(media_id)
-                .fetch_optional(&state.db.read_pool)
-                .await;
-            match row {
-                Ok(Some(r)) => {
-                    use sqlx::Row;
-                    r.try_get::<String, _>("filename").ok().map(|filename| {
-                        seo::absolute_url(&cfg.general.site_url, &format!("/media/{filename}"))
-                    })
-                }
-                _ => None,
-            }
-        }
-        None => None,
-    };
+    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
+    let og_image_url = seo::fetch_og_image_url(
+        &state.db.read_pool,
+        &cfg.general.site_url,
+        post.og_image_id.as_deref(),
+        post.featured_media_id.as_deref(),
+    )
+    .await;
 
+    // JSON-LD (usa og_image_url para la imagen)
+    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, path);
     let json_ld = match post.post_type.as_str() {
         "podcast" => seo::json_ld_for_podcast(
             post,
             podcast_row,
             &cfg.general.site_url,
             &cfg.general.author_name,
-            &canonical,
+            &canonical_for_jsonld,
         ),
         _ => seo::json_ld_for_post(
             post,
             &cfg.general.site_url,
             &cfg.general.author_name,
-            &canonical,
-            og_image.as_deref(),
+            &canonical_for_jsonld,
+            og_image_url.as_deref(),
         ),
     };
+
+    // Resolver SEO con precedencia override > derivado
+    let site_config = seo::SiteSeoConfig {
+        site_url: cfg.general.site_url.clone(),
+        site_title: cfg.general.site_title.clone(),
+        site_description: cfg.general.site_description.clone(),
+    };
+    let resolved = seo::resolve_seo(
+        post,
+        path,
+        &site_config,
+        None, // featured_media_url (ya incluido en og_image_url via fetch)
+        og_image_url,
+        json_ld,
+    );
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
-        "page_title": post.title,
-        "meta_description": description,
-        "canonical": canonical,
-        "og_type": seo::post_og_type(&post.post_type),
-        "og_title": post.title,
-        "og_description": description,
-        "og_image": og_image,
-        "json_ld": json_ld,
+        "page_title": resolved.page_title,
+        "meta_description": resolved.meta_description,
+        "canonical": resolved.canonical,
+        "og_type": resolved.og_type,
+        "og_title": resolved.og_title,
+        "og_description": resolved.og_description,
+        "og_image": resolved.og_image,
+        "json_ld": resolved.json_ld,
+        "robots_noindex": resolved.robots_noindex,
         "post": {
             "title": post.title,
             "slug": post.slug,
@@ -387,15 +381,34 @@ pub async fn software_detail(
         Err(e) => return error_response(&state, &path, &e),
     };
     let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
-    let description = description_for(&post, &cfg.general.site_description);
+
+    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
+    let og_image_url = seo::fetch_og_image_url(
+        &state.db.read_pool,
+        &cfg.general.site_url,
+        post.og_image_id.as_deref(),
+        post.featured_media_id.as_deref(),
+    )
+    .await;
+
+    // JSON-LD específico de software
+    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
     let json_ld = seo::json_ld_for_software(
         &post,
         profile.as_ref(),
         &cfg.general.site_url,
         &cfg.general.author_name,
-        &canonical,
+        &canonical_for_jsonld,
     );
+
+    // Resolver SEO con precedencia override > derivado
+    let site_config = seo::SiteSeoConfig {
+        site_url: cfg.general.site_url.clone(),
+        site_title: cfg.general.site_title.clone(),
+        site_description: cfg.general.site_description.clone(),
+    };
+    let resolved = seo::resolve_seo(&post, &path, &site_config, None, og_image_url, json_ld);
+
     let software_json = profile.as_ref().map(|s| {
         json!({
             "version": s.version,
@@ -406,16 +419,19 @@ pub async fn software_detail(
             "architecture": s.architecture,
         })
     });
+
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
-        "page_title": post.title,
-        "meta_description": description,
-        "canonical": canonical,
-        "og_type": seo::post_og_type(&post.post_type),
-        "og_title": post.title,
-        "og_description": description,
-        "json_ld": json_ld,
+        "page_title": resolved.page_title,
+        "meta_description": resolved.meta_description,
+        "canonical": resolved.canonical,
+        "og_type": resolved.og_type,
+        "og_title": resolved.og_title,
+        "og_description": resolved.og_description,
+        "og_image": resolved.og_image,
+        "json_ld": resolved.json_ld,
+        "robots_noindex": resolved.robots_noindex,
         "post": {
             "title": post.title,
             "slug": post.slug,
@@ -454,15 +470,34 @@ pub async fn tutorial_index(
         Err(e) => return error_response(&state, &path, &e),
     };
     let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
-    let description = description_for(&tutorial, &cfg.general.site_description);
+
+    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
+    let og_image_url = seo::fetch_og_image_url(
+        &state.db.read_pool,
+        &cfg.general.site_url,
+        tutorial.og_image_id.as_deref(),
+        tutorial.featured_media_id.as_deref(),
+    )
+    .await;
+
+    // JSON-LD específico de tutorial
+    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
     let json_ld = seo::json_ld_for_tutorial_index(
         &tutorial,
         &chapters,
         &cfg.general.site_url,
         &cfg.general.author_name,
-        &canonical,
+        &canonical_for_jsonld,
     );
+
+    // Resolver SEO con precedencia override > derivado
+    let site_config = seo::SiteSeoConfig {
+        site_url: cfg.general.site_url.clone(),
+        site_title: cfg.general.site_title.clone(),
+        site_description: cfg.general.site_description.clone(),
+    };
+    let resolved = seo::resolve_seo(&tutorial, &path, &site_config, None, og_image_url, json_ld);
+
     let chapter_cards: Vec<Value> = chapters
         .iter()
         .map(|ch| post_card(ch, Some(&tutorial.slug)))
@@ -470,13 +505,15 @@ pub async fn tutorial_index(
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
-        "page_title": tutorial.title,
-        "meta_description": description,
-        "canonical": canonical,
-        "og_type": "article",
-        "og_title": tutorial.title,
-        "og_description": description,
-        "json_ld": json_ld,
+        "page_title": resolved.page_title,
+        "meta_description": resolved.meta_description,
+        "canonical": resolved.canonical,
+        "og_type": resolved.og_type,
+        "og_title": resolved.og_title,
+        "og_description": resolved.og_description,
+        "og_image": resolved.og_image,
+        "json_ld": resolved.json_ld,
+        "robots_noindex": resolved.robots_noindex,
         "tutorial": {
             "title": tutorial.title,
             "slug": tutorial.slug,
@@ -515,25 +552,46 @@ pub async fn chapter_detail(
         return render_404(&state, &path);
     };
     let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
-    let description = description_for(chapter, &cfg.general.site_description);
+
+    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
+    let og_image_url = seo::fetch_og_image_url(
+        &state.db.read_pool,
+        &cfg.general.site_url,
+        chapter.og_image_id.as_deref(),
+        chapter.featured_media_id.as_deref(),
+    )
+    .await;
+
+    // JSON-LD específico de chapter
+    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
     let json_ld = seo::json_ld_for_chapter(
         chapter,
         &tutorial,
         &cfg.general.site_url,
         &cfg.general.author_name,
-        &canonical,
+        &canonical_for_jsonld,
     );
+
+    // Resolver SEO con precedencia override > derivado
+    let site_config = seo::SiteSeoConfig {
+        site_url: cfg.general.site_url.clone(),
+        site_title: cfg.general.site_title.clone(),
+        site_description: cfg.general.site_description.clone(),
+    };
+    let resolved = seo::resolve_seo(chapter, &path, &site_config, None, og_image_url, json_ld);
+
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
-        "page_title": chapter.title,
-        "meta_description": description,
-        "canonical": canonical,
-        "og_type": "article",
-        "og_title": chapter.title,
-        "og_description": description,
-        "json_ld": json_ld,
+        "page_title": resolved.page_title,
+        "meta_description": resolved.meta_description,
+        "canonical": resolved.canonical,
+        "og_type": resolved.og_type,
+        "og_title": resolved.og_title,
+        "og_description": resolved.og_description,
+        "og_image": resolved.og_image,
+        "json_ld": resolved.json_ld,
+        "robots_noindex": resolved.robots_noindex,
         "post": {
             "title": chapter.title,
             "slug": chapter.slug,
@@ -592,6 +650,7 @@ async fn taxonomy_response(
         "og_title": term.name,
         "og_description": cfg.general.site_description,
         "json_ld": "",
+        "robots_noindex": false,
         "term": {"name": term.name, "slug": term.slug, "taxonomy": term.taxonomy},
         "posts": cards,
         "page": page,
@@ -647,6 +706,7 @@ pub async fn search_page(
             "og_title": "Buscar",
             "og_description": cfg.general.site_description,
             "json_ld": "",
+            "robots_noindex": false,
             "query": "",
             "results": [],
         });
@@ -688,6 +748,7 @@ pub async fn search_page(
         "og_title": "Buscar",
         "og_description": cfg.general.site_description,
         "json_ld": "",
+        "robots_noindex": false,
         "query": query,
         "results": visible,
     });

@@ -76,7 +76,7 @@ describe('PostEditor UX: layout dos columnas', () => {
 
     expect(screen.getByLabelText(/slug/i)).toBeInTheDocument();
     expect(screen.getByText('Ajustes')).toBeInTheDocument();
-    expect(screen.getByLabelText(/t.tulo/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^título$/i)).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /ajustes/i })).not.toBeInTheDocument();
   });
 
@@ -222,7 +222,7 @@ describe('PostEditor UX: borrador local', () => {
 
     await user.click(await screen.findByRole('button', { name: /recuperar borrador/i }));
 
-    expect(screen.getByLabelText(/t.tulo/i)).toHaveValue('Título borrador');
+    expect(screen.getByLabelText(/^título$/i)).toHaveValue('Título borrador');
     expect(screen.getByLabelText(/slug/i)).toHaveValue('borrador-slug');
     expect(screen.getByLabelText(/contenido/i)).toHaveValue('Contenido borrador');
   });
@@ -240,7 +240,7 @@ describe('PostEditor UX: borrador local', () => {
 
     expect(screen.queryByRole('button', { name: /recuperar borrador/i })).not.toBeInTheDocument();
     expect(localStorage.getItem('skribo-post-draft:new')).toBeNull();
-    expect(screen.getByLabelText(/t.tulo/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^título$/i)).toHaveValue('');
   });
 
   it('autoguarda el borrador en localStorage tras editar (sin tocar el backend)', async () => {

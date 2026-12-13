@@ -17,6 +17,7 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="{{ og_title }}">
     <meta name="twitter:description" content="{{ og_description }}">
+    {% if robots_noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
     {% block head %}{% endblock %}
     <link rel="stylesheet" href="/static/css/main.css">
 </head>

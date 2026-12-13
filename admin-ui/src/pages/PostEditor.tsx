@@ -82,6 +82,15 @@ export interface PostDraftData {
   chapterOrder: number;
   featuredMediaId: string | null;
   featuredImageUrl: string | null;
+  metaTitle: string;
+  metaDescription: string;
+  canonicalUrl: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImageId: string | null;
+  ogImageUrl: string | null;
+  robotsNoindex: boolean;
+  focusKeyword: string;
   termInput: string;
   podcastAudioUrl: string;
   podcastAudioType: string;
@@ -113,6 +122,15 @@ const EMPTY_DRAFT: PostDraftData = {
   chapterOrder: 0,
   featuredMediaId: null,
   featuredImageUrl: null,
+  metaTitle: '',
+  metaDescription: '',
+  canonicalUrl: '',
+  ogTitle: '',
+  ogDescription: '',
+  ogImageId: null,
+  ogImageUrl: null,
+  robotsNoindex: false,
+  focusKeyword: '',
   termInput: '',
   podcastAudioUrl: '',
   podcastAudioType: 'audio/mpeg',
@@ -169,6 +187,24 @@ function normalizeDraft(partial: Partial<PostDraftData>): PostDraftData {
       typeof merged.featuredImageUrl === 'string' || merged.featuredImageUrl === null
         ? merged.featuredImageUrl
         : EMPTY_DRAFT.featuredImageUrl,
+    metaTitle: asString(merged.metaTitle, EMPTY_DRAFT.metaTitle),
+    metaDescription: asString(merged.metaDescription, EMPTY_DRAFT.metaDescription),
+    canonicalUrl: asString(merged.canonicalUrl, EMPTY_DRAFT.canonicalUrl),
+    ogTitle: asString(merged.ogTitle, EMPTY_DRAFT.ogTitle),
+    ogDescription: asString(merged.ogDescription, EMPTY_DRAFT.ogDescription),
+    ogImageId:
+      typeof merged.ogImageId === 'string' || merged.ogImageId === null
+        ? merged.ogImageId
+        : EMPTY_DRAFT.ogImageId,
+    ogImageUrl:
+      typeof merged.ogImageUrl === 'string' || merged.ogImageUrl === null
+        ? merged.ogImageUrl
+        : EMPTY_DRAFT.ogImageUrl,
+    robotsNoindex:
+      typeof merged.robotsNoindex === 'boolean'
+        ? merged.robotsNoindex
+        : EMPTY_DRAFT.robotsNoindex,
+    focusKeyword: asString(merged.focusKeyword, EMPTY_DRAFT.focusKeyword),
     termInput: asString(merged.termInput, EMPTY_DRAFT.termInput),
     podcastAudioUrl: asString(merged.podcastAudioUrl, EMPTY_DRAFT.podcastAudioUrl),
     podcastAudioType: asString(merged.podcastAudioType, EMPTY_DRAFT.podcastAudioType),
@@ -205,6 +241,16 @@ function draftFromPost(post: Post): PostDraftData {
     chapterOrder: post.chapter_order ?? 0,
     featuredMediaId: post.featured_media_id ?? null,
     featuredImageUrl: post.featured_image_url ?? null,
+    metaTitle: post.meta_title ?? '',
+    metaDescription: post.meta_description ?? '',
+    canonicalUrl: post.canonical_url ?? '',
+    ogTitle: post.og_title ?? '',
+    ogDescription: post.og_description ?? '',
+    ogImageId: post.og_image_id ?? null,
+    // El backend no devuelve URL de la imagen OG: la vista previa cae a la destacada.
+    ogImageUrl: null,
+    robotsNoindex: (post.robots_noindex ?? 0) !== 0,
+    focusKeyword: post.focus_keyword ?? '',
     termInput: (post.term_slugs ?? []).join(', '),
     podcastAudioUrl: post.podcast?.audio_url ?? '',
     podcastAudioType: post.podcast?.audio_type ?? 'audio/mpeg',
@@ -326,8 +372,18 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [chapterOrder, setChapterOrder] = useState<number>(0);
   const [featuredMediaId, setFeaturedMediaId] = useState<string | null>(null);
   const [featuredImageUrl, setFeaturedImageUrl] = useState<string | null>(null);
+  // Campos SEO (override opcional; vacío = derivado en el render público)
+  const [metaTitle, setMetaTitle] = useState('');
+  const [metaDescription, setMetaDescription] = useState('');
+  const [canonicalUrl, setCanonicalUrl] = useState('');
+  const [ogTitle, setOgTitle] = useState('');
+  const [ogDescription, setOgDescription] = useState('');
+  const [ogImageId, setOgImageId] = useState<string | null>(null);
+  const [ogImageUrl, setOgImageUrl] = useState<string | null>(null);
+  const [robotsNoindex, setRobotsNoindex] = useState(false);
+  const [focusKeyword, setFocusKeyword] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerPurpose, setPickerPurpose] = useState<'insert' | 'featured'>('insert');
+  const [pickerPurpose, setPickerPurpose] = useState<'insert' | 'featured' | 'og'>('insert');
   const contentRef = useRef<TextAreaRef | null>(null);
   const insertCursorRef = useRef<{ start: number; end: number } | null>(null);
 
@@ -384,6 +440,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
       chapterOrder,
       featuredMediaId,
       featuredImageUrl,
+      metaTitle,
+      metaDescription,
+      canonicalUrl,
+      ogTitle,
+      ogDescription,
+      ogImageId,
+      ogImageUrl,
+      robotsNoindex,
+      focusKeyword,
       termInput,
       podcastAudioUrl,
       podcastAudioType,
@@ -404,7 +469,8 @@ export default function PostEditor({ postId }: PostEditorProps) {
     }),
     [
       slug, postType, title, summary, contentMd, postStatus, visibility, tutorialId,
-      chapterOrder, featuredMediaId, featuredImageUrl, termInput, podcastAudioUrl,
+      chapterOrder, featuredMediaId, featuredImageUrl, metaTitle, metaDescription, canonicalUrl,
+      ogTitle, ogDescription, ogImageId, ogImageUrl, robotsNoindex, focusKeyword, termInput, podcastAudioUrl,
       podcastAudioType, podcastDurationSeconds, podcastEpisodeNumber, podcastSeasonNumber,
       podcastEpisodeType, podcastExplicit, podcastGuid, softwareVersion, softwareLicense,
       softwareRepositoryUrl, softwareDownloadUrl, softwareChangelogMd, softwareRequirementsMd,
@@ -436,6 +502,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
     setChapterOrder(data.chapterOrder);
     setFeaturedMediaId(data.featuredMediaId);
     setFeaturedImageUrl(data.featuredImageUrl);
+    setMetaTitle(data.metaTitle);
+    setMetaDescription(data.metaDescription);
+    setCanonicalUrl(data.canonicalUrl);
+    setOgTitle(data.ogTitle);
+    setOgDescription(data.ogDescription);
+    setOgImageId(data.ogImageId);
+    setOgImageUrl(data.ogImageUrl);
+    setRobotsNoindex(data.robotsNoindex);
+    setFocusKeyword(data.focusKeyword);
     setTermInput(data.termInput);
     setPodcastAudioUrl(data.podcastAudioUrl);
     setPodcastAudioType(data.podcastAudioType);
@@ -485,6 +560,11 @@ export default function PostEditor({ postId }: PostEditorProps) {
     setPickerOpen(true);
   }
 
+  function openOgPicker(): void {
+    setPickerPurpose('og');
+    setPickerOpen(true);
+  }
+
   function closePicker(): void {
     setPickerOpen(false);
   }
@@ -502,6 +582,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
     if (pickerPurpose === 'featured') {
       setFeaturedMediaId(media.id);
       setFeaturedImageUrl(featuredThumbUrl(media));
+    } else if (pickerPurpose === 'og') {
+      setOgImageId(media.id);
+      setOgImageUrl(featuredThumbUrl(media));
     } else {
       const alt = media.alt_text && media.alt_text.trim() ? media.alt_text : media.original_name;
       const markdown = buildMediaMarkdown(alt, media.url);
@@ -570,6 +653,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
         setContentMd(post.content_md ?? '');
         setFeaturedMediaId(post.featured_media_id ?? null);
         setFeaturedImageUrl(post.featured_image_url ?? null);
+        setMetaTitle(post.meta_title ?? '');
+        setMetaDescription(post.meta_description ?? '');
+        setCanonicalUrl(post.canonical_url ?? '');
+        setOgTitle(post.og_title ?? '');
+        setOgDescription(post.og_description ?? '');
+        setOgImageId(post.og_image_id ?? null);
+        setOgImageUrl(null);
+        setRobotsNoindex((post.robots_noindex ?? 0) !== 0);
+        setFocusKeyword(post.focus_keyword ?? '');
         setPostStatus(post.status ?? 'draft');
         setVisibility(post.visibility ?? 'public');
         setTutorialId(post.tutorial_id ?? '');
@@ -724,6 +816,15 @@ export default function PostEditor({ postId }: PostEditorProps) {
       summary: summary.trim() || undefined,
       content_md: contentMd,
       featured_media_id: featuredMediaId,
+      meta_title: metaTitle.trim() || undefined,
+      meta_description: metaDescription.trim() || undefined,
+      canonical_url: canonicalUrl.trim() || undefined,
+      og_title: ogTitle.trim() || undefined,
+      og_description: ogDescription.trim() || undefined,
+      og_image_id: ogImageId,
+      // El backend serializa robots_noindex como i64 (0/1)
+      robots_noindex: robotsNoindex ? 1 : 0,
+      focus_keyword: focusKeyword.trim() || undefined,
       status: postStatus,
       visibility,
       tutorial_id: tutorialId.trim() || undefined,
@@ -955,6 +1056,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
     </FormField>
   );
 
+  // Vista previa OG: imagen propia si hay, si no la destacada (fallback visual).
+  const ogPreviewUrl = ogImageUrl ?? featuredImageUrl;
+
   const settingsPanel = (
     <div>
       <FormField label="Slug" htmlFor="post-slug">
@@ -1070,6 +1174,152 @@ export default function PostEditor({ postId }: PostEditorProps) {
           )}
         </div>
       </FormField>
+
+      <section style={{ marginBottom: token.margin }}>
+        <h3>SEO</h3>
+
+        <FormField
+          label="Meta título"
+          htmlFor="post-meta-title"
+          extra={
+            <div
+              style={{
+                color: metaTitle.length > 60 ? token.colorWarning : token.colorTextSecondary,
+              }}
+            >
+              {metaTitle.length}/60 caracteres (guía ~60)
+            </div>
+          }
+        >
+          <Input
+            id="post-meta-title"
+            value={metaTitle}
+            onChange={(e) => setMetaTitle(e.target.value)}
+            placeholder="Meta título (opcional)"
+          />
+        </FormField>
+
+        <FormField
+          label="Meta descripción"
+          htmlFor="post-meta-description"
+          extra={
+            <div
+              style={{
+                color: metaDescription.length > 160 ? token.colorWarning : token.colorTextSecondary,
+              }}
+            >
+              {metaDescription.length}/160 caracteres (guía ~160)
+            </div>
+          }
+        >
+          <Input
+            id="post-meta-description"
+            value={metaDescription}
+            onChange={(e) => setMetaDescription(e.target.value)}
+            placeholder="Meta descripción (opcional)"
+          />
+        </FormField>
+
+        <FormField label="URL canónica" htmlFor="post-canonical-url">
+          <Input
+            id="post-canonical-url"
+            value={canonicalUrl}
+            onChange={(e) => setCanonicalUrl(e.target.value)}
+            placeholder="https://… (opcional)"
+          />
+        </FormField>
+
+        <FormField label="Título OpenGraph" htmlFor="post-og-title">
+          <Input
+            id="post-og-title"
+            value={ogTitle}
+            onChange={(e) => setOgTitle(e.target.value)}
+            placeholder="Título para compartir (opcional)"
+          />
+        </FormField>
+
+        <FormField label="Descripción OpenGraph" htmlFor="post-og-description">
+          <Input
+            id="post-og-description"
+            value={ogDescription}
+            onChange={(e) => setOgDescription(e.target.value)}
+            placeholder="Descripción para compartir (opcional)"
+          />
+        </FormField>
+
+        <FormField label="Imagen OpenGraph">
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: token.marginXS,
+            }}
+          >
+            {ogPreviewUrl ? (
+              <img
+                src={ogPreviewUrl}
+                alt={ogImageId ? 'Imagen OpenGraph seleccionada' : 'Imagen destacada (fallback OpenGraph)'}
+                style={{
+                  width: '100%',
+                  aspectRatio: '4 / 3',
+                  objectFit: 'cover',
+                  display: 'block',
+                  borderRadius: token.borderRadius,
+                }}
+              />
+            ) : null}
+            {ogImageId ? (
+              <div style={{ display: 'flex', gap: token.marginXS, flexWrap: 'wrap' }}>
+                <Button htmlType="button" onClick={openOgPicker}>
+                  Cambiar imagen OpenGraph
+                </Button>
+                <Button
+                  htmlType="button"
+                  danger
+                  onClick={() => {
+                    setOgImageId(null);
+                    setOgImageUrl(null);
+                  }}
+                >
+                  Quitar imagen OpenGraph
+                </Button>
+              </div>
+            ) : (
+              <Button
+                htmlType="button"
+                onClick={openOgPicker}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                Seleccionar imagen OpenGraph
+              </Button>
+            )}
+            {!ogImageId && featuredImageUrl ? (
+              <div style={{ color: token.colorTextSecondary }}>
+                Si no eliges ninguna imagen, se usará la imagen destacada como imagen OpenGraph.
+              </div>
+            ) : null}
+          </div>
+        </FormField>
+
+        <FormField label="No indexar" htmlFor="post-robots-noindex">
+          <div>
+            <Switch
+              id="post-robots-noindex"
+              checked={robotsNoindex}
+              onChange={(checked) => setRobotsNoindex(checked)}
+            />
+          </div>
+        </FormField>
+
+        <FormField label="Palabra clave objetivo" htmlFor="post-focus-keyword">
+          <Input
+            id="post-focus-keyword"
+            value={focusKeyword}
+            onChange={(e) => setFocusKeyword(e.target.value)}
+            placeholder="Palabra clave objetivo (opcional)"
+          />
+        </FormField>
+      </section>
 
       <FormField label="Resumen" htmlFor="post-summary">
         <Input
@@ -1432,7 +1682,13 @@ export default function PostEditor({ postId }: PostEditorProps) {
 
       <MediaPicker
         open={pickerOpen}
-        title={pickerPurpose === 'insert' ? 'Insertar imagen' : 'Seleccionar imagen destacada'}
+        title={
+          pickerPurpose === 'insert'
+            ? 'Insertar imagen'
+            : pickerPurpose === 'og'
+              ? 'Seleccionar imagen OpenGraph'
+              : 'Seleccionar imagen destacada'
+        }
         onCancel={closePicker}
         onSelect={handlePickerSelect}
       />
