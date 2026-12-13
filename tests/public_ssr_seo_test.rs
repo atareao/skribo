@@ -76,6 +76,15 @@ fn base_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
         tutorial_id: None,
         chapter_order: 0,
         password_hash: None,
+        // SEO fields
+        meta_title: None,
+        meta_description: None,
+        canonical_url: None,
+        og_title: None,
+        og_description: None,
+        og_image_id: None,
+        robots_noindex: 0,
+        focus_keyword: None,
         podcast: None,
         software: None,
         term_slugs: Vec::new(),
@@ -636,5 +645,136 @@ async fn detail_page_generates_opengraph_and_twitter_from_summary() {
         body.contains("property=\"og:url\"")
             && body.contains("https://skribo.example/post/con-og/"),
         "og:url absoluto (canonical): {body}"
+    );
+}
+
+// ── structured-data: SEO overrides via admin API ──────────────────────────────
+
+#[tokio::test]
+async fn post_detail_with_seo_overrides_renders_all_meta() {
+    let (server, _dir, db) = create_test_server().await;
+
+    // Crear una imagen en media_files para og_image_id
+    let media_id = uuid::Uuid::now_v7().to_string();
+    sqlx::query(
+        "INSERT INTO media_files (id, filename, original_name, mime_type, size_bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(&media_id)
+    .bind("og-image.jpg")
+    .bind("OG Image")
+    .bind("image/jpeg")
+    .bind(1024)
+    .bind(1200)
+    .bind(630)
+    .bind("2026-01-01 00:00:00")
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    // Post con todos los overrides SEO
+    let mut input = base_post("post-seo-override", PostType::Post, "Título Original");
+    input.meta_title = Some("Meta Title Override".to_string());
+    input.meta_description = Some("Meta description override para SEO".to_string());
+    input.canonical_url = Some("https://custom.canonical/url/".to_string());
+    input.og_title = Some("OG Title Override".to_string());
+    input.og_description = Some("OG description override".to_string());
+    input.og_image_id = Some(media_id.clone());
+    input.robots_noindex = 1;
+    input.focus_keyword = Some("palabra-clave-test".to_string());
+    seed_post(&db, input).await;
+
+    let res = server.get("/post/post-seo-override/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+
+    // meta_title → <title> y og:title
+    assert!(
+        body.contains("<title>Meta Title Override - Skribo Test</title>"),
+        "page_title usa meta_title override: {body}"
+    );
+    assert!(
+        body.contains("property=\"og:title\" content=\"OG Title Override\""),
+        "og:title usa og_title override: {body}"
+    );
+
+    // canonical_url → <link rel="canonical"> (HTML-encoded en atributo)
+    assert!(
+        body.contains(
+            "rel=\"canonical\" href=\"https:&#x2f;&#x2f;custom.canonical&#x2f;url&#x2f;\""
+        ),
+        "canonical usa canonical_url override: {body}"
+    );
+
+    // og_description → og:description y twitter:description
+    assert!(
+        body.contains("property=\"og:description\" content=\"OG description override\""),
+        "og:description usa og_description override: {body}"
+    );
+    assert!(
+        body.contains("name=\"twitter:description\" content=\"OG description override\""),
+        "twitter:description usa og_description override: {body}"
+    );
+
+    // og_image_id → og:image y twitter:image con URL de la imagen (solo filename, sin media_id en path; HTML-encoded)
+    let expected_og_image = "https:&#x2f;&#x2f;skribo.example&#x2f;media&#x2f;og-image.jpg";
+    assert!(
+        body.contains(&format!(
+            "property=\"og:image\" content=\"{expected_og_image}\""
+        )),
+        "og:image usa og_image_id: {body}"
+    );
+    assert!(
+        body.contains(&format!(
+            "name=\"twitter:image\" content=\"{expected_og_image}\""
+        )),
+        "twitter:image usa og_image_id: {body}"
+    );
+
+    // robots_noindex=1 → <meta name="robots" content="noindex, nofollow">
+    assert!(
+        body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"),
+        "robots noindex cuando robots_noindex=1: {body}"
+    );
+}
+
+#[tokio::test]
+async fn post_detail_without_seo_overrides_uses_derived_values() {
+    let (server, _dir, db) = create_test_server().await;
+
+    // Post SIN overrides SEO (valores derivados)
+    seed_post(
+        &db,
+        base_post("post-seo-derivado", PostType::Post, "Título Derivado"),
+    )
+    .await;
+
+    let res = server.get("/post/post-seo-derivado/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+
+    // page_title derivado: post.title - site_title
+    assert!(
+        body.contains("<title>Título Derivado - Skribo Test</title>"),
+        "page_title derivado: {body}"
+    );
+    // og:title derivado = post.title
+    assert!(
+        body.contains("property=\"og:title\" content=\"Título Derivado\""),
+        "og:title derivado: {body}"
+    );
+    // canonical derivado = site_url + path (HTML-encoded en atributo)
+    assert!(
+        body.contains("rel=\"canonical\" href=\"https:&#x2f;&#x2f;skribo.example&#x2f;post&#x2f;post-seo-derivado&#x2f;\""),
+        "canonical derivado: {body}"
+    );
+    // meta_description derivado = summary (ya que existe)
+    assert!(
+        body.contains("property=\"og:description\" content=\"Resumen de prueba\""),
+        "og:description derivado de summary: {body}"
+    );
+    // SIN robots noindex
+    assert!(
+        !body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"),
+        "sin robots noindex por defecto: {body}"
     );
 }

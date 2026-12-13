@@ -301,10 +301,20 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> crate::content::Post {
         featured_media_id: row.try_get("featured_media_id").ok().flatten(),
         external_id: row.try_get("external_id").ok().flatten(),
         chapter_order: row.try_get("chapter_order").unwrap_or(0),
+
+        // SEO fields
+        meta_title: row.try_get("meta_title").ok().flatten(),
+        meta_description: row.try_get("meta_description").ok().flatten(),
+        canonical_url: row.try_get("canonical_url").ok().flatten(),
+        og_title: row.try_get("og_title").ok().flatten(),
+        og_description: row.try_get("og_description").ok().flatten(),
+        og_image_id: row.try_get("og_image_id").ok().flatten(),
+        robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
+        focus_keyword: row.try_get("focus_keyword").ok().flatten(),
     }
 }
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword";
 
 async fn find_by_external_id(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
