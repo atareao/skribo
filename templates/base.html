@@ -3,7 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% if page_title %}{{ page_title }} - {{ site_name }}{% else %}{{ site_name }}{% endif %}</title>
+    <title>{{ full_title }}</title>
+    {% if google_site_verification %}<meta name="google-site-verification" content="{{ google_site_verification }}">{% endif %}
+    {% if bing_site_verification %}<meta name="msvalidate.01" content="{{ bing_site_verification }}">{% endif %}
     <meta name="description" content="{{ meta_description }}">
     {# canonical/og:url SIN |safe: basta el autoescape HTML de MiniJinja.
        Además seo::canonical_for percent-codifica origen+path+query (defensa en profundidad). #}
@@ -19,6 +21,7 @@
     <meta name="twitter:description" content="{{ og_description }}">
     {% if robots_noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
     {% block head %}{% endblock %}
+    {% if umami_script_url and umami_website_id %}<script defer src="{{ umami_script_url }}" data-website-id="{{ umami_website_id }}"></script>{% endif %}
     <link rel="stylesheet" href="/static/css/main.css">
 </head>
 <body>

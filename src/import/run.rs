@@ -773,6 +773,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contenido_no_convertible_no_aborta_el_resto_2() {
+        let fx = fx().await;
+        let items = vec![
+            WxrItem {
+                post_id: "701".to_string(),
+                post_type: "post".to_string(),
+                title: "Válido".to_string(),
+                slug: "valido".to_string(),
+                content_html_raw: "<p>Contenido válido.</p>".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/valido/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+            WxrItem {
+                post_id: "702".to_string(),
+                post_type: "post".to_string(),
+                title: "Roto".to_string(),
+                slug: "roto".to_string(),
+                content_html_raw: "CONTENIDO_NO_CONVERTIBLE".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/roto/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+            WxrItem {
+                post_id: "703".to_string(),
+                post_type: "post".to_string(),
+                title: "También válido".to_string(),
+                slug: "tambien-valido".to_string(),
+                content_html_raw: "<p>Otro contenido válido.</p>".to_string(),
+                status: "publish".to_string(),
+                post_date: "2020-03-01 10:00:00".to_string(),
+                link: "https://wp.example/tambien-valido/".to_string(),
+                terms: Vec::new(),
+                thumbnail_id: None,
+                attachment_url: None,
+            },
+        ];
+
+        let report = import_items_impl(&fx.db, items, &HashMap::new(), None, false, |html| {
+            if html == "CONTENIDO_NO_CONVERTIBLE" {
+                return Err(crate::import::ImportError::Conversion(
+                    "contenido no convertible".to_string(),
+                ));
+            }
+            convert_wordpress_html(html)
+        })
+        .await
+        .expect("un ítem no convertible no debe abortar el lote");
+
+        assert_eq!(report.posts_imported, 2, "los válidos se importan");
+        assert_eq!(report.errors.len(), 1, "el roto se registra como error");
+        assert_eq!(report.errors[0].external_id, "wp:702");
+        assert!(
+            report.errors[0].reason.contains("no convertible"),
+            "motivo: {}",
+            report.errors[0].reason
+        );
+        assert_eq!(count(&fx.db, "posts").await, 2);
+    }
+
+    #[tokio::test]
     async fn end_to_end_fixture_completo() {
         let fx = fx().await;
         let options = opts(full_wxr_path(), &fx.uploads);

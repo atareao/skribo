@@ -485,3 +485,100 @@ describe('Settings: pestañas, orden y etiquetas amigables', () => {
     expect(tabs).not.toHaveClass('ant-tabs-left');
   });
 });
+
+const seoFixture: SettingsResponse = {
+  categories: {
+    seo: [
+      {
+        key: 'seo.robots_txt',
+        value: 'User-agent: *\nDisallow: /admin/',
+        is_secret: false,
+        category: 'seo',
+      },
+      {
+        key: 'seo.google_site_verification',
+        value: 'google-token',
+        is_secret: false,
+        category: 'seo',
+      },
+      {
+        key: 'seo.bing_site_verification',
+        value: 'bing-token',
+        is_secret: false,
+        category: 'seo',
+      },
+      {
+        key: 'seo.title_template',
+        value: '{page_title} - {site_name}',
+        is_secret: false,
+        category: 'seo',
+      },
+    ],
+  },
+};
+
+function stubSeoFetch() {
+  const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      return jsonResponse(200, {});
+    }
+    return jsonResponse(200, seoFixture);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+describe('Settings: categoría SEO', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('renderiza seo.robots_txt como textarea y el resto de campos SEO como inputs normales, con el label asociado', async () => {
+    const user = userEvent.setup();
+    stubSeoFetch();
+    render(<Settings />);
+
+    await clickTab(user, /seo/i);
+
+    // Multilínea: textarea asociado a su etiqueta (htmlFor/id = clave completa).
+    const robots = await screen.findByLabelText('robots.txt');
+    expect(robots.tagName).toBe('TEXTAREA');
+    expect(robots).toHaveAttribute('id', 'seo.robots_txt');
+    expect(robots).toHaveValue('User-agent: *\nDisallow: /admin/');
+
+    // Resto de campos SEO: inputs normales de una línea.
+    const google = screen.getByLabelText('Verificación de Google');
+    expect(google.tagName).toBe('INPUT');
+    expect(google).toHaveValue('google-token');
+
+    const bing = screen.getByLabelText('Verificación de Bing');
+    expect(bing.tagName).toBe('INPUT');
+    expect(bing).toHaveValue('bing-token');
+
+    const titleTemplate = screen.getByLabelText('Plantilla de título');
+    expect(titleTemplate.tagName).toBe('INPUT');
+    expect(titleTemplate).toHaveValue('{page_title} - {site_name}');
+  });
+
+  it('editar el textarea de robots.txt y guardar envía el nuevo valor (y conserva el resto de SEO)', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubSeoFetch();
+    render(<Settings />);
+
+    await clickTab(user, /seo/i);
+    const robots = await screen.findByLabelText('robots.txt');
+    expect(robots.tagName).toBe('TEXTAREA');
+    await user.clear(robots);
+    await user.type(robots, 'User-agent: *');
+
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText(/ajustes guardados/i)).toBeInTheDocument();
+
+    const body = putBody(fetchMock);
+    expect(body['seo.robots_txt']).toBe('User-agent: *');
+    expect(body['seo.google_site_verification']).toBe('google-token');
+    expect(body['seo.bing_site_verification']).toBe('bing-token');
+    expect(body['seo.title_template']).toBe('{page_title} - {site_name}');
+  });
+});

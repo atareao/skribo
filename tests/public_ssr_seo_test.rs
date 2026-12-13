@@ -13,6 +13,12 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 async fn create_test_server() -> (TestServer, Arc<TempDir>, Database) {
+    create_test_server_with_seo(&[]).await
+}
+
+async fn create_test_server_with_seo(
+    seo_settings: &[(&str, &str)],
+) -> (TestServer, Arc<TempDir>, Database) {
     let dir = Arc::new(TempDir::new().unwrap());
     let db_path = dir.path().join("test.db");
     let config = AppConfig {
@@ -55,6 +61,13 @@ async fn create_test_server() -> (TestServer, Arc<TempDir>, Database) {
         ])
         .await
         .unwrap();
+    if !seo_settings.is_empty() {
+        let extra: Vec<(&str, &str, bool, &str, Option<&str>)> = seo_settings
+            .iter()
+            .map(|(k, v)| (*k, *v, false, "seo", None))
+            .collect();
+        settings.set_many(&extra).await.unwrap();
+    }
     settings.reload().await.unwrap();
 
     let router = create_router(db.clone(), config, settings).await.unwrap();
@@ -777,4 +790,324 @@ async fn post_detail_without_seo_overrides_uses_derived_values() {
         !body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"),
         "sin robots noindex por defecto: {body}"
     );
+}
+
+// ── SEO global editable (issue #60) ──────────────────────────────────────────
+
+#[tokio::test]
+async fn robots_txt_default_when_no_seo_setting() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = server.get("/robots.txt").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(body.contains("User-agent: *"), "robots default: {body}");
+    assert!(body.contains("Allow: /"), "robots default: {body}");
+    assert!(
+        body.contains("Sitemap: https://skribo.example/sitemap.xml"),
+        "robots default: {body}"
+    );
+}
+
+#[tokio::test]
+async fn robots_txt_custom_when_seo_setting_present() {
+    let (server, _dir, _db) =
+        create_test_server_with_seo(&[("seo.robots_txt", "User-agent: *\nDisallow: /admin/")])
+            .await;
+    let res = server.get("/robots.txt").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert_eq!(body, "User-agent: *\nDisallow: /admin/\n");
+}
+
+#[tokio::test]
+async fn verification_metas_present_when_valid_tokens() {
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("seo.google_site_verification", "googletoken123"),
+        ("seo.bing_site_verification", "bingtoken456"),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-seo-verif", PostType::Post, "Con Verificación"),
+    )
+    .await;
+    let res = server.get("/post/post-seo-verif/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<meta name=\"google-site-verification\" content=\"googletoken123\">"),
+        "google verification: {body}"
+    );
+    assert!(
+        body.contains("<meta name=\"msvalidate.01\" content=\"bingtoken456\">"),
+        "bing verification: {body}"
+    );
+}
+
+#[tokio::test]
+async fn verification_metas_absent_when_invalid_tokens() {
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("seo.google_site_verification", "con espacios"),
+        ("seo.bing_site_verification", "<script>alert(1)</script>"),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-seo-verif-inv", PostType::Post, "Sin Verificación"),
+    )
+    .await;
+    let res = server.get("/post/post-seo-verif-inv/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        !body.contains("google-site-verification"),
+        "google inválido no se emite: {body}"
+    );
+    assert!(
+        !body.contains("msvalidate.01"),
+        "bing inválido no se emite: {body}"
+    );
+    assert!(
+        !body.contains("<script>alert(1)"),
+        "sin inyección XSS: {body}"
+    );
+}
+
+#[tokio::test]
+async fn umami_script_present_when_enabled_and_valid() {
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("umami.enabled", "true"),
+        ("umami.script_url", "https://umami.example/script.js"),
+        ("umami.website_id", "website-123"),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-seo-umami", PostType::Post, "Con Umami"),
+    )
+    .await;
+    let res = server.get("/post/post-seo-umami/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        // MiniJinja autoescape codifica '/' como &#x2f; (igual que canonical href)
+        body.contains("<script defer src=\"https:&#x2f;&#x2f;umami.example&#x2f;script.js\" data-website-id=\"website-123\"></script>"),
+        "umami presente: {body}"
+    );
+}
+
+#[tokio::test]
+async fn umami_script_absent_when_disabled_or_invalid() {
+    // Desactivado
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("umami.enabled", "false"),
+        ("umami.script_url", "https://umami.example/script.js"),
+        ("umami.website_id", "website-123"),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-umami-off", PostType::Post, "Umami Off"),
+    )
+    .await;
+    let body = server.get("/post/post-umami-off/").await.text();
+    assert!(
+        !body.contains("data-website-id"),
+        "umami desactivado: {body}"
+    );
+
+    // URL inválida (javascript:)
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("umami.enabled", "true"),
+        ("umami.script_url", "javascript:alert(1)"),
+        ("umami.website_id", "website-123"),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-umami-bad", PostType::Post, "Umami Bad"),
+    )
+    .await;
+    let body = server.get("/post/post-umami-bad/").await.text();
+    assert!(
+        !body.contains("data-website-id"),
+        "umami URL inválida: {body}"
+    );
+    assert!(
+        !body.contains("javascript:alert"),
+        "sin javascript: en salida: {body}"
+    );
+
+    // website_id vacío
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("umami.enabled", "true"),
+        ("umami.script_url", "https://umami.example/script.js"),
+        ("umami.website_id", ""),
+    ])
+    .await;
+    seed_post(
+        &db,
+        base_post("post-umami-noid", PostType::Post, "Umami Sin Id"),
+    )
+    .await;
+    let body = server.get("/post/post-umami-noid/").await.text();
+    assert!(
+        !body.contains("data-website-id"),
+        "umami sin website_id: {body}"
+    );
+}
+
+#[tokio::test]
+async fn title_custom_template_and_home_without_duplication() {
+    let (server, _dir, db) =
+        create_test_server_with_seo(&[("seo.title_template", "{site_name} | {page_title}")]).await;
+    seed_post(
+        &db,
+        base_post("post-seo-custom", PostType::Post, "Hola Custom"),
+    )
+    .await;
+
+    let res = server.get("/post/post-seo-custom/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<title>Skribo Test | Hola Custom</title>"),
+        "plantilla custom: {body}"
+    );
+
+    // Home: sin page_title -> solo site_name (sin duplicado ni separador)
+    let res = server.get("/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let home = res.text();
+    assert!(
+        home.contains("<title>Skribo Test</title>"),
+        "home sin duplicado: {home}"
+    );
+    assert!(
+        !home.contains("<title>Skribo Test - Skribo Test</title>"),
+        "home no duplica: {home}"
+    );
+    assert!(
+        !home.contains("<title>Skribo Test | Skribo Test</title>"),
+        "home no duplica con plantilla custom: {home}"
+    );
+}
+
+#[tokio::test]
+async fn seo_context_applies_to_search_taxonomy_and_404_renders() {
+    let (server, _dir, db) = create_test_server_with_seo(&[
+        ("seo.title_template", "{site_name} | {page_title}"),
+        ("seo.google_site_verification", "googletoken123"),
+        ("seo.bing_site_verification", "bingtoken456"),
+        ("umami.enabled", "true"),
+        ("umami.script_url", "https://umami.example/script.js"),
+        ("umami.website_id", "website-123"),
+    ])
+    .await;
+
+    // Search sin resultados
+    let res = server.get("/search/?q=hola").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<title>Skribo Test | Buscar</title>"),
+        "search aplica plantilla título: {body}"
+    );
+    assert!(
+        body.contains("google-site-verification"),
+        "search: meta google: {body}"
+    );
+    assert!(body.contains("msvalidate.01"), "search: meta bing: {body}");
+    assert!(
+        body.contains("data-website-id=\"website-123\""),
+        "search: umami: {body}"
+    );
+
+    // Search con resultado
+    seed_post(
+        &db,
+        base_post("post-busca-seo", PostType::Post, "ZancudoSeoGlobal"),
+    )
+    .await;
+    let res = server.get("/search/?q=ZancudoSeoGlobal").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<title>Skribo Test | Buscar</title>"),
+        "search con resultado: {body}"
+    );
+    assert!(
+        body.contains("ZancudoSeoGlobal"),
+        "resultado presente: {body}"
+    );
+    assert!(
+        body.contains("data-website-id=\"website-123\""),
+        "search con resultado: umami: {body}"
+    );
+
+    // Taxonomía (category)
+    seed_term(&db, "seo-cat", "SeoCat", "category").await;
+    let mut tagged = base_post("post-seo-cat", PostType::Post, "PostEnCategoriaSeo");
+    tagged.term_slugs = vec!["seo-cat".to_string()];
+    seed_post(&db, tagged).await;
+    let res = server.get("/category/seo-cat/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<title>Skribo Test | SeoCat</title>"),
+        "taxonomía aplica plantilla: {body}"
+    );
+    assert!(
+        body.contains("google-site-verification"),
+        "taxonomía: meta google: {body}"
+    );
+    assert!(
+        body.contains("data-website-id=\"website-123\""),
+        "taxonomía: umami: {body}"
+    );
+
+    // 404
+    let res = server.get("/no-existe/").await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("<title>Skribo Test | No encontrado</title>"),
+        "404 aplica plantilla: {body}"
+    );
+    assert!(body.contains("msvalidate.01"), "404: meta bing: {body}");
+    assert!(
+        body.contains("data-website-id=\"website-123\""),
+        "404: umami: {body}"
+    );
+}
+
+#[tokio::test]
+async fn seo_context_absent_on_search_taxonomy_and_404_when_not_configured() {
+    let (server, _dir, db) = create_test_server().await;
+    seed_term(&db, "plain-cat", "PlainCat", "category").await;
+    let mut tagged = base_post("post-plain-cat", PostType::Post, "PostPlainCat");
+    tagged.term_slugs = vec!["plain-cat".to_string()];
+    seed_post(&db, tagged).await;
+
+    for path in ["/search/?q=nada", "/category/plain-cat/", "/no-existe/"] {
+        let res = server.get(path).await;
+        let status = res.status_code().as_u16();
+        assert!(
+            status == 200 || status == 404,
+            "status inesperado {status} para {path}"
+        );
+        let body = res.text();
+        assert!(
+            !body.contains("google-site-verification"),
+            "sin google en {path}: {body}"
+        );
+        assert!(
+            !body.contains("msvalidate.01"),
+            "sin bing en {path}: {body}"
+        );
+        assert!(
+            !body.contains("data-website-id"),
+            "sin umami en {path}: {body}"
+        );
+    }
 }

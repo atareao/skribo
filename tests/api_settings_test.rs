@@ -158,3 +158,20 @@ async fn test_put_settings_updates_and_reloads() {
         .unwrap();
     assert_eq!(site_title["value"], "Nuevo Título desde API");
 }
+
+#[tokio::test]
+async fn test_put_settings_rejects_oversized_robots_txt() {
+    let (server, _dir) = create_test_server().await;
+
+    let too_big = "A".repeat(16 * 1024 + 1);
+    let payload = serde_json::json!({
+        "seo.robots_txt": too_big
+    });
+
+    let response = server.put("/api/admin/settings").json(&payload).await;
+    response.assert_status_bad_request();
+
+    let json: serde_json::Value = response.json();
+    let msg = json["error"].as_str().unwrap_or_default();
+    assert!(msg.contains("robots.txt"), "error inesperado: {msg}");
+}

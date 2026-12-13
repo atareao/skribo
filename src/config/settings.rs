@@ -42,6 +42,8 @@ pub struct RuntimeConfig {
     pub opengist: OpenGistSettings,
     /// Configuración Umami Analytics
     pub umami: UmamiSettings,
+    /// Configuración SEO global
+    pub seo: SeoSettings,
     /// Configuración de correo vía API apimail
     pub mail: MailSettings,
     /// Configuración de medios (subidas)
@@ -60,6 +62,7 @@ impl std::fmt::Debug for RuntimeConfig {
             .field("mastodon", &self.mastodon)
             .field("opengist", &self.opengist)
             .field("umami", &self.umami)
+            .field("seo", &self.seo)
             .field("mail", &self.mail)
             .field("media", &self.media)
             .finish()
@@ -388,6 +391,37 @@ impl std::fmt::Debug for UmamiSettings {
             .field("enabled", &self.enabled)
             .field("script_url", &self.script_url)
             .field("website_id", &self.website_id)
+            .finish()
+    }
+}
+
+/// Configuración SEO global (sin secretos). Valores vacíos = usar comportamiento por defecto.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SeoSettings {
+    pub robots_txt: String,
+    pub google_site_verification: String,
+    pub bing_site_verification: String,
+    pub title_template: String,
+}
+
+impl Default for SeoSettings {
+    fn default() -> Self {
+        Self {
+            robots_txt: String::new(),
+            google_site_verification: String::new(),
+            bing_site_verification: String::new(),
+            title_template: "{page_title} - {site_name}".to_string(),
+        }
+    }
+}
+
+impl std::fmt::Debug for SeoSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeoSettings")
+            .field("robots_txt", &self.robots_txt)
+            .field("google_site_verification", &self.google_site_verification)
+            .field("bing_site_verification", &self.bing_site_verification)
+            .field("title_template", &self.title_template)
             .finish()
     }
 }
@@ -825,6 +859,16 @@ impl SettingsStore {
         config.umami.website_id =
             get_raw("umami.website_id").unwrap_or_else(|| UmamiSettings::default().website_id);
 
+        // SEO global
+        config.seo.robots_txt =
+            get_raw("seo.robots_txt").unwrap_or_else(|| SeoSettings::default().robots_txt);
+        config.seo.google_site_verification = get_raw("seo.google_site_verification")
+            .unwrap_or_else(|| SeoSettings::default().google_site_verification);
+        config.seo.bing_site_verification = get_raw("seo.bing_site_verification")
+            .unwrap_or_else(|| SeoSettings::default().bing_site_verification);
+        config.seo.title_template =
+            get_raw("seo.title_template").unwrap_or_else(|| SeoSettings::default().title_template);
+
         // Correo (apimail)
         config.mail.enabled = parse_bool_or_default("mail.enabled", get_raw("mail.enabled"), false);
         config.mail.api_url =
@@ -965,6 +1009,42 @@ mod tests {
         assert!(!config.opengist.enabled);
         assert!(!config.umami.enabled);
         assert!(!config.mail.enabled);
+        // SEO global (issue #60): defaults retrocompatibles
+        assert_eq!(config.seo.title_template, "{page_title} - {site_name}");
+        assert_eq!(config.seo.robots_txt, "");
+        assert_eq!(config.seo.google_site_verification, "");
+        assert_eq!(config.seo.bing_site_verification, "");
+    }
+
+    #[tokio::test]
+    async fn test_seo_settings_reload_reflects_db_change() {
+        let test_db = create_test_db().await;
+        test_db.db.migrate().await.unwrap();
+
+        let store = SettingsStore::new(&test_db.db).await.unwrap();
+        assert_eq!(store.get().seo.title_template, "{page_title} - {site_name}");
+
+        sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
+            .bind("seo.title_template")
+            .bind("{site_name} | {page_title}")
+            .bind(0)
+            .bind("seo")
+            .execute(&test_db.db.write_pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
+            .bind("seo.google_site_verification")
+            .bind("googletoken123")
+            .bind(0)
+            .bind("seo")
+            .execute(&test_db.db.write_pool)
+            .await
+            .unwrap();
+
+        store.reload().await.unwrap();
+
+        assert_eq!(store.get().seo.title_template, "{site_name} | {page_title}");
+        assert_eq!(store.get().seo.google_site_verification, "googletoken123");
     }
 
     #[tokio::test]

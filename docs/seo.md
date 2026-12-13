@@ -12,6 +12,18 @@ Skribo implementa SEO completo y editable a dos niveles: **global** (sitio) y **
 
 Estos valores se editan en `/admin/settings` (pestaña General) y se recargan en caliente.
 
+### 1.1 SEO global ampliado (Settings → SEO, #60)
+
+| Campo | Clave settings | Uso |
+|---|---|---|
+| robots.txt | `seo.robots_txt` | Contenido de `/robots.txt`; vacío = defecto generado (`Allow: /` + Sitemap). Máx. 16 KB (400 al guardar si se excede). Multilinea en el panel (textarea). |
+| Verificación Google | `seo.google_site_verification` | `<meta name="google-site-verification">`; solo se emite con token válido (sin espacios/`<>"`/control). |
+| Verificación Bing | `seo.bing_site_verification` | `<meta name="msvalidate.01">`; mismas reglas. |
+| Plantilla de título | `seo.title_template` | Compone `<title>` con `{page_title}` y `{site_name}`; defecto `{page_title} - {site_name}`. Home (sin título de página) = solo `site_name` (sin duplicado). Plantilla sin ambos placeholders o con CR/LF cae al defecto. |
+| Analytics Umami | `umami.*` (existentes) | Se inyecta `<script defer>` en el `<head>` solo si `umami.enabled` y `umami.script_url` es URL http/https válida y `umami.website_id` no vacío. |
+
+Sin claves `seo.*` en BD, la salida pública es idéntica a la anterior (salvo la home, que ya no duplica el nombre del sitio). Tests: `compose_title`/validadores (unit `src/public/seo.rs`), integración en `tests/public_ssr_seo_test.rs` (robots, metas, Umami, título, search/taxonomías/404) y `tests/api_settings_test.rs` (límite robots.txt); frontend catálogo/textarea en `catalog.test.ts`/`Settings.test.tsx`.
+
 ## 2. SEO por contenido (Editor → pestaña Ajustes → sección SEO)
 
 Cada post/página/tutorial/… puede sobrescribir los valores derivados:
