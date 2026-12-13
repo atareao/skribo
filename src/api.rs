@@ -22,6 +22,7 @@ use crate::web::AppState;
 pub mod auth;
 pub mod media;
 pub mod posts;
+pub mod redirects;
 
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
@@ -1208,6 +1209,16 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             get(crate::api::posts::get_post)
                 .put(crate::api::posts::update_post)
                 .delete(crate::api::posts::delete_post),
+        )
+        .route(
+            "/redirects",
+            get(crate::api::redirects::list_redirects).post(crate::api::redirects::create_redirect),
+        )
+        .route(
+            "/redirects/{id}",
+            get(crate::api::redirects::get_redirect)
+                .put(crate::api::redirects::update_redirect)
+                .delete(crate::api::redirects::delete_redirect),
         )
         .route(
             "/media",

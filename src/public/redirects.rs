@@ -96,6 +96,7 @@ pub struct RedirectRow {
 
 /// Busca un redirect por `from_path`. Prueba la ruta tal cual y su forma
 /// normalizada con barra final (para resolver entradas guardadas con o sin /).
+/// Lookup case-sensitive (política fijada con tests): `/A/` y `/a/` son origins distintos.
 pub async fn lookup_redirect(pool: &SqlitePool, path: &str) -> Option<RedirectRow> {
     // candidatos: tal cual, con barra, sin barra
     let mut candidates: Vec<String> = Vec::with_capacity(3);
@@ -126,7 +127,8 @@ pub async fn lookup_redirect(pool: &SqlitePool, path: &str) -> Option<RedirectRo
     None
 }
 
-fn status_from_code(code: i64) -> StatusCode {
+/// Convierte un código de redirect numérico al `StatusCode` HTTP correspondiente.
+pub fn status_from_code(code: i64) -> StatusCode {
     match code {
         301 => StatusCode::MOVED_PERMANENTLY,
         302 => StatusCode::FOUND,
@@ -183,7 +185,11 @@ fn percent_decode_repeated(input: &[u8]) -> Vec<u8> {
 /// (`%2f`, `%5c`, doble-encoded `%252f`…), en la posición de autoridad
 /// (`//evil.com`, `/\evil.com`, `%2f%2f…`): un destino así dejaría de ser
 /// same-site tras la decodificación del cliente/proxy.
-fn is_safe_redirect_target(to_path: &str) -> bool {
+pub fn is_safe_redirect_target(to_path: &str) -> bool {
+    // Rechaza CR/LF en el input original (antes de trim) para evitar bypass por trimming.
+    if to_path.as_bytes().contains(&b'\r') || to_path.as_bytes().contains(&b'\n') {
+        return false;
+    }
     let t = to_path.trim();
     if t.is_empty() {
         return false;
@@ -197,6 +203,10 @@ fn is_safe_redirect_target(to_path: &str) -> bool {
     // Autoridad: tras decodificar debe ser `/x…` — ni `//`, ni `/\`, ni `\…`.
     // (Cubre `/%2f%2fevil.com`, `/%5cevil.com`, `%2f%2f…`, `/%252f…`, etc.)
     if decoded.len() < 2 || decoded[0] != b'/' {
+        // Permitir "/" exacto
+        if decoded == b"/" {
+            return true;
+        }
         return false;
     }
     if matches!(decoded[1], b'/' | b'\\') {
@@ -211,7 +221,7 @@ fn is_safe_redirect_target(to_path: &str) -> bool {
 }
 
 /// Normaliza un path para comparar origen/destino (añade barra final cuando aplica).
-fn normalize_for_compare(path: &str) -> String {
+pub fn normalize_for_compare(path: &str) -> String {
     if path == "/" || path.is_empty() {
         return "/".to_string();
     }
@@ -226,8 +236,11 @@ fn normalize_for_compare(path: &str) -> String {
 }
 
 /// True si origen y destino resuelven al mismo path (self-loop).
-fn is_self_loop(from_path: &str, to_path: &str) -> bool {
-    normalize_for_compare(from_path) == normalize_for_compare(to_path)
+/// Política case-sensitivity: la comparación es case-insensitive sobre el path
+/// normalizado (seguridad: bloquea `/A/` -> `/a/`), aunque origins se almacenan
+/// y buscan case-sensitive en BD (`UNIQUE(from_path)` + `lookup_redirect`).
+pub fn is_self_loop(from_path: &str, to_path: &str) -> bool {
+    normalize_for_compare(from_path).to_lowercase() == normalize_for_compare(to_path).to_lowercase()
 }
 
 /// Fallback del router público: consulta `redirects` y si no hay, 404 renderizada.
