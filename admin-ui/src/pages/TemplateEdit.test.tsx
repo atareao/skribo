@@ -82,6 +82,13 @@ describe('TemplateEdit: edición por :name', () => {
 
     const iframe = (await screen.findByTitle('Vista previa de base.html')) as HTMLIFrameElement;
     expect(iframe.getAttribute('srcdoc')).toContain(`PREVIEW:${BASE_V2}`);
+    // Sin el CSS público (origen opaco del sandbox), el fondo debe ser
+    // transparente y seguir el esquema del usuario, no blanco forzado.
+    expect(iframe.getAttribute('srcdoc')).toContain(
+      '<meta name="color-scheme" content="light dark">',
+    );
+    expect(iframe.getAttribute('srcdoc')).toContain('<style>html,body{background:transparent}</style>');
+    expect(iframe.style.background).toBe('transparent');
     expect(iframe).toHaveAttribute('sandbox');
     await waitFor(() => {
       const preview = calls.find((c) => c.method === 'POST' && c.url.includes('/preview'));
