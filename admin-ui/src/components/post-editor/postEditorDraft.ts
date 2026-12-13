@@ -3,6 +3,19 @@ import type { Post, PostStatus, PostType, Visibility } from '../../types/content
 export const POST_TYPES: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast', 'software', 'note'];
 export const POST_STATUSES: PostStatus[] = ['draft', 'published', 'archived'];
 export const VISIBILITIES: Visibility[] = ['public', 'private', 'password'];
+/** Tipos que renderizan con plantilla de detalle pública editable en el editor. */
+export const TEMPLATE_POST_TYPES: PostType[] = ['post', 'page', 'note'];
+/**
+ * Plantillas de detalle seleccionables en el editor: subconjunto de las que
+ * devuelve `GET /api/admin/templates` que el backend valida como override.
+ */
+export const SELECTABLE_DETAIL_TEMPLATE_NAMES: readonly string[] = [
+  'detail.html',
+  'podcast.html',
+  'software.html',
+  'tutorial.html',
+  'chapter.html',
+];
 
 export interface PostDraftData {
   slug: string;
@@ -25,6 +38,7 @@ export interface PostDraftData {
   ogImageUrl: string | null;
   robotsNoindex: boolean;
   focusKeyword: string;
+  templateName: string | null;
   termInput: string;
   podcastAudioUrl: string;
   podcastAudioType: string;
@@ -65,6 +79,7 @@ export const EMPTY_DRAFT: PostDraftData = {
   ogImageUrl: null,
   robotsNoindex: false,
   focusKeyword: '',
+  templateName: null,
   termInput: '',
   podcastAudioUrl: '',
   podcastAudioType: 'audio/mpeg',
@@ -139,6 +154,14 @@ export function normalizeDraft(partial: Partial<PostDraftData>): PostDraftData {
         ? merged.robotsNoindex
         : EMPTY_DRAFT.robotsNoindex,
     focusKeyword: asString(merged.focusKeyword, EMPTY_DRAFT.focusKeyword),
+    // Trim alineado con la normalización backend (vacío/solo espacios = null)
+    // y sin template invisible: fuera de TEMPLATE_POST_TYPES no se conserva.
+    templateName:
+      typeof merged.templateName === 'string' &&
+      merged.templateName.trim() &&
+      TEMPLATE_POST_TYPES.includes(postType)
+        ? merged.templateName.trim()
+        : null,
     termInput: asString(merged.termInput, EMPTY_DRAFT.termInput),
     podcastAudioUrl: asString(merged.podcastAudioUrl, EMPTY_DRAFT.podcastAudioUrl),
     podcastAudioType: asString(merged.podcastAudioType, EMPTY_DRAFT.podcastAudioType),
@@ -185,6 +208,7 @@ export function draftFromPost(post: Post): PostDraftData {
     ogImageUrl: null,
     robotsNoindex: (post.robots_noindex ?? 0) !== 0,
     focusKeyword: post.focus_keyword ?? '',
+    templateName: post.template_name ?? null,
     termInput: (post.term_slugs ?? []).join(', '),
     podcastAudioUrl: post.podcast?.audio_url ?? '',
     podcastAudioType: post.podcast?.audio_type ?? 'audio/mpeg',

@@ -96,11 +96,12 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         og_image_id: row.try_get("og_image_id").ok().flatten(),
         robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
         focus_keyword: row.try_get("focus_keyword").ok().flatten(),
+        template_name: row.try_get("template_name").ok().flatten(),
     }
 }
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id, p.meta_title, p.meta_description, p.canonical_url, p.og_title, p.og_description, p.og_image_id, p.robots_noindex, p.focus_keyword";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id, p.meta_title, p.meta_description, p.canonical_url, p.og_title, p.og_description, p.og_image_id, p.robots_noindex, p.focus_keyword, p.template_name";
 
 /// Valida las reglas de negocio previas a persistir (slug ya normalizado).
 fn validate_new_post_fields(input: &NewPost, normalized_slug: &str) -> AppResult<()> {
@@ -143,6 +144,14 @@ fn map_db_error(e: sqlx::Error) -> AppError {
     AppError::Database(e)
 }
 
+/// Normaliza `template_name`: vacío/solo espacios = sin override (NULL).
+fn normalized_template_name(value: &Option<String>) -> Option<&str> {
+    match value.as_deref() {
+        Some(name) if !name.trim().is_empty() => Some(name),
+        _ => None,
+    }
+}
+
 /// Crea un post: UUID v7, content_html precompilado, timestamps.
 pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> {
     let slug = normalize_and_validate_slug(&input.slug)?;
@@ -158,8 +167,8 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     };
 
     let result = sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -186,6 +195,7 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     .bind(&input.og_image_id)
     .bind(input.robots_noindex)
     .bind(&input.focus_keyword)
+    .bind(normalized_template_name(&input.template_name))
     .execute(pool)
     .await;
 
@@ -341,7 +351,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     };
 
     let result = sqlx::query(
-        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, featured_media_id = ?, chapter_order = ?, meta_title = ?, meta_description = ?, canonical_url = ?, og_title = ?, og_description = ?, og_image_id = ?, robots_noindex = ?, focus_keyword = ? WHERE id = ?",
+        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, featured_media_id = ?, chapter_order = ?, meta_title = ?, meta_description = ?, canonical_url = ?, og_title = ?, og_description = ?, og_image_id = ?, robots_noindex = ?, focus_keyword = ?, template_name = ? WHERE id = ?",
     )
     .bind(&slug)
     .bind(input.post_type.as_str())
@@ -365,6 +375,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     .bind(&input.og_image_id)
     .bind(input.robots_noindex)
     .bind(&input.focus_keyword)
+    .bind(normalized_template_name(&input.template_name))
     .bind(id)
     .execute(pool)
     .await;
@@ -952,6 +963,7 @@ mod tests {
             og_image_id: None,
             robots_noindex: 0,
             focus_keyword: None,
+            template_name: None,
             podcast: None,
             software: None,
             term_slugs: Vec::new(),
@@ -1116,6 +1128,7 @@ mod tests {
         assert!(POST_COLUMNS.contains("og_image_id"));
         assert!(POST_COLUMNS.contains("robots_noindex"));
         assert!(POST_COLUMNS.contains("focus_keyword"));
+        assert!(POST_COLUMNS.contains("template_name"));
     }
 
     #[test]
@@ -1128,6 +1141,7 @@ mod tests {
         assert!(POST_COLUMNS_P.contains("og_image_id"));
         assert!(POST_COLUMNS_P.contains("robots_noindex"));
         assert!(POST_COLUMNS_P.contains("focus_keyword"));
+        assert!(POST_COLUMNS_P.contains("template_name"));
     }
 
     // Original FTS tests

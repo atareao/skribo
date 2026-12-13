@@ -3,6 +3,8 @@ import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiSend, ApiErrorClass } from '../api/client';
+import { listTemplates } from '../api/templates';
+import type { TemplateSummary } from '../types/templates';
 import MediaPicker from '../components/MediaPicker';
 import MarkdownToolbar from '../components/MarkdownToolbar';
 import { applyActionToTextarea } from '../utils/markdownFormat';
@@ -11,10 +13,12 @@ import FormField from '../components/FormField';
 import SeoSection from '../components/post-editor/SeoSection';
 import PodcastSection from '../components/post-editor/PodcastSection';
 import SoftwareSection from '../components/post-editor/SoftwareSection';
+import TemplateSection from '../components/post-editor/TemplateSection';
 import {
   EMPTY_DRAFT,
   POST_STATUSES,
   POST_TYPES,
+  TEMPLATE_POST_TYPES,
   VISIBILITIES,
   draftFromPost,
   normalizeDraft,
@@ -186,6 +190,9 @@ export default function PostEditor({ postId }: PostEditorProps) {
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<EditorViewMode>('split');
   const [pendingDraft, setPendingDraft] = useState<PostDraftData | null>(null);
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const savedRef = useRef(false);
 
   const draftKey = draftKeyForPost(postId);
@@ -194,7 +201,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
     slug, postType, title, summary, contentMd, postStatus, visibility, tutorialId,
     chapterOrder, featuredMediaId, featuredImageUrl, metaTitle, metaDescription,
     canonicalUrl, ogTitle, ogDescription, ogImageId, ogImageUrl, robotsNoindex,
-    focusKeyword, termInput, podcastAudioUrl, podcastAudioType, podcastDurationSeconds,
+    focusKeyword, templateName, termInput, podcastAudioUrl, podcastAudioType, podcastDurationSeconds,
     podcastEpisodeNumber, podcastSeasonNumber, podcastEpisodeType, podcastExplicit,
     podcastGuid, softwareVersion, softwareLicense, softwareRepositoryUrl,
     softwareDownloadUrl, softwareChangelogMd, softwareRequirementsMd, softwarePlatform,
@@ -203,7 +210,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
     setVisibility, setTutorialId, setChapterOrder, setFeaturedMediaId,
     setFeaturedImageUrl, setMetaTitle, setMetaDescription, setCanonicalUrl, setOgTitle,
     setOgDescription, setOgImageId, setOgImageUrl, setRobotsNoindex, setFocusKeyword,
-    setTermInput, setPodcastAudioUrl, setPodcastAudioType, setPodcastDurationSeconds,
+    setTemplateName, setTermInput, setPodcastAudioUrl, setPodcastAudioType, setPodcastDurationSeconds,
     setPodcastEpisodeNumber, setPodcastSeasonNumber, setPodcastEpisodeType,
     setPodcastExplicit, setPodcastGuid, setSoftwareVersion, setSoftwareLicense,
     setSoftwareRepositoryUrl, setSoftwareDownloadUrl, setSoftwareChangelogMd,
@@ -377,6 +384,16 @@ export default function PostEditor({ postId }: PostEditorProps) {
     return result;
   }
 
+  function handlePostTypeChange(value: string): void {
+    const nextType = value as PostType;
+    setPostType(nextType);
+    // Sin template invisible: fuera de TEMPLATE_POST_TYPES el selector se
+    // oculta, así que la selección se limpia para que el payload no la lleve.
+    if (!TEMPLATE_POST_TYPES.includes(nextType)) {
+      setTemplateName(null);
+    }
+  }
+
   function handleTermsKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -394,6 +411,26 @@ export default function PostEditor({ postId }: PostEditorProps) {
       }
     }
   }, [postId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTemplates() {
+      setTemplatesLoading(true);
+      setTemplatesError(null);
+      try {
+        const items = await listTemplates();
+        if (!cancelled) setTemplates(items);
+      } catch {
+        if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');
+      } finally {
+        if (!cancelled) setTemplatesLoading(false);
+      }
+    }
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function handleCancel(): void {
     // Con cambios sin guardar, useBlocker intercepta esta navegación y
@@ -470,6 +507,11 @@ export default function PostEditor({ postId }: PostEditorProps) {
       // El backend serializa robots_noindex como i64 (0/1)
       robots_noindex: robotsNoindex ? 1 : 0,
       focus_keyword: focusKeyword.trim() || undefined,
+      // Guarda del payload: trim (espacios → null) y nunca un template
+      // invisible en tipos sin selector de plantilla.
+      template_name: TEMPLATE_POST_TYPES.includes(postType)
+        ? templateName?.trim() || null
+        : null,
       status: postStatus,
       visibility,
       tutorial_id: tutorialId.trim() || undefined,
@@ -728,7 +770,7 @@ export default function PostEditor({ postId }: PostEditorProps) {
           id="post-type"
           aria-label="Tipo"
           value={postType}
-          onChange={(value) => setPostType(value as PostType)}
+          onChange={handlePostTypeChange}
           options={POST_TYPES.map((value) => ({ value, label: value }))}
           style={{ width: '100%' }}
         />
@@ -844,6 +886,16 @@ export default function PostEditor({ postId }: PostEditorProps) {
         onRobotsNoindexChange={setRobotsNoindex}
         onFocusKeywordChange={setFocusKeyword}
       />
+
+      {TEMPLATE_POST_TYPES.includes(postType) ? (
+        <TemplateSection
+          templateName={templateName}
+          templates={templates}
+          loading={templatesLoading}
+          loadError={templatesError}
+          onTemplateNameChange={setTemplateName}
+        />
+      ) : null}
 
       <FormField label="Resumen" htmlFor="post-summary">
         <Input

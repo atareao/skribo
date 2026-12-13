@@ -5,8 +5,8 @@ use sqlx::{Row, SqlitePool};
 use crate::content::models::Post;
 use crate::error::{AppError, AppResult};
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id, p.meta_title, p.meta_description, p.canonical_url, p.og_title, p.og_description, p.og_image_id, p.robots_noindex, p.focus_keyword";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id, p.meta_title, p.meta_description, p.canonical_url, p.og_title, p.og_description, p.og_image_id, p.robots_noindex, p.focus_keyword, p.template_name";
 
 fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
     Post {
@@ -37,6 +37,7 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         og_image_id: row.try_get("og_image_id").ok().flatten(),
         robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
         focus_keyword: row.try_get("focus_keyword").ok().flatten(),
+        template_name: row.try_get("template_name").ok().flatten(),
     }
 }
 

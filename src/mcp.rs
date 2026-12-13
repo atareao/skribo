@@ -222,6 +222,11 @@ mod enabled {
         pub chapter_order: i64,
         #[serde(default)]
         pub password_hash: Option<String>,
+        /// Plantilla de detalle seleccionable (detail/podcast/software/
+        /// tutorial/chapter.html). Solo se admite en post/page/note.
+        /// Vacío o ausente = sin override (NULL).
+        #[serde(default)]
+        pub template_name: Option<String>,
         #[serde(default)]
         pub podcast: Option<PodcastMetaInput>,
         #[serde(default)]
@@ -243,6 +248,28 @@ mod enabled {
                 None => PostStatus::default(),
             };
             let visibility = parse_visibility(self.visibility)?;
+
+            // Misma validación que la API admin: subconjunto seleccionable y
+            // tipos admitidos (post/page/note). Se rechaza ANTES de delegar a
+            // content para no abrir bypass por transporte MCP.
+            if let Some(name) = self.template_name.as_deref() {
+                if !name.trim().is_empty() {
+                    if !crate::public::templates::is_selectable_template(name) {
+                        return Err(invalid_input(&format!(
+                            "template_name no es una plantilla de detalle seleccionable: {name} \
+                             (permitidas: detail.html, podcast.html, software.html, tutorial.html, chapter.html)"
+                        )));
+                    }
+                    if !matches!(post_type, PostType::Post | PostType::Page | PostType::Note) {
+                        return Err(invalid_input(&format!(
+                            "template_name solo se admite en posts de tipo post/page/note \
+                             (post_type actual: {})",
+                            post_type.as_str()
+                        )));
+                    }
+                }
+            }
+
             Ok(NewPost {
                 featured_media_id: None,
                 slug: self.slug,
@@ -256,6 +283,15 @@ mod enabled {
                 chapter_order: self.chapter_order,
                 password_hash: self.password_hash,
                 external_id: None,
+                meta_title: None,
+                meta_description: None,
+                canonical_url: None,
+                og_title: None,
+                og_description: None,
+                og_image_id: None,
+                robots_noindex: 0,
+                focus_keyword: None,
+                template_name: self.template_name,
                 podcast: self.podcast.map(Into::into),
                 software: self.software.map(Into::into),
                 term_slugs: self.term_slugs,
@@ -579,6 +615,7 @@ mod enabled {
                 tutorial_id: None,
                 chapter_order: 0,
                 password_hash: None,
+                template_name: None,
                 podcast: None,
                 software: None,
                 term_slugs: vec![],
@@ -678,6 +715,53 @@ mod enabled {
                 .unwrap();
             assert!(err.starts_with("validation:"), "{err}");
             assert!(err.contains("post_type inválido"), "{err}");
+        }
+
+        #[tokio::test]
+        async fn create_post_rejects_non_selectable_template_name() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state);
+            let mut input = sample_post("tpl-no-seleccionable");
+            input.template_name = Some("home.html".to_string()); // allowlisted pero no seleccionable
+            let err = mcp.create_post(Parameters(input)).await.err().unwrap();
+            assert!(err.starts_with("validation:"), "{err}");
+            assert!(
+                err.contains("no es una plantilla de detalle seleccionable"),
+                "{err}"
+            );
+        }
+
+        #[tokio::test]
+        async fn create_post_rejects_template_name_for_unsupported_post_type() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state);
+            let mut input = sample_post("tpl-tipo-malo");
+            input.post_type = "tutorial".to_string();
+            input.template_name = Some("detail.html".to_string());
+            let err = mcp.create_post(Parameters(input)).await.err().unwrap();
+            assert!(err.starts_with("validation:"), "{err}");
+            assert!(
+                err.contains("solo se admite en posts de tipo post/page/note"),
+                "{err}"
+            );
+        }
+
+        #[tokio::test]
+        async fn create_post_normalizes_empty_template_name_to_null() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state.clone());
+            let mut input = sample_post("tpl-vacio");
+            input.template_name = Some("   ".to_string());
+            let out = mcp.create_post(Parameters(input)).await.unwrap();
+            let id = out.0["id"].as_str().unwrap().to_string();
+            let got = content::get_admin_post(&state.db.read_pool, &id)
+                .await
+                .unwrap();
+            assert!(
+                got.post.template_name.is_none(),
+                "espacios deben normalizarse a NULL: {:?}",
+                got.post.template_name
+            );
         }
 
         #[tokio::test]

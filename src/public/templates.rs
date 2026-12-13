@@ -56,6 +56,23 @@ pub fn is_allowlisted(name: &str) -> bool {
     TemplateAssets::get(name).is_some()
 }
 
+/// Plantillas de detalle seleccionables como override por post
+/// (`posts.template_name`). Subconjunto cerrado de la allowlist: excluye
+/// `base.html`, `home.html`, `search.html`, `taxonomy.html` y `404.html`,
+/// que no son render de detalle de un post.
+pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] = &[
+    "detail.html",
+    "podcast.html",
+    "software.html",
+    "tutorial.html",
+    "chapter.html",
+];
+
+/// ¿Es `name` una plantilla de detalle seleccionable como `template_name`?
+pub fn is_selectable_template(name: &str) -> bool {
+    SELECTABLE_DETAIL_TEMPLATES.contains(&name)
+}
+
 /// Source embebido actual de una plantilla (el «original» inmutable).
 pub fn embedded_source(name: &str) -> Option<String> {
     TemplateAssets::get(name).map(|content| String::from_utf8_lossy(&content.data).into_owned())
@@ -306,6 +323,37 @@ mod tests {
         }
         assert!(!is_allowlisted("evil.html"));
         assert!(!is_allowlisted("../base.html"));
+    }
+
+    #[test]
+    fn selectable_detail_templates_are_exactly_the_detail_subset() {
+        assert_eq!(
+            SELECTABLE_DETAIL_TEMPLATES,
+            &[
+                "detail.html",
+                "podcast.html",
+                "software.html",
+                "tutorial.html",
+                "chapter.html",
+            ]
+        );
+        for name in SELECTABLE_DETAIL_TEMPLATES {
+            assert!(is_selectable_template(name), "{name}");
+            assert!(is_allowlisted(name), "{name}");
+        }
+        // No son render de detalle: nunca seleccionables como template_name.
+        for excluded in [
+            "base.html",
+            "home.html",
+            "search.html",
+            "taxonomy.html",
+            "404.html",
+            "evil.html",
+            "../base.html",
+            "",
+        ] {
+            assert!(!is_selectable_template(excluded), "{excluded}");
+        }
     }
 
     #[tokio::test]

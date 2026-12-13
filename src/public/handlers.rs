@@ -19,6 +19,8 @@ use crate::web::AppState;
 
 use super::db::{self, PublicListQuery};
 use super::seo;
+use tracing::warn;
+
 use super::templates::{render_template, PublicAssets};
 
 #[derive(Debug, Deserialize)]
@@ -262,6 +264,35 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
 
 // ── Detalle genérico ────────────────────────────────────────────────────────
 
+/// Resuelve la plantilla efectiva para `detail_response`:
+/// `post.template_name` si existe en el entorno vigente; si no resuelve,
+/// fallback a `default_template` con `warn!`. NULL/vacío = defecto.
+fn resolve_effective_template<'a>(
+    post_template_name: Option<&'a str>,
+    default_template: &'a str,
+    env: &minijinja::Environment<'static>,
+) -> &'a str {
+    match post_template_name {
+        Some(name) if !name.trim().is_empty() => {
+            if env.get_template(name).is_ok() {
+                // `name` proviene del post (fuera del borrow de `default_template`
+                // en la práctica); si no compila como &'static, caemos al defecto.
+                // SAFETY de lifetimes: el caller pasa slices del post/default con
+                // vida suficiente; esta firma los unifica en `'a`.
+                name
+            } else {
+                warn!(
+                    template_name = %name,
+                    fallback = %default_template,
+                    "template_name no resoluble en el entorno vigente; se usa la plantilla por defecto"
+                );
+                default_template
+            }
+        }
+        _ => default_template,
+    }
+}
+
 async fn detail_response(
     state: &Arc<AppState>,
     post_type: &str,
@@ -276,7 +307,12 @@ async fn detail_response(
         Ok(None) => return render_404(state, path),
         Err(e) => return error_response(state, path, &e),
     };
-    render_post_detail(state, &post, template, path, None, None, None).await
+    let effective = resolve_effective_template(
+        post.template_name.as_deref(),
+        template,
+        &state.templates.get(),
+    );
+    render_post_detail(state, &post, effective, path, None, None, None).await
 }
 
 async fn render_post_detail(
@@ -964,4 +1000,45 @@ pub async fn serve_media(
     builder
         .body(axum::body::Body::from_stream(stream))
         .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::public::templates::build_environment;
+
+    #[test]
+    fn resolve_effective_template_uses_post_template_when_valid() {
+        let env = build_environment().unwrap();
+        assert_eq!(
+            resolve_effective_template(Some("podcast.html"), "detail.html", &env),
+            "podcast.html"
+        );
+    }
+
+    #[test]
+    fn resolve_effective_template_falls_back_when_unresolvable() {
+        let env = build_environment().unwrap();
+        assert_eq!(
+            resolve_effective_template(Some("no-existe.html"), "detail.html", &env),
+            "detail.html"
+        );
+    }
+
+    #[test]
+    fn resolve_effective_template_uses_default_when_none_or_empty() {
+        let env = build_environment().unwrap();
+        assert_eq!(
+            resolve_effective_template(None, "detail.html", &env),
+            "detail.html"
+        );
+        assert_eq!(
+            resolve_effective_template(Some(""), "detail.html", &env),
+            "detail.html"
+        );
+        assert_eq!(
+            resolve_effective_template(Some("   "), "detail.html", &env),
+            "detail.html"
+        );
+    }
 }
