@@ -170,6 +170,14 @@ async fn test_list_templates_pagination_clamps_anomalous_values() {
         assert_eq!(template_names(&json).len(), 10, "limit={limit}: {json}");
     }
 
+    // limit enorme: ecoado acotado a 100 (máximo del espejo CSS), no 5000.
+    let response = server.get("/api/admin/templates?limit=5000&offset=0").await;
+    response.assert_status_ok();
+    let json: serde_json::Value = response.json();
+    assert_eq!(json["limit"], 100, "limit ecoado acotado a 100: {json}");
+    assert_eq!(json["total"], 10, "{json}");
+    assert_eq!(template_names(&json).len(), 10, "{json}");
+
     // offset negativo → 0 efectivo en el eco, primera página.
     let response = server.get("/api/admin/templates?offset=-3").await;
     response.assert_status_ok();
