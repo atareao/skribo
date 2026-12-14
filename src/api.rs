@@ -25,6 +25,288 @@ pub mod posts;
 pub mod redirects;
 pub mod templates;
 
+pub mod css_handlers {
+    use super::*;
+    use crate::api::auth::AdminEmail;
+    use crate::error::AppError;
+    use axum::extract::{Path, Query, State};
+    use axum::http::header;
+    use axum::Extension;
+    use serde::Deserialize;
+
+    const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
+    const NO_CACHE: &str = "no-cache";
+
+    #[derive(Debug, Deserialize, Default)]
+    pub struct ListParams {
+        pub limit: Option<i64>,
+        pub offset: Option<i64>,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    pub struct CssQuery {
+        pub v: Option<String>,
+        // `n` (nombre) viene en la URL versionada para cache-busting;
+        // no se lee (el tema se resuelve por BD), pero debe deserializar.
+        #[allow(dead_code)]
+        pub n: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct CreateCssPayload {
+        pub name: String,
+        pub css_content: String,
+        pub note: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct UpdateCssPayload {
+        pub css_content: String,
+        pub note: Option<String>,
+    }
+
+    /// Respuesta CSS (200/304) para un tema concreto.
+    ///
+    /// ETag: `"css-{name}-v{version}"`. `Last-Modified` se formatea como
+    /// IMF-fixdate desde `updated_at` (SQLite UTC); si el valor no parsea,
+    /// se omite la cabecera en vez de emitir una fecha inválida.
+    /// Cache-Control: `immutable` solo si la request trae `?v=` (cache-busted);
+    /// sin versionado en query → `no-cache` para evitar servir stale tras activar otro tema.
+    fn css_response(
+        css: crate::css::CssThemeDetail,
+        headers: &axum::http::HeaderMap,
+        has_version_query: bool,
+    ) -> Response {
+        let etag = format!("\"css-{}-v{}\"", css.name, css.version.unwrap_or(0));
+        let last_modified = css
+            .updated_at
+            .as_ref()
+            .and_then(|s| crate::css::http_date_from_sqlite(s));
+        let cache_control = if has_version_query {
+            IMMUTABLE_CACHE
+        } else {
+            NO_CACHE
+        };
+
+        let if_none_match = headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok());
+        if matches!(if_none_match, Some(inm) if inm.trim() == etag) {
+            let mut builder = Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, cache_control);
+            if let Some(lm) = &last_modified {
+                builder = builder.header(header::LAST_MODIFIED, lm);
+            }
+            return builder
+                .body(Body::empty())
+                .unwrap_or_else(|_| Response::new(Body::empty()));
+        }
+
+        let mut builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+            .header(header::CACHE_CONTROL, cache_control)
+            .header(header::ETAG, &etag);
+        if let Some(lm) = &last_modified {
+            builder = builder.header(header::LAST_MODIFIED, lm);
+        }
+        builder
+            .body(Body::from(css.css_content))
+            .unwrap_or_else(|_| Response::new(Body::empty()))
+    }
+
+    /// GET /api/css/active - Sirve el CSS activo.
+    /// Cache-Control: immutable solo si la request trae `?v=`; sin query → no-cache.
+    pub async fn get_active_css(
+        State(state): State<Arc<AppState>>,
+        Query(query): Query<CssQuery>,
+        headers: axum::http::HeaderMap,
+    ) -> AppResult<Response> {
+        let has_version_query = query.v.is_some();
+        match crate::css::get_active_theme(&state.db.read_pool).await? {
+            Some(css) => Ok(css_response(css, &headers, has_version_query)),
+            None => {
+                // Fallback embebido con caché corto (300s)
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+                    .header(header::CACHE_CONTROL, "public, max-age=300")
+                    .body(Body::from(crate::css::FALLBACK_CSS))
+                    .unwrap_or_else(|_| Response::new(Body::empty())))
+            }
+        }
+    }
+
+    /// GET /api/css/{name} - Sirve el CSS por nombre.
+    pub async fn get_css_by_name(
+        State(state): State<Arc<AppState>>,
+        Query(query): Query<CssQuery>,
+        headers: axum::http::HeaderMap,
+        Path(name): Path<String>,
+    ) -> AppResult<Response> {
+        // 'active' debe resolverse antes que el parámetro (ya registrado como ruta estática)
+        let has_version_query = query.v.is_some();
+        let Some(css) = crate::css::get_theme_by_name(&state.db.read_pool, &name).await? else {
+            return Err(AppError::NotFound(format!(
+                "tema CSS no encontrado: {name}"
+            )));
+        };
+        Ok(css_response(css, &headers, has_version_query))
+    }
+
+    /// GET /api/admin/css - Lista temas CSS paginados (espejo de templates).
+    pub async fn list_css(
+        State(state): State<Arc<AppState>>,
+        Query(params): Query<ListParams>,
+    ) -> AppResult<impl IntoResponse> {
+        // Paginación efectiva: default 20 si falta/<=0 y cota MAX_LIST_LIMIT;
+        // la respuesta ecoa el valor efectivo (lo servido), no el solicitado.
+        let limit = crate::css::clamp_list_limit(params.limit.unwrap_or(0));
+        let offset = params.offset.unwrap_or(0).max(0);
+        let (items, total) = crate::css::list_themes(&state.db.read_pool, limit, offset).await?;
+        Ok(Json(serde_json::json!({
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        })))
+    }
+
+    /// POST /api/admin/css - Crea un tema ad-hoc nuevo (v1).
+    pub async fn create_css(
+        State(state): State<Arc<AppState>>,
+        email: Option<Extension<AdminEmail>>,
+        Json(payload): Json<CreateCssPayload>,
+    ) -> AppResult<impl IntoResponse> {
+        // Validar CSS antes de persistir.
+        crate::css::validate_css(&payload.css_content)
+            .map_err(|e| AppError::Validation(format!("CSS inválido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::create_custom_theme(
+            &state.db.write_pool,
+            &payload.name,
+            &payload.css_content,
+            payload.note.as_deref(),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok((StatusCode::CREATED, Json(version)))
+    }
+
+    /// GET /api/admin/css/{name} - Detalle de un tema.
+    pub async fn get_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        let detail = crate::css::get_theme_detail(&state.db.read_pool, &name).await?;
+        Ok(Json(detail))
+    }
+
+    /// PUT /api/admin/css/{name} - Publica nueva versión del tema.
+    pub async fn put_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+        email: Option<Extension<AdminEmail>>,
+        Json(payload): Json<UpdateCssPayload>,
+    ) -> AppResult<impl IntoResponse> {
+        // Validar CSS.
+        crate::css::validate_css(&payload.css_content)
+            .map_err(|e| AppError::Validation(format!("CSS inválido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &payload.css_content,
+            payload.note.as_deref(),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// DELETE /api/admin/css/{name} - Borra tema ad-hoc (400 si embebido).
+    pub async fn delete_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        crate::css::delete_custom_theme(&state.db.write_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "ok": true })))
+    }
+
+    /// GET /api/admin/css/{name}/versions - Historial de versiones.
+    pub async fn list_css_versions(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        let items = crate::css::list_versions(&state.db.read_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "items": items })))
+    }
+
+    /// POST /api/admin/css/{name}/versions/{version}/restore - Publica versión histórica.
+    pub async fn restore_css_version(
+        State(state): State<Arc<AppState>>,
+        Path((name, version_num)): Path<(String, i64)>,
+        email: Option<Extension<AdminEmail>>,
+    ) -> AppResult<impl IntoResponse> {
+        // Leer source histórico y validarlo.
+        let source = crate::css::version_source(&state.db.read_pool, &name, version_num).await?;
+        crate::css::validate_css(&source).map_err(|e| {
+            AppError::Validation(format!("CSS histórico no válido al restaurar: {e}"))
+        })?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &source,
+            Some(&format!("restaurada desde v{version_num}")),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// POST /api/admin/css/{name}/reset - Publica original embebido (solo embebidos).
+    pub async fn reset_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+        email: Option<Extension<AdminEmail>>,
+    ) -> AppResult<impl IntoResponse> {
+        if !crate::css::is_embedded_theme_name(&name) {
+            return Err(AppError::Validation(format!(
+                "el tema ad-hoc no tiene original embebido: {name}"
+            )));
+        }
+        let source = crate::css::embedded_theme_source(&name).unwrap_or_default();
+        crate::css::validate_css(&source)
+            .map_err(|e| AppError::Validation(format!("CSS original no válido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &source,
+            Some("reset al original"),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// POST /api/admin/css/{name}/activate - Activa tema (is_active=1, resto 0).
+    pub async fn activate_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        crate::css::activate_theme(&state.db.write_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "ok": true, "name": name })))
+    }
+}
+
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SettingsResponse {
@@ -1305,10 +1587,29 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
                 .patch(crate::api::media::update_media)
                 .delete(crate::api::media::delete_media),
         )
+        .route(
+            "/css",
+            get(css_handlers::list_css).post(css_handlers::create_css),
+        )
+        .route(
+            "/css/{name}",
+            get(css_handlers::get_css)
+                .put(css_handlers::put_css)
+                .delete(css_handlers::delete_css),
+        )
+        .route("/css/{name}/versions", get(css_handlers::list_css_versions))
+        .route(
+            "/css/{name}/versions/{version}/restore",
+            post(css_handlers::restore_css_version),
+        )
+        .route("/css/{name}/reset", post(css_handlers::reset_css))
+        .route("/css/{name}/activate", post(css_handlers::activate_css))
 }
 
 pub fn public_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/css/active", get(css_handlers::get_active_css))
+        .route("/css/{name}", get(css_handlers::get_css_by_name))
 }
 
 #[cfg(test)]
