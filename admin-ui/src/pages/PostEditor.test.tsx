@@ -1060,8 +1060,28 @@ describe('Editor de posts: plantilla (template_name)', () => {
     return vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
-      if (url === '/api/admin/templates' && method === 'GET') {
-        return jsonResponse(200, { items: templatesList });
+      if (
+        (url === '/api/admin/templates' || url.startsWith('/api/admin/templates?')) &&
+        method === 'GET'
+      ) {
+        // Espejo del backend: sin limit (o <= 0) el limit efectivo es 20.
+        const query = new URLSearchParams(url.split('?')[1] ?? '');
+        const parsedLimit = query.get('limit') !== null ? Number(query.get('limit')) : null;
+        const limit =
+          parsedLimit !== null && Number.isFinite(parsedLimit) && parsedLimit > 0
+            ? parsedLimit
+            : 20;
+        const parsedOffset = query.get('offset') !== null ? Number(query.get('offset')) : null;
+        const offset =
+          parsedOffset !== null && Number.isFinite(parsedOffset)
+            ? Math.max(0, parsedOffset)
+            : 0;
+        return jsonResponse(200, {
+          items: templatesList.slice(offset, offset + limit),
+          total: templatesList.length,
+          limit,
+          offset,
+        });
       }
       if (url === `/api/admin/posts/${post.id}` && method === 'GET') {
         return jsonResponse(200, post);
@@ -1084,8 +1104,19 @@ describe('Editor de posts: plantilla (template_name)', () => {
   }
 
   it('carga solo las plantillas de detalle seleccionables y muestra «Automática (por defecto)»', async () => {
-    vi.stubGlobal('fetch', makeTemplateFetchMock());
+    const fetchMock = makeTemplateFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
     renderNew();
+
+    // El backend sin limit devuelve máx. 20: el selector pide un límite
+    // amplio explícito para no quedar truncado.
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([input]) => String(input) === '/api/admin/templates?limit=200',
+        ),
+      ).toBe(true);
+    });
 
     const select = await screen.findByLabelText(/^plantilla$/i);
     expect(select).toBeInTheDocument();

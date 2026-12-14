@@ -41,6 +41,8 @@ export interface MockOptions {
   aliases?: boolean;
   /** Precarga una plantilla ad-hoc existente con ese nombre. */
   seedCustomTemplate?: string;
+  /** Precarga varias plantillas ad-hoc (para escenarios de paginación). */
+  seedCustomTemplates?: string[];
 }
 
 export function bodyRecord(body: unknown): Record<string, unknown> {
@@ -100,8 +102,11 @@ export function setupFetch(options: MockOptions = {}) {
       : [];
   }
 
-  if (options.seedCustomTemplate) {
-    const name = options.seedCustomTemplate;
+  const seedCustomNames = [
+    ...(options.seedCustomTemplate ? [options.seedCustomTemplate] : []),
+    ...(options.seedCustomTemplates ?? []),
+  ];
+  for (const name of seedCustomNames) {
     summaries[name] = {
       name,
       modified: true,
@@ -168,9 +173,22 @@ export function setupFetch(options: MockOptions = {}) {
           }
         : summary;
 
-    if (url === '/api/admin/templates' && method === 'GET') {
-      const list = Object.values(summaries).map((summary) => wireSummary(summary));
-      return jsonResponse(options.aliases ? { items: list } : list);
+    if (method === 'GET' && (url === '/api/admin/templates' || url.startsWith('/api/admin/templates?'))) {
+      // Forma paginada real: {items,total,limit,offset} con eco de los
+      // valores efectivos. Igual que el backend: sin limit (o <= 0) el
+      // limit efectivo es 20 — no devuelve todo — y offset negativo → 0.
+      // Quien necesite todas las plantillas debe pedir un limit amplio.
+      const query = new URLSearchParams(url.split('?')[1] ?? '');
+      const all = Object.values(summaries);
+      const total = all.length;
+      const parsedLimit = query.get('limit') !== null ? Number(query.get('limit')) : null;
+      const parsedOffset = query.get('offset') !== null ? Number(query.get('offset')) : null;
+      const limit =
+        parsedLimit !== null && Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 20;
+      const offset =
+        parsedOffset !== null && Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+      const page = all.slice(offset, offset + limit).map((summary) => wireSummary(summary));
+      return jsonResponse({ items: page, total, limit, offset });
     }
     if (url === '/api/admin/templates' && method === 'POST') {
       const name = typeof record.name === 'string' ? record.name : '';

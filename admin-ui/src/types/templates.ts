@@ -60,3 +60,10 @@ export interface TemplateCreateRequest {
   source: string;
   note?: string;
 }
+
+export interface TemplateListResponse {
+  items: TemplateSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}

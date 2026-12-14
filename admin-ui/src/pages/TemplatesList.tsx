@@ -1,4 +1,4 @@
-import { Alert, Button, Empty, Popconfirm, Space, Table, Tag, Tooltip, message, theme } from 'antd';
+import { Alert, Button, Empty, Pagination, Popconfirm, Space, Table, Tag, Tooltip, message, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -15,6 +15,9 @@ export default function TemplatesList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
+  const [pagination, setPagination] = useState({ limit: 10, offset: 0 });
+  const [total, setTotal] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -24,9 +27,14 @@ export default function TemplatesList() {
       setLoading(true);
       setError(null);
       try {
-        const data = await listTemplates(controller.signal);
+        const data = await listTemplates(
+          { limit: pagination.limit, offset: pagination.offset },
+          { signal: controller.signal },
+        );
         if (cancelled) return;
-        setItems(data);
+        setItems(data.items);
+        setTotal(data.total);
+        setPagination({ limit: data.limit, offset: data.offset });
       } catch (err) {
         if (cancelled) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -41,17 +49,14 @@ export default function TemplatesList() {
       cancelled = true;
       controller.abort();
     };
-  }, []);
+  }, [pagination.limit, pagination.offset, reloadKey]);
 
-  const refreshList = useCallback(async () => {
-    try {
-      setItems(await listTemplates());
-      setError(null);
-    } catch {
-      // mantener la lista visible si falla un refresco puntual
-      setError('No se pudo actualizar la lista de plantillas');
-    }
-  }, []);
+  const handlePageChange = (page: number, pageSize?: number) => {
+    const size = pageSize ?? pagination.limit;
+    setPagination({ limit: size, offset: (page - 1) * size });
+  };
+
+  const currentPage = pagination.limit > 0 ? Math.floor(pagination.offset / pagination.limit) + 1 : 1;
 
   const handleDelete = useCallback(
     async (name: string) => {
@@ -60,14 +65,23 @@ export default function TemplatesList() {
         await deleteTemplate(name);
         setError(null);
         void message.success('Plantilla borrada');
-        await refreshList();
+        // Patrón Posts: si era el último elemento de una página >1,
+        // retroceder de página ya recarga la lista; en el resto, bump de reloadKey.
+        if (items.length === 1 && pagination.offset > 0) {
+          setPagination((prev) => ({
+            limit: prev.limit,
+            offset: Math.max(0, prev.offset - prev.limit),
+          }));
+        } else {
+          setReloadKey((k) => k + 1);
+        }
       } catch (err) {
         setError(errorMessage(err, 'Error al borrar la plantilla'));
       } finally {
         setDeletingName(null);
       }
     },
-    [refreshList],
+    [items.length, pagination.offset],
   );
 
   const columns: ColumnsType<TemplateSummary> = useMemo(
@@ -176,6 +190,16 @@ export default function TemplatesList() {
         locale={{
           emptyText: loading ? null : <Empty description="No hay plantillas que mostrar" />,
         }}
+      />
+
+      <Pagination
+        current={currentPage}
+        pageSize={pagination.limit}
+        total={total}
+        onChange={handlePageChange}
+        showQuickJumper
+        showSizeChanger
+        style={{ marginTop: token.marginLG }}
       />
     </div>
   );
