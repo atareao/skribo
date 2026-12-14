@@ -39,6 +39,7 @@ describe('ThemeContext', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    document.body.style.cssText = '';
   });
 
   it('sin preferencia guardada arranca en oscuro', () => {
@@ -93,6 +94,22 @@ describe('ThemeContext', () => {
       </ThemeProvider>,
     );
     expect(screen.getByTestId('mode')).toHaveTextContent('dark');
+  });
+
+  it('pinta el fondo del body según el modo, sin margen por defecto', async () => {
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>,
+    );
+    // Oscuro por defecto: fondo colorBgLayout oscuro, sin marco blanco.
+    expect(document.body.style.margin).toBe('0px');
+    expect(document.body.style.minHeight).toBe('100vh');
+    expect(document.body.style.backgroundColor).toBe('rgb(0, 0, 0)');
+
+    await user.click(screen.getByRole('button', { name: /alternar/i }));
+    expect(document.body.style.backgroundColor).toBe('rgb(245, 245, 245)');
   });
 
   it('una preferencia inválida cae a oscuro sin romper', () => {

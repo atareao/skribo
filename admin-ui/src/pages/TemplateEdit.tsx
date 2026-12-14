@@ -11,7 +11,7 @@ import {
   message,
   theme,
 } from 'antd';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader.tsx';
 import FormField from '../components/FormField.tsx';
@@ -27,6 +27,39 @@ import {
 import type { TemplateDetail, TemplateVersion } from '../types/templates';
 import { useUnsavedChangesWarning } from '../hooks/useDraftAutosave.ts';
 import { errorMessage, formatDate, formatVersion } from './template-helpers.ts';
+
+const PREVIEW_BASE_STYLES =
+  '<meta name="color-scheme" content="light dark">' +
+  '<style>html,body{background:transparent}</style>';
+
+/**
+ * La vista previa va en un iframe sandboxado (origen opaco): el
+ * <link href="/static/css/main.css"> de la plantilla no carga y el
+ * documento quedaría con el fondo blanco por defecto del navegador.
+ * Inyectar esta base como primer contenido del <head> deja el fondo
+ * transparente (se ve el del panel, claro u oscuro) y permite a los
+ * controles/scrollbars seguir el esquema preferido. Al ir antes que
+ * cualquier CSS de la plantilla, el CSS real —cuando sí cargue— gana
+ * simplemente por orden posterior en la cascada.
+ */
+function withPreviewBaseStyles(html: string): string {
+  const headMatch = /<head[^>]*>/i.exec(html);
+  if (headMatch) {
+    const index = headMatch.index + headMatch[0].length;
+    return html.slice(0, index) + PREVIEW_BASE_STYLES + html.slice(index);
+  }
+  const htmlMatch = /<html[^>]*>/i.exec(html);
+  if (htmlMatch) {
+    const index = htmlMatch.index + htmlMatch[0].length;
+    return `${html.slice(0, index)}<head>${PREVIEW_BASE_STYLES}</head>${html.slice(index)}`;
+  }
+  const doctypeMatch = /<!doctype[^>]*>/i.exec(html);
+  if (doctypeMatch) {
+    const index = doctypeMatch.index + doctypeMatch[0].length;
+    return html.slice(0, index) + PREVIEW_BASE_STYLES + html.slice(index);
+  }
+  return PREVIEW_BASE_STYLES + html;
+}
 
 export default function TemplateEdit() {
   const { token } = theme.useToken();
@@ -284,6 +317,11 @@ export default function TemplateEdit() {
 
   const slugId = 'template-preview-slug';
 
+  const previewSrcDoc = useMemo(
+    () => (previewHtml === null ? null : withPreviewBaseStyles(previewHtml)),
+    [previewHtml],
+  );
+
   if (loadError && !detail) {
     return (
       <div>
@@ -481,13 +519,13 @@ export default function TemplateEdit() {
               <iframe
                 title={`Vista previa de ${detail.name}`}
                 sandbox=""
-                srcDoc={previewHtml}
+                srcDoc={previewSrcDoc ?? undefined}
                 style={{
                   width: '100%',
                   minHeight: 320,
                   border: `1px solid ${token.colorBorder}`,
                   borderRadius: token.borderRadius,
-                  background: token.colorBgContainer,
+                  background: 'transparent',
                 }}
               />
             </div>
