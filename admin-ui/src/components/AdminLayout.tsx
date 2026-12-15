@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
+  BgColorsOutlined,
   DashboardOutlined,
   FileTextOutlined,
   LayoutOutlined,
@@ -50,6 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
   { key: '/admin/redirects', label: 'Redirecciones', icon: <SwapOutlined /> },
   { key: '/admin/templates', label: 'Plantillas', icon: <LayoutOutlined /> },
+  { key: '/admin/css-themes', label: 'Temas CSS', icon: <BgColorsOutlined /> },
   { key: '/admin/settings', label: 'Settings', icon: <SettingOutlined /> },
 ];
 

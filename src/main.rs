@@ -3,6 +3,7 @@
 mod api;
 mod config;
 mod content;
+mod css;
 mod db;
 mod error;
 #[allow(dead_code)]

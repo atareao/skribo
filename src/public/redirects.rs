@@ -272,5 +272,5 @@ pub async fn public_fallback(
         // caída controlada a 404
     }
 
-    render_public_404(&state, &path)
+    render_public_404(&state, &path).await
 }

@@ -148,12 +148,13 @@ fn html_response(body: String, status: StatusCode) -> Response {
         .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }
 
-fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
+async fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
     let cfg = state.settings.get();
     // No reflejamos el path de la request en canonical/atributos: evita inyección
     // reflejada en 404 y evita canonicalizar URLs inexistentes.
     let canonical = seo::canonical_for(&cfg.general.site_url, "/");
     let seo_ctx = seo_context(&cfg, "No encontrado");
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -170,6 +171,7 @@ fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
         "og_description": cfg.general.site_description,
         "json_ld": "",
         "robots_noindex": false,
+        "css_active_href": css_href,
     });
     match render_template(&state.templates.get(), "404.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::NOT_FOUND),
@@ -181,14 +183,18 @@ fn render_404(state: &Arc<AppState>, _path: &str) -> Response {
 }
 
 /// 404 pública renderizada (usada por el fallback del router público).
-pub fn render_public_404(state: &Arc<AppState>, path: &str) -> Response {
-    render_404(state, path)
+pub async fn render_public_404(state: &Arc<AppState>, path: &str) -> Response {
+    render_404(state, path).await
 }
 
-fn error_response(state: &Arc<AppState>, path: &str, err: &crate::error::AppError) -> Response {
+async fn error_response(
+    state: &Arc<AppState>,
+    path: &str,
+    err: &crate::error::AppError,
+) -> Response {
     tracing::warn!(error = %err, path, "public handler error");
     if matches!(err, crate::error::AppError::NotFound(_)) {
-        return render_404(state, path);
+        return render_404(state, path).await;
     }
     (StatusCode::INTERNAL_SERVER_ERROR, "Error interno").into_response()
 }
@@ -212,7 +218,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
     .await
     {
         Ok(v) => v,
-        Err(e) => return error_response(&state, "/", &e),
+        Err(e) => return error_response(&state, "/", &e).await,
     };
 
     let total_pages = if total == 0 {
@@ -231,6 +237,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
     let has_next = page < total_pages;
 
     let seo_ctx = seo_context(&cfg, "");
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -247,6 +254,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
         "og_description": cfg.general.site_description,
         "json_ld": "",
         "robots_noindex": false,
+        "css_active_href": css_href,
         "posts": cards,
         "page": page,
         "total_pages": total_pages,
@@ -258,7 +266,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
 
     match render_template(&state.templates.get(), "home.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, "/", &e),
+        Err(e) => error_response(&state, "/", &e).await,
     }
 }
 
@@ -304,8 +312,8 @@ async fn detail_response(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return render_404(state, path),
-        Err(e) => return error_response(state, path, &e),
+        Ok(None) => return render_404(state, path).await,
+        Err(e) => return error_response(state, path, &e).await,
     };
     let effective = resolve_effective_template(
         post.template_name.as_deref(),
@@ -369,6 +377,7 @@ async fn render_post_detail(
         json_ld,
     );
     let seo_ctx = seo_context(&cfg, &resolved.page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -387,6 +396,7 @@ async fn render_post_detail(
         "og_image": resolved.og_image,
         "json_ld": resolved.json_ld,
         "robots_noindex": resolved.robots_noindex,
+        "css_active_href": css_href,
         "post": {
             "title": post.title,
             "slug": post.slug,
@@ -402,7 +412,7 @@ async fn render_post_detail(
 
     match render_template(&state.templates.get(), template, &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(state, path, &e),
+        Err(e) => error_response(state, path, &e).await,
     }
 }
 
@@ -434,12 +444,12 @@ pub async fn podcast_detail(
     .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return render_404(&state, &path),
-        Err(e) => return error_response(&state, &path, &e),
+        Ok(None) => return render_404(&state, &path).await,
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let episode = match db::get_podcast_episode(&state.db.read_pool, &post.id).await {
         Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e),
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let podcast_json = episode.as_ref().map(|e| {
         json!({
@@ -474,12 +484,12 @@ pub async fn software_detail(
             .await
         {
             Ok(Some(p)) => p,
-            Ok(None) => return render_404(&state, &path),
-            Err(e) => return error_response(&state, &path, &e),
+            Ok(None) => return render_404(&state, &path).await,
+            Err(e) => return error_response(&state, &path, &e).await,
         };
     let profile = match db::get_software_profile(&state.db.read_pool, &post.id).await {
         Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e),
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let cfg = state.settings.get();
 
@@ -510,6 +520,7 @@ pub async fn software_detail(
     };
     let resolved = seo::resolve_seo(&post, &path, &site_config, None, og_image_url, json_ld);
     let seo_ctx = seo_context(&cfg, &resolved.page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
 
     let software_json = profile.as_ref().map(|s| {
         json!({
@@ -539,6 +550,7 @@ pub async fn software_detail(
         "og_image": resolved.og_image,
         "json_ld": resolved.json_ld,
         "robots_noindex": resolved.robots_noindex,
+        "css_active_href": css_href,
         "post": {
             "title": post.title,
             "slug": post.slug,
@@ -553,7 +565,7 @@ pub async fn software_detail(
     });
     match render_template(&state.templates.get(), "software.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e),
+        Err(e) => error_response(&state, &path, &e).await,
     }
 }
 
@@ -569,12 +581,12 @@ pub async fn tutorial_index(
             .await
         {
             Ok(Some(p)) => p,
-            Ok(None) => return render_404(&state, &path),
-            Err(e) => return error_response(&state, &path, &e),
+            Ok(None) => return render_404(&state, &path).await,
+            Err(e) => return error_response(&state, &path, &e).await,
         };
     let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
         Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e),
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let cfg = state.settings.get();
 
@@ -605,6 +617,7 @@ pub async fn tutorial_index(
     };
     let resolved = seo::resolve_seo(&tutorial, &path, &site_config, None, og_image_url, json_ld);
     let seo_ctx = seo_context(&cfg, &resolved.page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
 
     let chapter_cards: Vec<Value> = chapters
         .iter()
@@ -627,6 +640,7 @@ pub async fn tutorial_index(
         "og_image": resolved.og_image,
         "json_ld": resolved.json_ld,
         "robots_noindex": resolved.robots_noindex,
+        "css_active_href": css_href,
         "tutorial": {
             "title": tutorial.title,
             "slug": tutorial.slug,
@@ -637,7 +651,7 @@ pub async fn tutorial_index(
     });
     match render_template(&state.templates.get(), "tutorial.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e),
+        Err(e) => error_response(&state, &path, &e).await,
     }
 }
 
@@ -654,15 +668,15 @@ pub async fn chapter_detail(
     .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return render_404(&state, &path),
-        Err(e) => return error_response(&state, &path, &e),
+        Ok(None) => return render_404(&state, &path).await,
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
         Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e),
+        Err(e) => return error_response(&state, &path, &e).await,
     };
     let Some(chapter) = chapters.iter().find(|c| c.slug == chapter_slug) else {
-        return render_404(&state, &path);
+        return render_404(&state, &path).await;
     };
     let cfg = state.settings.get();
 
@@ -693,6 +707,7 @@ pub async fn chapter_detail(
     };
     let resolved = seo::resolve_seo(chapter, &path, &site_config, None, og_image_url, json_ld);
     let seo_ctx = seo_context(&cfg, &resolved.page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -711,6 +726,7 @@ pub async fn chapter_detail(
         "og_image": resolved.og_image,
         "json_ld": resolved.json_ld,
         "robots_noindex": resolved.robots_noindex,
+        "css_active_href": css_href,
         "post": {
             "title": chapter.title,
             "slug": chapter.slug,
@@ -725,7 +741,7 @@ pub async fn chapter_detail(
     });
     match render_template(&state.templates.get(), "chapter.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e),
+        Err(e) => error_response(&state, &path, &e).await,
     }
 }
 
@@ -740,8 +756,8 @@ async fn taxonomy_response(
     let path = format!("/{taxonomy}/{slug}/");
     let term = match db::get_term_by_slug_and_taxonomy(&state.db.read_pool, slug, taxonomy).await {
         Ok(Some(t)) => t,
-        Ok(None) => return render_404(state, &path),
-        Err(e) => return error_response(state, &path, &e),
+        Ok(None) => return render_404(state, &path).await,
+        Err(e) => return error_response(state, &path, &e).await,
     };
     let limit = per_page(state);
     let page = page.max(1);
@@ -749,7 +765,7 @@ async fn taxonomy_response(
     let (posts, total) =
         match db::list_posts_by_term(&state.db.read_pool, &term.id, limit, offset).await {
             Ok(v) => v,
-            Err(e) => return error_response(state, &path, &e),
+            Err(e) => return error_response(state, &path, &e).await,
         };
     let total_pages = if total == 0 {
         1
@@ -760,6 +776,7 @@ async fn taxonomy_response(
     let canonical = seo::canonical_for(&cfg.general.site_url, &path);
     let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
     let seo_ctx = seo_context(&cfg, &term.name);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -776,6 +793,7 @@ async fn taxonomy_response(
         "og_description": cfg.general.site_description,
         "json_ld": "",
         "robots_noindex": false,
+        "css_active_href": css_href,
         "term": {"name": term.name, "slug": term.slug, "taxonomy": term.taxonomy},
         "posts": cards,
         "page": page,
@@ -783,7 +801,7 @@ async fn taxonomy_response(
     });
     match render_template(&state.templates.get(), "taxonomy.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(state, &path, &e),
+        Err(e) => error_response(state, &path, &e).await,
     }
 }
 
@@ -821,6 +839,7 @@ pub async fn search_page(
     let cfg = state.settings.get();
     let canonical = seo::canonical_for(&cfg.general.site_url, "/search/");
     let seo_ctx = seo_context(&cfg, "Buscar");
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
     if query.trim().is_empty() {
         let ctx = json!({
             "site_name": cfg.general.site_title,
@@ -838,12 +857,13 @@ pub async fn search_page(
             "og_description": cfg.general.site_description,
             "json_ld": "",
             "robots_noindex": false,
+            "css_active_href": css_href,
             "query": "",
             "results": [],
         });
         return match render_template(&state.templates.get(), "search.html", &ctx) {
             Ok(body) => html_response(body, StatusCode::OK),
-            Err(e) => error_response(&state, "/search/", &e),
+            Err(e) => error_response(&state, "/search/", &e).await,
         };
     }
 
@@ -861,7 +881,7 @@ pub async fn search_page(
     .await
     {
         Ok(v) => v,
-        Err(e) => return error_response(&state, "/search/", &e),
+        Err(e) => return error_response(&state, "/search/", &e).await,
     };
     let visible: Vec<Value> = hits
         .iter()
@@ -885,12 +905,13 @@ pub async fn search_page(
         "og_description": cfg.general.site_description,
         "json_ld": "",
         "robots_noindex": false,
+        "css_active_href": css_href,
         "query": query,
         "results": visible,
     });
     match render_template(&state.templates.get(), "search.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, "/search/", &e),
+        Err(e) => error_response(&state, "/search/", &e).await,
     }
 }
 

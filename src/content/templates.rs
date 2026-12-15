@@ -143,7 +143,7 @@ pub async fn list_templates(
     limit: i64,
     offset: i64,
 ) -> AppResult<(Vec<TemplateSummary>, i64)> {
-    let limit = if limit <= 0 { 20 } else { limit };
+    let limit = crate::css::clamp_list_limit(limit);
     let offset = offset.max(0);
 
     let rows = sqlx::query(

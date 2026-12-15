@@ -64,6 +64,27 @@ export const routes: RouteObject[] = [
           return { Component: mod.default };
         },
       },
+      {
+        path: 'css-themes',
+        lazy: async () => {
+          const mod = await import('./pages/CssThemesList.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'css-themes/new',
+        lazy: async () => {
+          const mod = await import('./pages/CssThemeNew.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'css-themes/:name',
+        lazy: async () => {
+          const mod = await import('./pages/CssThemeEdit.tsx');
+          return { Component: mod.default };
+        },
+      },
     ],
   },
   { path: '*', element: <Navigate to="/admin" replace /> },

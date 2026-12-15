@@ -204,12 +204,9 @@ pub async fn list_templates(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
 ) -> AppResult<impl IntoResponse> {
-    // Paginación efectiva: limit <= 0 → default 20; offset negativo → 0.
-    // La respuesta ecoa estos valores efectivos (no los solicitados anómalos).
-    let limit = match params.limit {
-        Some(l) if l > 0 => l,
-        _ => 20,
-    };
+    // Paginación efectiva: default 20 si falta/<=0 y cota MAX_LIST_LIMIT;
+    // la respuesta ecoa el valor efectivo (lo servido), no el solicitado.
+    let limit = crate::css::clamp_list_limit(params.limit.unwrap_or(0));
     let offset = params.offset.unwrap_or(0).max(0);
     let (items, total) = repo::list_templates(&state.db.read_pool, limit, offset).await?;
     Ok(Json(serde_json::json!({
