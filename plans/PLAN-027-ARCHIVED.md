@@ -2,7 +2,7 @@
 
 - **Issue:** #81 (https://github.com/atareao/skribo/issues/81)
 - **OpenSpec change:** `openspec/changes/css-themes/`
-- **Estado:** implementado (pendiente de PR)
+- **Estado:** completado (PR #82)
 - **Fecha:** 2026-12-14
 
 ## Objetivo
