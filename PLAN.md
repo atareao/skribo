@@ -669,3 +669,45 @@ Estado: **verde y auditada**, lista para commit.
 - `legacy_admin_17_mcp_http_endpoint` falla bajo `--features mcp` (espera 401, recibe 404) — **preexistente**, probado en un worktree en HEAD `b5ccacd`; `mcp` está OFF por defecto y no hay CI que lo compile. Fuera del alcance de este slice.
 - `public::sitemap::invalidate()` es no-op; `src/api/posts.rs` aún lo invoca (limpiar cuando se retire el modelo legacy).
 - `PublicListQuery`/`list_published_public` en `src/public/db.rs` quedan `#[allow(dead_code)]` (huérfanos tras mover home).
+
+## Phase 4 — Redirects Middleware (T4.1–T4.5) — CERRADA (2026-12-17)
+
+Spec: `openspec/changes/series-episodes-refactor/specs/redirects_middleware.md`.
+Precedente: Fase 3.2 cerrada en `66b35ab`.
+
+### Placeholders soportados (definición)
+
+Conjunto definido y soportado: `{number}`, `{slug}`, `{season}`, `{series_slug}` (contratos de la spec L50, `specs/admin_ui.md` L115, T4.2 y este PLAN). El token `{year}` que aparecía en un ejemplo ilustrativo del escenario "Pattern with season" era una errata; se eliminó de la spec (0 apariciones en `openspec/` y `PLAN.md`).
+
+### Tareas (TDD)
+
+- [x] **T4.1** `redirect_middleware` en `src/public/redirects.rs`: prioridad serie-específica → global → normalización de barra final.
+- [x] **T4.2** Resolución de patrones vía `redirect_repo::resolve_redirect_with_db` (sin duplicar lógica de patrones).
+- [x] **T4.3** `tests/redirect_middleware.rs` (12 tests, escenarios BDD de la spec).
+- [x] **T4.4** Registro en `src/web.rs` como layer del router público, antes del fallback/404.
+- [x] **T4.5** RED → GREEN.
+
+### Invariantes a preservar
+
+- Nunca un 404 sin consultar `redirects`: `redirect_middleware` + `public_fallback` (última defensa), ambos DB-aware.
+- Exenciones: `/api*`, `/admin*`, `/mcp` (path configurable en vivo), `/health`, `/health/`, ficheros con extensión.
+- Seguridad: `is_safe_redirect_target` + `is_self_loop`; query string preservado en el 301 de barra final; sin bucles.
+
+### Acta de cierre — Fase 4 (2026-12-17)
+
+Estado: **verde y auditada**, lista para commit.
+
+**Implementación**
+- `redirect_middleware` (`src/public/redirects.rs`): exención vía `is_exempt_with_mcp` → `redirect_repo::list` + `resolve_redirect_with_db` → redirect seguro (status del registro) o continuación; reintento sobre el path normalizado antes del 301 de barra final; fallback a `next`.
+- `public_fallback`: pasa de `lookup_redirect` simple a resolución DB-aware antes del 404.
+- `src/web.rs`: registra `redirect_middleware` como layer del router público (coexiste con `trailing_slash_middleware`).
+- `tests/redirect_middleware.rs` (nuevo, 12 tests).
+
+**Verificación (medida sobre el árbol final)**
+- `cargo fmt --check` limpio.
+- `cargo clippy --all-targets -- -D warnings` limpio.
+- `cargo test --no-fail-fast`: 39 targets, **738 passed / 0 failed / 6 ignored**.
+- Auditoría `@rust-reviewer`: **APROBADO**, 0 bloqueantes.
+
+**Deuda registrada**
+- Token `{year}` no implementado (no forma parte del conjunto definido); si se desea URL por fecha (`/blog/{year}/{slug}/`), es un cambio de feature aparte.

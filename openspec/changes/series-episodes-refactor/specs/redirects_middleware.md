@@ -102,10 +102,10 @@ fn resolve_pattern(pattern: &str, request_path: &str, series_id: Option<i64>) ->
 **Then** 301 Redirect to `/podcast/atareao/episodio/42/`
 
 ### Scenario: Pattern with season placeholder
-**Given** redirect: `pattern="temporada/{season}/episodio/{number}"`, `to_path="/blog/{year}/{slug}/"`
+**Given** redirect: `pattern="temporada/{season}/episodio/{number}"`, `to_path="/blog/{slug}/"`
 **When** GET `/tutorial/docker/temporada/1/episodio/3/`
-**And** episode season=1, number=3, slug="03-volumenes", published_at=2024-01-15
-**Then** 301 Redirect to `/blog/2024/03-volumenes/`
+**And** episode season=1, number=3, slug="03-volumenes"
+**Then** 301 Redirect to `/blog/03-volumenes/`
 
 ### Scenario: Trailing slash normalization (before 404)
 **Given** no redirect matches `/blog/post-sin-slash`

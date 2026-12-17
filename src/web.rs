@@ -88,6 +88,10 @@ pub async fn create_router(
                 state.clone(),
                 crate::public::redirects::trailing_slash_middleware,
             ))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::public::redirects::redirect_middleware,
+            ))
             .with_state(state.clone());
 
     // Rutas admin con middleware de setup wizard

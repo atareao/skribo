@@ -71,11 +71,16 @@
 
 ## Phase 4: Redirects Middleware
 
-- [ ] **T4.1** Implement `RedirectMiddleware` (priority: series-specific → global → trailing slash)
-- [ ] **T4.2** Implement pattern resolution (`{number}`, `{slug}`, `{season}`, `{series_slug}`)
-- [ ] **T4.3** Write `tests/redirect_middleware.rs` (all scenarios from spec)
-- [ ] **T4.4** Register middleware in router (before 404)
-- [ ] **T4.5** Run tests → RED → GREEN
+- [x] **T4.1** Implement `RedirectMiddleware` (priority: series-specific → global → trailing slash)
+- [x] **T4.2** Implement pattern resolution (`{number}`, `{slug}`, `{season}`, `{series_slug}`)
+- [x] **T4.3** Write `tests/redirect_middleware.rs` (all scenarios from spec)
+- [x] **T4.4** Register middleware in router (before 404)
+- [x] **T4.5** Run tests → RED → GREEN
+
+Notas de implementación (2026-12-17):
+
+- Alineación con la spec: el escenario "Pattern con season" usa `to_path="/blog/{slug}/"` coherente con los 4 placeholders soportados (`{number}`, `{slug}`, `{season}`, `{series_slug}`). El test `test_pattern_with_season` (`tests/redirect_middleware.rs`) ya cubre la captura de `{season}`+`{number}` y la resolución DB de `{slug}` vía el episodio correspondiente. No hay desviación; la spec se ajusta al conjunto definido de placeholders.
+- El middleware se registró en `src/web.rs` tras `trailing_slash_middleware`, con exenciones de `/api*`, `/admin*`, `/mcp` (configurable), `/health` y ficheros con extensión (`is_exempt_with_mcp`). El `public_fallback` se mantiene como última defensa con resolución DB-aware antes del 404, cumpliendo la invariante de nunca 404 sin consultar redirects.
 
 ## Phase 5: Comments + Mastodon Federation
 
