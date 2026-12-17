@@ -525,3 +525,12 @@ Auditoría `@rust-reviewer` sobre el diff Phase 0+1 → 5 blockers + should-fix.
 
 Estado: `fmt` limpio · `clippy -D warnings` limpio · suite completa GREEN.
 Recuentos: migration 6, series_repo 6, episode_repo 7, episode_numbering 5, page_repo 6, comment_repo 10, redirect_repo 11, legacy_posts 23, legacy_admin_api 16 (+2 ignorados).
+
+---
+
+## Phase 2 — FTS5 + Search Handler CERRADA (2026-12-17)
+
+- `Paginated<T>` (`src/models/pagination.rs`, re-exportado). `search_fts` → `Paginated<EpisodeWithSeries>`.
+- `tests/search_fts.rs` 5/5 (triggers, unificados, paginación). `search_page` SSR reescrito + `templates/search.html` con highlight y paginación. `tests/search_page.rs` 3/3.
+- `public_ssr_seo_test` 35/35 · `fmt` limpio · `clippy -D warnings` limpio · suite completa (37 targets) GREEN.
+- Siguiente: Phase 3 (Series/Episode/Page SSR + home + sitemaps + feeds + JSON-LD).

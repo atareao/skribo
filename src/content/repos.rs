@@ -3,6 +3,8 @@
 
 #![allow(unused_imports, dead_code)]
 
+pub use crate::models::Paginated;
+
 // Series repo functions - using actual function names from series_repo.rs
 pub use crate::content::series_repo::{
     create as create_series, delete as delete_series, get_by_id as get_by_id_series,

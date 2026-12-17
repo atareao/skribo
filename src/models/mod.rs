@@ -7,6 +7,7 @@ pub mod comment;
 pub mod episode;
 pub mod meta;
 pub mod page;
+pub mod pagination;
 pub mod series;
 
 /// Re-export Comment types from the new canonical location
@@ -19,6 +20,8 @@ pub use episode::EpisodeStatus;
 pub use meta::{AudioMeta, EpisodeMeta, SoftwareMeta, TocEntry, VideoMeta};
 /// Re-export Page from the new canonical location
 pub use page::{Page, PageStatus};
+/// Generic pagination container.
+pub use pagination::Paginated;
 /// Re-export Series from the new canonical location
 pub use series::Series;
 /// Re-export SeriesStatus from the new canonical location

@@ -122,6 +122,60 @@ async fn seed_term(db: &Database, slug: &str, name: &str, taxonomy: &str) -> Str
     id
 }
 
+/// Seed a series + episode for public SSR search tests.
+async fn seed_episode(
+    db: &Database,
+    series_slug: &str,
+    series_type: &str,
+    episode_slug: &str,
+    episode_title: &str,
+    status: &str,
+) -> i64 {
+    // Reuse existing series if present.
+    let existing: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM series WHERE slug = ? AND type = ?")
+            .bind(series_slug)
+            .bind(series_type)
+            .fetch_optional(&db.write_pool)
+            .await
+            .unwrap();
+    let sid = if let Some((id,)) = existing {
+        id
+    } else {
+        sqlx::query("INSERT INTO series (slug, type, title, status) VALUES (?, ?, ?, 'published')")
+            .bind(series_slug)
+            .bind(series_type)
+            .bind(series_slug)
+            .execute(&db.write_pool)
+            .await
+            .unwrap();
+        sqlx::query_scalar::<_, i64>("SELECT last_insert_rowid()")
+            .fetch_one(&db.write_pool)
+            .await
+            .unwrap()
+    };
+    let next: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?")
+            .bind(sid)
+            .fetch_one(&db.write_pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, status, published_at)          VALUES (?, ?, 1, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(sid)
+    .bind(next)
+    .bind(episode_slug)
+    .bind(episode_title)
+    .bind(format!("Contenido con {} visible.", episode_title))
+    .bind(format!("<p>Contenido con {} visible.</p>", episode_title))
+    .bind(status)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+    sid
+}
+
 /// Extrae y parsea el primer bloque JSON-LD del HTML.
 fn extract_json_ld(html: &str) -> serde_json::Value {
     let start = html
@@ -571,13 +625,27 @@ async fn unknown_taxonomy_returns_404() {
 #[tokio::test]
 async fn search_returns_only_published_public_matches() {
     let (server, _dir, db) = create_test_server().await;
-    let mut pub_post = base_post("busqueda-visible", PostType::Post, "HitVisibleBusqueda");
-    pub_post.content_md = "Contenido con zancudobuscable visible.".to_string();
-    seed_post(&db, pub_post).await;
-    let mut draft_post = base_post("busqueda-oculta", PostType::Post, "HitOcultoBusqueda");
-    draft_post.content_md = "Contenido con zancudobuscable oculto.".to_string();
-    draft_post.status = PostStatus::Draft;
-    seed_post(&db, draft_post).await;
+    // Seed a published blog episode visible in search
+    seed_episode(
+        &db,
+        "blog",
+        "post",
+        "hits-public",
+        "HitVisibleBusqueda zancudobuscable",
+        "published",
+    )
+    .await;
+    // Seed a draft episode (should be filtered out)
+    seed_episode(
+        &db,
+        "blog",
+        "post",
+        "hits-draft",
+        "HitOcultoBusqueda zancudobuscable",
+        "draft",
+    )
+    .await;
+    // The handler filters by EpisodeStatus::Published only; draft episodes are excluded.
 
     let res = server.get("/search/?q=zancudobuscable").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
@@ -1124,10 +1192,14 @@ async fn seo_context_applies_to_search_taxonomy_and_404_renders() {
         "search: umami: {body}"
     );
 
-    // Search con resultado
-    seed_post(
+    // Search con resultado - seed episode instead of legacy post
+    seed_episode(
         &db,
-        base_post("post-busca-seo", PostType::Post, "ZancudoSeoGlobal"),
+        "blog",
+        "post",
+        "zancudo-seo-episodio",
+        "ZancudoSeoGlobal",
+        "published",
     )
     .await;
     let res = server.get("/search/?q=ZancudoSeoGlobal").await;

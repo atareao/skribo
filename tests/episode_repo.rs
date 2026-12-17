@@ -180,22 +180,24 @@ async fn episode_repo_search_fts() {
     create_episode(&pool, &ep2).await.unwrap();
 
     // Search for "docker"
-    let (results, total) = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
-    assert_eq!(total, 1);
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].title, "Docker Setup Episode");
+    let res = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
+    assert_eq!(res.total, 1);
+    assert_eq!(res.items.len(), 1);
+    assert_eq!(res.items[0].episode.title, "Docker Setup Episode");
+    assert_eq!(res.items[0].series_slug, "s1");
+    assert_eq!(res.items[0].series_title, "Series 1");
 
     // Search for "k8s"
-    let (results2, total2) = search_fts_episode(&pool, "k8s", 0, 10).await.unwrap();
-    assert_eq!(total2, 1);
-    assert_eq!(results2[0].title, "K8s Deploy Episode");
+    let res2 = search_fts_episode(&pool, "k8s", 0, 10).await.unwrap();
+    assert_eq!(res2.total, 1);
+    assert_eq!(res2.items[0].episode.title, "K8s Deploy Episode");
 
     // Search for nothing should return 0
-    let (results3, total3) = search_fts_episode(&pool, "nonexistent", 0, 10)
+    let res3 = search_fts_episode(&pool, "nonexistent", 0, 10)
         .await
         .unwrap();
-    assert_eq!(total3, 0);
-    assert_eq!(results3.len(), 0);
+    assert_eq!(res3.total, 0);
+    assert_eq!(res3.items.len(), 0);
 }
 
 #[tokio::test]
@@ -212,8 +214,8 @@ async fn episode_repo_search_fts_preserves_meta() {
     };
     create_episode(&pool, &ep).await.unwrap();
 
-    let (results, total) = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
-    assert_eq!(total, 1);
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].meta.gist_id.as_deref(), Some("abc123"));
+    let res = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
+    assert_eq!(res.total, 1);
+    assert_eq!(res.items.len(), 1);
+    assert_eq!(res.items[0].episode.meta.gist_id.as_deref(), Some("abc123"));
 }

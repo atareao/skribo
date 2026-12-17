@@ -40,12 +40,12 @@
 
 ## Phase 2: FTS5 + Search Handler
 
-- [ ] **T2.1** Verify `episodes_fts` triggers fire on episode CRUD (integration test)
-- [ ] **T2.2** Implement `EpisodeRepo::search_fts(query, offset, limit)` → `Paginated<EpisodeWithSeries>`
-- [ ] **T2.3** Write `tests/search_fts.rs` (unified results, highlight, pagination)
-- [ ] **T2.4** Implement `search` handler (public SSR)
-- [ ] **T2.5** Create `templates/search.html.j2` (results + pagination + highlight)
-- [ ] **T2.6** Run search tests → RED → GREEN
+- [x] **T2.1** Verify `episodes_fts` triggers fire on episode CRUD (integration test)
+- [x] **T2.2** Implement `EpisodeRepo::search_fts(query, offset, limit)` → `Paginated<EpisodeWithSeries>`
+- [x] **T2.3** Write `tests/search_fts.rs` (unified results, highlight, pagination)
+- [x] **T2.4** Implement `search` handler (public SSR)
+- [x] **T2.5** Create `templates/search.html.j2` (results + pagination + highlight)
+- [x] **T2.6** Run search tests → RED → GREEN
 
 ## Phase 3: Public SSR Handlers (Series, Episodes, Pages)
 

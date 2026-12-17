@@ -9,6 +9,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::episode::Episode;
 use crate::models::episode::EpisodeStatus;
 use crate::models::meta::EpisodeMeta;
+use crate::models::Paginated;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
@@ -411,33 +412,54 @@ pub async fn next_number(pool: &SqlitePool, series_id: i64) -> AppResult<i32> {
     Ok(result)
 }
 
-/// Busca episodios por texto completo usando el FTS5 episodes_fts, uniéndolo de vuelta a episodes.
+/// Busca episodios por texto completo usando el FTS5 episodes_fts, uniéndolo
+/// de vuelta a episodes + series (contexto unificado).
 pub async fn search_fts(
     pool: &SqlitePool,
     query: &str,
     offset: i64,
     limit: i64,
-) -> AppResult<(Vec<Episode>, i64)> {
+) -> AppResult<Paginated<EpisodeWithSeries>> {
     let ftss_query = query.to_string();
-    let count_sql =
-        "SELECT COUNT(*) as c FROM episodes_fts JOIN episodes e ON e.id = episodes_fts.episode_id WHERE episodes_fts MATCH ?".to_string();
-    let count_q = sqlx::query(&count_sql).bind(&ftss_query);
-    let count_row = count_q.fetch_one(pool).await.map_err(AppError::Database)?;
+    let count_sql = "SELECT COUNT(*) as c \
+         FROM episodes_fts \
+         JOIN episodes e ON e.id = episodes_fts.episode_id \
+         JOIN series s ON s.id = e.series_id \
+         WHERE episodes_fts MATCH ?"
+        .to_string();
+    let count_row = sqlx::query(&count_sql)
+        .bind(&ftss_query)
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
     let total: i64 = count_row.try_get("c").unwrap_or(0);
+
     let list_sql = format!(
-        "SELECT {}, bm25(episodes_fts) AS rank FROM episodes_fts JOIN episodes e ON e.id = episodes_fts.episode_id WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ? OFFSET ?",
-        EPISODE_COLUMNS_P
+        "SELECT {EPISODE_COLUMNS_P}, \
+            s.title as series_title, s.slug as series_slug, s.type as series_type, \
+            bm25(episodes_fts) AS rank \
+         FROM episodes_fts \
+         JOIN episodes e ON e.id = episodes_fts.episode_id \
+         JOIN series s ON s.id = e.series_id \
+         WHERE episodes_fts MATCH ? \
+         ORDER BY bm25(episodes_fts) \
+         LIMIT ? OFFSET ?"
     );
-    let mut list_q = sqlx::query(&list_sql).bind(&ftss_query);
-    list_q = list_q.bind(limit).bind(offset);
-    let rows = list_q.fetch_all(pool).await.map_err(AppError::Database)?;
-    let episodes: Vec<Episode> = rows
+    let rows = sqlx::query(&list_sql)
+        .bind(&ftss_query)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let items: Vec<EpisodeWithSeries> = rows
         .into_iter()
         .map(|r| {
             let status_str: String = r.try_get("status").unwrap_or_default();
             let episode_status: EpisodeStatus = status_str.parse().unwrap_or(EpisodeStatus::Draft);
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
-            Episode {
+            let episode = Episode {
                 id: r.try_get("id").unwrap_or(0),
                 series_id: r.try_get("series_id").unwrap_or(0),
                 number: r.try_get("number").unwrap_or(1),
@@ -463,10 +485,22 @@ pub async fn search_fts(
                 sort_order: r.try_get("sort_order").unwrap_or(0),
                 created_at: r.try_get("created_at").unwrap_or_default(),
                 updated_at: r.try_get("updated_at").unwrap_or_default(),
+            };
+            EpisodeWithSeries {
+                episode,
+                series_title: r.try_get("series_title").unwrap_or_default(),
+                series_slug: r.try_get("series_slug").unwrap_or_default(),
+                r#type: r.try_get("series_type").unwrap_or_default(),
             }
         })
         .collect();
-    Ok((episodes, total))
+
+    Ok(Paginated {
+        items,
+        total,
+        offset,
+        limit,
+    })
 }
 
 // Estructura devuelta al juntar episodio + serie para listings.

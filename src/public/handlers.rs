@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::config::settings::RuntimeConfig;
 use crate::content::models::Post;
+use crate::models::EpisodeStatus;
 use crate::web::AppState;
 
 use super::db::{self, PublicListQuery};
@@ -829,6 +830,151 @@ pub async fn series_detail(
     taxonomy_response(&state, "series", &slug, q.page.unwrap_or(1)).await
 }
 
+fn episode_public_url(
+    series_type: &str,
+    series_slug: &str,
+    episode_slug: &str,
+    episode_number: i32,
+) -> String {
+    match series_type {
+        "post" => format!("/{}/{}/", series_slug, episode_slug),
+        "podcast" => format!("/{}/episodio/{}/", series_slug, episode_number),
+        _ => format!("/{}/episodio/{}/", series_slug, episode_slug),
+    }
+}
+
+fn url_encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Build a short, HTML-escaped snippet around the first case-insensitive match
+/// of any query term, wrapping all term occurrences in <mark>...</mark>.
+fn highlight_snippet(text: &str, query: &str, max_len: usize) -> String {
+    let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return String::new();
+    }
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let lower = normalized.to_lowercase();
+
+    // Find earliest match position (byte index in lower/normalized; both ASCII-lowercased safe for boundary via char indices)
+    let mut first_match: Option<usize> = None;
+    for term in &terms {
+        if term.is_empty() {
+            continue;
+        }
+        if let Some(pos) = lower.find(term.as_str()) {
+            first_match = Some(match first_match {
+                Some(cur) => cur.min(pos),
+                None => pos,
+            });
+        }
+    }
+
+    // Determine window as char indices
+    let chars: Vec<char> = normalized.chars().collect();
+    let total = chars.len();
+    let (start_char, end_char) = if let Some(byte_pos) = first_match {
+        // convert byte_pos in normalized to char index
+        let mut char_idx = 0usize;
+        let mut b = 0usize;
+        for (i, ch) in normalized.chars().enumerate() {
+            if b >= byte_pos {
+                char_idx = i;
+                break;
+            }
+            b += ch.len_utf8();
+            char_idx = i + 1;
+        }
+        let context = max_len / 2;
+        let start = char_idx.saturating_sub(context);
+        let end = (start + max_len).min(total);
+        let start = if end == total {
+            end.saturating_sub(max_len)
+        } else {
+            start
+        };
+        (start, end)
+    } else {
+        (0, total.min(max_len))
+    };
+
+    let window: String = chars[start_char..end_char].iter().collect();
+    let window_lower = window.to_lowercase();
+
+    // Collect match ranges (char indices in window) for all terms
+    let mut marked: Vec<bool> = vec![false; window.chars().count()];
+    let window_chars: Vec<char> = window.chars().collect();
+    for term in &terms {
+        if term.is_empty() {
+            continue;
+        }
+        let term_chars: Vec<char> = term.chars().collect();
+        let tlen = term_chars.len();
+        if tlen == 0 || tlen > window_chars.len() {
+            continue;
+        }
+        // search by char positions
+        let wl: Vec<char> = window_lower.chars().collect();
+        let mut i = 0usize;
+        while i + tlen <= wl.len() {
+            if wl[i..i + tlen] == term_chars[..] {
+                for m in marked.iter_mut().skip(i).take(tlen) {
+                    *m = true;
+                }
+                i += tlen;
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    let mut out = String::new();
+    if start_char > 0 {
+        out.push('…');
+    }
+    let mut in_mark = false;
+    for (i, ch) in window_chars.iter().enumerate() {
+        let should_mark = marked.get(i).copied().unwrap_or(false);
+        if should_mark && !in_mark {
+            out.push_str("<mark>");
+            in_mark = true;
+        } else if !should_mark && in_mark {
+            out.push_str("</mark>");
+            in_mark = false;
+        }
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(*ch),
+        }
+    }
+    if in_mark {
+        out.push_str("</mark>");
+    }
+    if end_char < total {
+        out.push('…');
+    }
+    out
+}
+
 // ── Búsqueda ────────────────────────────────────────────────────────────────
 
 pub async fn search_page(
@@ -840,7 +986,11 @@ pub async fn search_page(
     let canonical = seo::canonical_for(&cfg.general.site_url, "/search/");
     let seo_ctx = seo_context(&cfg, "Buscar");
     let css_href = crate::css::active_href(&state.db.read_pool).await;
-    if query.trim().is_empty() {
+    let page_num = q.page.unwrap_or(1).max(1);
+    let per_page: i64 = 10;
+    let qtrim = query.trim().to_string();
+
+    if qtrim.is_empty() {
         let ctx = json!({
             "site_name": cfg.general.site_title,
             "site_description": cfg.general.site_description,
@@ -860,6 +1010,12 @@ pub async fn search_page(
             "css_active_href": css_href,
             "query": "",
             "results": [],
+            "page": 1,
+            "total_pages": 0,
+            "has_prev": false,
+            "has_next": false,
+            "prev_url": null,
+            "next_url": null,
         });
         return match render_template(&state.templates.get(), "search.html", &ctx) {
             Ok(body) => html_response(body, StatusCode::OK),
@@ -867,27 +1023,67 @@ pub async fn search_page(
         };
     }
 
-    // Usa search_posts (Fase 2, FTS5) y filtra a published+public en el handler público.
-    let (hits, _total) = match crate::content::search_posts(
+    // Over-fetch then filter/paginate in handler because search_fts does not
+    // filter by status and the repo API must not be modified (T2.4 constraint).
+    let fetched = match crate::content::repos::search_fts_episode(
         &state.db.read_pool,
-        &crate::content::models::SearchPostsQuery {
-            query: query.clone(),
-            limit: 100,
-            offset: 0,
-            post_type: None,
-            status: None,
-        },
+        &qtrim,
+        0,
+        500,
     )
     .await
     {
         Ok(v) => v,
         Err(e) => return error_response(&state, "/search/", &e).await,
     };
-    let visible: Vec<Value> = hits
-        .iter()
-        .filter(|h| h.post.status == "published" && h.post.visibility == "public")
-        .map(|h| post_card(&h.post, None))
+
+    let published: Vec<_> = fetched
+        .items
+        .into_iter()
+        .filter(|h| h.episode.status == EpisodeStatus::Published)
         .collect();
+    let total = published.len() as i64;
+    let total_pages = ((total + per_page - 1) / per_page).max(1);
+    let page_num = page_num.min(total_pages);
+    let offset = (page_num - 1) * per_page;
+    let page_items: Vec<Value> = published
+        .into_iter()
+        .skip(offset as usize)
+        .take(per_page as usize)
+        .map(|h| {
+            let url =
+                episode_public_url(&h.r#type, &h.series_slug, &h.episode.slug, h.episode.number);
+            let source = h
+                .episode
+                .excerpt
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| h.episode.content_md.clone());
+            let snippet = highlight_snippet(&source, &qtrim, 160);
+            json!({
+                "title": h.episode.title,
+                "url": url,
+                "snippet": snippet,
+                "series_title": h.series_title,
+                "series_slug": h.series_slug,
+                "type": h.r#type,
+            })
+        })
+        .collect();
+
+    let has_prev = page_num > 1;
+    let has_next = page_num < total_pages;
+    let qenc = url_encode_component(&qtrim);
+    let prev_url = if has_prev {
+        Some(format!("/search/?q={}&page={}", qenc, page_num - 1))
+    } else {
+        None
+    };
+    let next_url = if has_next {
+        Some(format!("/search/?q={}&page={}", qenc, page_num + 1))
+    } else {
+        None
+    };
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -907,7 +1103,14 @@ pub async fn search_page(
         "robots_noindex": false,
         "css_active_href": css_href,
         "query": query,
-        "results": visible,
+        "results": page_items,
+        "page": page_num,
+        "total_pages": total_pages,
+        "total": total,
+        "has_prev": has_prev,
+        "has_next": has_next,
+        "prev_url": prev_url,
+        "next_url": next_url,
     });
     match render_template(&state.templates.get(), "search.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
