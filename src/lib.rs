@@ -12,6 +12,7 @@ pub mod markdown;
 pub mod mcp;
 pub mod media;
 pub mod migrate;
+pub mod models;
 pub mod notifications;
 pub mod public;
 pub mod web;

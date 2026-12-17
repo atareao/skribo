@@ -13,6 +13,7 @@ mod markdown;
 mod mcp;
 mod media;
 mod migrate;
+mod models;
 mod notifications;
 mod public;
 mod web;

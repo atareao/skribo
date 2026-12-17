@@ -1,0 +1,513 @@
+# Refactorización completa del modelo de datos de Skribo — Implementation Plan
+
+## Objetivo
+
+Transformar el modelo actual plano (`posts` con 7 `post_type`) a un modelo jerárquico **Series → Episodios** con 3 tipos de serie (`post`, `podcast`, `show`), manteniendo compatibilidad SEO/URLs, búsqueda unificada, comentarios federados y página de contacto simple.
+
+## Arquitectura
+
+Contenedor lógico `series` + contenido real en `episodes` (con `meta` JSONB unificado), más tablas `pages` y `comments`; FTS5 unificado sobre episodios. Público SSR con MiniJinja y admin SPA React 19 + Ant Design v6, sin config por ficheros (solo `settings` en BD).
+
+## Tareas
+
+### 1. Esquema SQL Final (SQLite + SQLx)
+
+#### 1.1 Tablas nuevas
+
+```sql
+-- Series: contenedor lógico
+CREATE TABLE series (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,           -- URL base: /blog/, /podcast/atareao/, /docker/
+  type TEXT NOT NULL CHECK (type IN ('post','podcast','show')),
+  title TEXT NOT NULL,
+  description TEXT,                    -- Markdown
+  description_html TEXT,               -- precompilado
+  cover_image TEXT,                    -- ruta en MEDIA_DIR
+  seo_title TEXT,
+  seo_description TEXT,
+  seo_json_ld TEXT,                    -- JSON-LD pregenerado
+  intro_content_md TEXT,               -- "post que explica la serie" (opcional)
+  intro_content_html TEXT,             -- precompilado
+  allow_comments_on_intro BOOLEAN DEFAULT 0,
+  default_season INTEGER DEFAULT 1,    -- para series tipo post (blog=año)
+  sort_order INTEGER DEFAULT 0,        -- orden en listados admin
+  status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft','published','archived')),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_series_type_status ON series(type, status);
+
+-- Episodios: el contenido real (unifica posts, podcast_episodes, tutoriales, software)
+CREATE TABLE episodes (
+  id INTEGER PRIMARY KEY,
+  series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,             -- global a la serie: 1,2,3... NO resetea por temporada
+  season INTEGER NOT NULL DEFAULT 1,   -- empieza en 1, solo agrupación visual
+  slug TEXT NOT NULL,                  -- único por serie
+  title TEXT NOT NULL,
+  content_md TEXT NOT NULL,            -- Markdown original
+  content_html TEXT NOT NULL,          -- precompilado (comrak + syntect + ammonia + gist + TOC)
+  excerpt TEXT,                        -- resumen para listados/SEO
+  seo_title TEXT,
+  seo_description TEXT,
+  seo_json_ld TEXT,                    -- JSON-LD tipado por series.type
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','scheduled','archived')),
+  published_at TIMESTAMP,              -- NULL = borrador
+  scheduled_at TIMESTAMP,              -- para publicación programada
+  meta JSONB NOT NULL DEFAULT '{}',    -- metadatos unificados (ver §1.3)
+  sort_order INTEGER DEFAULT 0,        -- orden dentro de temporada (igual que number salvo reorden)
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX uq_episodes_series_slug ON episodes(series_id, slug);
+CREATE UNIQUE INDEX uq_episodes_series_number ON episodes(series_id, number);
+CREATE INDEX idx_episodes_series_status_pub ON episodes(series_id, status, published_at);
+CREATE INDEX idx_episodes_season ON episodes(series_id, season);
+
+-- Páginas estáticas (ex post_type='page')
+CREATE TABLE pages (
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,           -- único global: /contacto/, /sobre-mi/
+  title TEXT NOT NULL,
+  content_md TEXT NOT NULL,
+  content_html TEXT NOT NULL,
+  seo_title TEXT,
+  seo_description TEXT,
+  seo_json_ld TEXT,
+  status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft','published','archived')),
+  template TEXT DEFAULT 'page.html.j2', -- plantilla MiniJinja
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Comentarios (en episodios; intro de serie = episode number=0 virtual)
+CREATE TABLE comments (
+  id INTEGER PRIMARY KEY,
+  episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+  parent_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,  -- hilos
+  author_name TEXT NOT NULL,
+  author_email TEXT,                 -- opcional, para notificar
+  author_url TEXT,
+  content_md TEXT NOT NULL,
+  content_html TEXT NOT NULL,        -- sanitizado ammonia
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','spam')),
+  mastodon_url TEXT,                 -- URL original si viene de federación
+  mastodon_account TEXT,             -- @usuario@instancia
+  ip_hash TEXT,                      -- hash IP para rate-limit básico
+  user_agent TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_comments_episode_status ON comments(episode_id, status);
+CREATE INDEX idx_comments_parent ON comments(parent_id);
+CREATE INDEX idx_comments_status_created ON comments(status, created_at);
+
+-- Redirects (existente, extendido)
+ALTER TABLE redirects ADD COLUMN series_id INTEGER REFERENCES series(id) ON DELETE SET NULL;
+ALTER TABLE redirects ADD COLUMN pattern TEXT;  -- ej: 'episodio/{number}' -> 'episodio/{slug}'
+CREATE INDEX idx_redirects_series ON redirects(series_id);
+```
+
+#### 1.2 FTS5 Unificado
+
+```sql
+CREATE VIRTUAL TABLE episodes_fts USING fts5(
+  series_id UNINDEXED,
+  episode_id UNINDEXED,
+  episode_number UNINDEXED,
+  season UNINDEXED,
+  title,
+  content_html,
+  meta,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+
+-- Triggers para sincronizar
+CREATE TRIGGER episodes_fts_ai AFTER INSERT ON episodes BEGIN
+  INSERT INTO episodes_fts(series_id, episode_id, episode_number, season, title, content_html, meta)
+  VALUES (new.series_id, new.id, new.number, new.season, new.title, new.content_html, new.meta);
+END;
+
+CREATE TRIGGER episodes_fts_ad AFTER DELETE ON episodes BEGIN
+  DELETE FROM episodes_fts WHERE episode_id = old.id;
+END;
+
+CREATE TRIGGER episodes_fts_au AFTER UPDATE ON episodes BEGIN
+  DELETE FROM episodes_fts WHERE episode_id = old.id;
+  INSERT INTO episodes_fts(series_id, episode_id, episode_number, season, title, content_html, meta)
+  VALUES (new.series_id, new.id, new.number, new.season, new.title, new.content_html, new.meta);
+END;
+```
+
+#### 1.3 Estructura `episodes.meta` JSONB
+
+```json
+{
+  "audio": { "url": "string", "duration": "integer(seconds)", "guid": "string", "size_bytes": "integer", "mime": "string" },
+  "video": { "url": "string", "platform": "youtube|peertube|direct", "embed_id": "string", "duration": "integer" },
+  "software": { "repo_url": "string", "license": "string", "category": "string", "stars": "integer", "language": "string" },
+  "gist_id": "string",
+  "toc": [{"level": "integer", "title": "string", "id": "string"}],
+  "custom": { "clave": "valor" }
+}
+-- Claves presentes según series.type:
+-- podcast → audio obligatorio
+-- show → video obligatorio
+-- post (tutorial/software) → software y/o gist_id
+-- post (blog) → suele ir vacío
+```
+
+### 2. Migración de Datos (SQLx migration única, transaccional)
+
+#### 2.1 Mapeo de `posts.post_type` → nuevas tablas
+
+| post_type actual | Acción migración |
+|---|---|
+| `post` (blog genérico) | Crear serie `type='post'`, slug=`blog` (o `blog-<año>` si se quiere por año). Cada post → episode con `season = EXTRACT(YEAR FROM published_at)`, `number = ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY published_at)`. |
+| `tutorial` | Agrupar por `tutorial_id` (FK actual). Cada grupo → serie `type='post'` o `'show'` (según contenido principal). Episodios: `season=1`, `number = tutorial_order`. |
+| `podcast_episode` | Agrupar por `podcast_id`. Cada grupo → serie `type='podcast'`. Episodios: `season = podcast_season`, `number = ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY podcast_episode_number)`. Meta ← `podcast_episodes` tabla. |
+| `software_profile` | Crear serie `type='post'`, slug=`aplicaciones`. Cada ficha → episode `season=1`, `number = ROW_NUMBER() ORDER BY title`. Meta ← `software_profiles` tabla. |
+| `page` | Insertar en `pages` (slug, title, content_md/html, SEO). |
+| `redirect` | Mantener en `redirects`; añadir `series_id` donde aplique (patrón `/serie/...`). |
+| `podcast` (serie contenedora) | **Eliminar**: la serie *es* el contenedor. Si tiene `description` → `series.description`. |
+
+#### 2.2 Pasos de migración (orden)
+
+1. `CREATE TABLE series, episodes, pages, comments;`
+2. `CREATE VIRTUAL TABLE episodes_fts + triggers;`
+3. `ALTER TABLE redirects ADD COLUMN series_id, pattern;`
+4. **Migrar series** (INSERT INTO series SELECT ... FROM posts GROUP BY tutorial_id/podcast_id/...).
+5. **Migrar episodios** (INSERT INTO episodes SELECT ... FROM posts JOIN series_mapping ...).
+   - `number`: `ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY published_at)` (SQLite 3.25+ soporta window functions).
+   - `season`: CASE por tipo (blog→año, podcast→podcast_season, tutorial→1, software→1).
+   - `meta`: `json_object(...)` fusionando columnas de `posts` + `podcast_episodes` + `software_profiles`.
+6. **Migrar pages** (INSERT INTO pages SELECT ... FROM posts WHERE post_type='page').
+7. **Migrar redirects** (UPDATE redirects SET series_id = ... WHERE pattern LIKE '/serie/%').
+8. `DROP TABLE podcast_episodes, software_profiles, posts;`
+9. `ANALYZE;`
+
+#### 2.3 Rollback (DOWN migration)
+
+- Recrear tablas antiguas (`posts`, `podcast_episodes`, `software_profiles`).
+- Migrar datos inverso (series → posts con post_type discriminador).
+- Dropear tablas nuevas.
+
+- [ ] **Paso 1:** Aplicar migración UP transaccional y verificar conteos/integridad (§2.2)
+- [ ] **Paso 2:** Verificar rollback DOWN restaura el modelo antiguo (§2.3)
+
+### 3. Cambios en Rust (Backend)
+
+**Archivos:**
+- Crear: `src/models/{series,episode,page,comment,meta}.rs`
+- Crear: `src/repositories/{series,episode,page,comment,redirect}_repo.rs`
+- Crear: `src/handlers/public/{series,episode,page,search,contact,sitemap,feed}.rs`
+- Crear: `src/handlers/admin/{series,episodes,pages,comments,redirects,settings}.rs`
+- Crear: `src/middleware/redirect.rs`
+- Crear: `src/utils/{episode_number,markdown,json_ld,mastodon}.rs`
+- Crear: `src/events/comment.rs`
+
+#### 3.1 Modelos (`src/models/`)
+
+- `Series`, `Episode`, `Page`, `Comment` structs + `SeriesType` enum.
+- `EpisodeMeta` struct (serde) para `meta` JSONB con helpers `audio()`, `video()`, `software()`.
+- `SeriesWithEpisodes`, `EpisodeWithSeries` para queries join.
+- `CommentThread` (recursivo) para vistas anidadas.
+
+#### 3.2 Repositorios (`src/repositories/`)
+
+- `SeriesRepo`: CRUD + `list_by_type()`, `find_by_slug()`, `get_with_episodes()`.
+- `EpisodeRepo`: CRUD + `find_by_series_number()`, `find_by_series_slug()`, `list_by_series()`, `search_fts(query, offset, limit) -> Paginated<EpisodeWithSeries>`.
+- `PageRepo`: CRUD + `find_by_slug()`.
+- `CommentRepo`: `list_by_episode()`, `get_thread()`, `create()`, `update_status()`, `count_pending()`.
+- `RedirectRepo`: `find_by_path(path) -> Option<Redirect>` (considera `series_id` + `pattern`).
+
+#### 3.3 Handlers Públicos SSR (`src/handlers/public/`)
+
+- `series_list(type?) → Html`: lista series publicadas por tipo.
+- `series_detail(slug) → Html`: muestra `series.intro_content_html` + lista episodios (paginado, filtro season).
+- `episode_detail(series_slug, episode_slug_or_number) → Html`: render completo con JSON-LD, comentarios aprobados, formulario comentario.
+- `page_detail(slug) → Html`: páginas estáticas (contacto, about).
+- `search(q) → Html`: `EpisodeRepo::search_fts()` + highlight.
+- `sitemap_index(), sitemap_series(slug), feeds_rss/atom/podcast`: regeneran usando nuevas tablas.
+- `contact_get() → Html`: template `contact.html.j2`.
+- `contact_post() → Redirect`: valida honeypot + rate-limit (memoria/Redis), envía vía webhook (config `contact_webhook_url`) **o** SMTP (`settings` table). Responde HTMX/JSON según `Accept`.
+
+#### 3.4 Handlers Admin SPA (`src/handlers/admin/`)
+
+**API REST (JSON) bajo `/api/admin/`**:
+
+- `Series`: `GET/POST /series`, `GET/PUT/DELETE /series/:id`, `POST /series/:id/reorder`.
+- `Episodes`: `GET/POST /series/:series_id/episodes`, `GET/PUT/DELETE /episodes/:id`, `POST /episodes/:id/publish`, `POST /episodes/reorder`.
+- `Pages`: CRUD `/pages`.
+- `Comments`: `GET /comments?status=pending&episode_id=`, `PUT /comments/:id/approve`, `PUT /comments/:id/spam`, `DELETE /comments/:id`, `POST /comments/:id/reply`.
+- `Redirects`: CRUD `/redirects` (incluye `series_id`, `pattern`).
+- `Settings`: `GET/PUT /settings` (incluye `contact_webhook_url`, `smtp_*`, `mastodon_*`).
+
+#### 3.5 Middleware & Utils
+
+- `RedirectMiddleware`: busca en `redirects` (global + `series_id` del path) **antes** de 404. Soporta `pattern` con placeholders `{number}`, `{slug}`.
+- `SlugOrNumberExtractor`: en `episode_detail`, acepta `/episodio/42/` **o** `/episodio/mi-slug/`.
+- `EpisodeNumberGenerator`: transacción `SELECT MAX(number)+1 FROM episodes WHERE series_id=? FOR UPDATE` (write_pool).
+- `MarkdownPipeline`: reutiliza `comrak + syntect + ammonia + gist + TOC` → `content_html`, `toc`, `excerpt`.
+- `JsonLdGenerator`: por `series.type` → `BlogPosting`, `PodcastEpisode`, `VideoObject`, `SoftwareApplication`.
+
+#### 3.6 Eventos / Federación (Mastodon)
+
+- `Event::CommentCreated { episode_id, comment_id }` → handler `federate_comment_to_mastodon()`.
+- Inbox handler: `Create/Note` → `CommentRepo::create_from_activitypub()`.
+
+- [ ] **Paso 1:** Crear modelos y repositorios (§3.1, §3.2) en RED/GREEN con tests de §7.2
+- [ ] **Paso 2:** Crear handlers públicos SSR (§3.3) y admin API (§3.4)
+- [ ] **Paso 3:** Crear middleware/utils y eventos Mastodon (§3.5, §3.6)
+
+### 4. Admin UI (React 19 + Ant Design v6)
+
+**Archivos:**
+- Crear: `admin-ui/src/pages/{SeriesList,SeriesDetail,EpisodesList,EpisodeEditor,PagesList,PageEditor,CommentsDashboard,RedirectsList,Settings}.tsx`
+- Crear: `admin-ui/src/components/{SeriesTypeSelector,EpisodeMetaForm,SeasonEpisodeTable,CommentThread,RedirectPatternBuilder,MarkdownEditor}.tsx`
+- Crear: `admin-ui/src/api/{series,episodes,pages,comments,redirects,settings}.ts`
+- Crear: `admin-ui/src/hooks/useSeries, useEpisodes, useComments.ts`
+
+#### 4.1 Rutas (SPA bajo `/admin`)
+
+```
+/admin/series                    → SeriesList (tabla, filtros type/status, crear)
+/admin/series/:id                → SeriesDetail (tabs: General, Intro/Post, Episodios, SEO, Comentarios)
+/admin/series/:id/episodes       → EpisodesList (tabla con number, season, slug, title, status, actions)
+/admin/episodes/:id              → EpisodeEditor (Markdown editor + meta tabs según series.type)
+/admin/pages                     → PagesList + PageEditor
+/comments                        → CommentsDashboard (filtros global, pending first)
+/admin/redirects                 → RedirectsList + Editor (pattern builder)
+/admin/settings                  → SettingsForm (contact_webhook, smtp, mastodon, etc.)
+```
+
+#### 4.2 Componentes clave
+
+- `SeriesTypeSelector`: radio `post|podcast|show` → cambia campos meta visibles.
+- `EpisodeMetaForm`: formulario dinámico renderizado desde `EpisodeMeta` schema (JSON Schema → Ant Design Form).
+- `MarkdownEditor`: `textarea` + preview toggle + toolbar (igual que actual).
+- `SeasonEpisodeTable`: agrupado por season, drag-drop reorder `sort_order`, inline status toggle.
+- `CommentThread`: vista árbol con actions (approve/spam/reply/delete).
+- `RedirectPatternBuilder`: ayuda visual para `{number}`, `{slug}`, `{season}`.
+
+#### 4.3 Responsive
+
+- `< 768px`: `Drawer` para formularios, `List` en vez de `Table`.
+- `≥ 768px`: `Sider` + `Content` layout actual.
+
+- [ ] **Paso 1:** Crear páginas, componentes, api y hooks (§4.1, §4.2)
+- [ ] **Paso 2:** Adaptar responsive Drawer/Sider (§4.3) y validar con `npx tsc --noEmit` + tests
+
+### 5. Página de Contacto (Opción A - Simple)
+
+#### 5.1 Backend
+
+- `GET /contacto/` → `PageRepo::find_by_slug('contacto')` **o** template dedicado `contact.html.j2`.
+- `POST /contacto/`:
+  - Valida: `name`, `email`, `subject`, `message`, `honeypot` (campo oculto `website`).
+  - Rate-limit: 5 req/hora por IP hash (memoria `DashMap` + TTL).
+  - Envío:
+    - Si `settings.contact_webhook_url` → `POST JSON {name,email,subject,message,ip_hash}`.
+    - Si `settings.smtp_host` → `lettre` email a `settings.contact_email_to`.
+  - Respuesta: `HX-Redirect: /contacto/?sent=1` (HTMX) o `200 {ok:true}` (fetch).
+
+#### 5.2 Frontend (SSR template)
+
+- `templates/contact.html.j2`: hereda `base.html`, formulario nativo (`<form hx-post="/contacto/" hx-target="#form-result">`).
+- Toast/alert HTMX para éxito/error.
+- Sin JS obligatorio (progressive enhancement).
+
+- [ ] **Paso 1:** Implementar `contact_get`/`contact_post` con honeypot, rate-limit y webhook/SMTP; test `tests/contact_handler.rs`
+
+### 6. Rutas Públicas & SEO (Inmutables)
+
+| Patrón | Handler | Notas |
+|---|---|---|
+| `/` | `public::index` | Últimos episodios cross-series (limit 10) |
+| `/blog/` | `series_detail(slug='blog')` | Serie tipo post, season=año |
+| `/blog/<slug>/` | `episode_detail(series_slug='blog', episode_slug)` | Post individual |
+| `/podcast/<series_slug>/` | `series_detail` | Lista episodios con player |
+| `/podcast/<series_slug>/episodio/<number>/` | `episode_detail` | Number-based URL |
+| `/<series_slug>/episodio/<slug>/` | `episode_detail` | Tutorial/show slug-based |
+| `/<page_slug>/` | `page_detail` | Contacto, about, etc. |
+| `/buscar/?q=` | `search` | FTS5 unificado |
+| `/sitemap.xml` | `sitemap_index` | Indexa series, episodios, pages |
+| `/feed.xml` | `rss_feed` | Últimos 20 episodios |
+| `/podcast/<series_slug>.xml` | `podcast_feed` | iTunes compatible |
+| `/mcp` | `mcp_http` | Existente |
+| `/admin/*` | SPA + API | Pocket ID OIDC |
+
+**RedirectMiddleware** orden:
+
+1. `redirects` con `series_id` match del path actual.
+2. `redirects` globales (`series_id IS NULL`).
+3. Normalización trailing slash (301).
+4. 404 → `page_detail('404')` si existe.
+
+### 7. Tests (TDD - Red/Green/Refactor)
+
+#### 7.1 Caracterización (antes de migrar)
+
+- `tests/legacy_posts.rs`: snapshot de queries actuales (7 post_types, FTS, redirects).
+- `tests/legacy_admin_api.rs`: endpoints admin actuales.
+
+#### 7.2 Nuevos tests (fallan primero - RED)
+
+- `tests/series_repo.rs`: CRUD, list_by_type, slug unique.
+- `tests/episode_repo.rs`: CRUD, number auto-increment, slug unique per series, FTS search.
+- `tests/episode_numbering.rs`: `number` global no resetea por season, concurrencia.
+- `tests/comment_repo.rs`: thread, status transitions, mastodon fields.
+- `tests/page_repo.rs`: CRUD, slug global unique.
+- `tests/redirect_middleware.rs`: series-specific patterns, priority.
+- `tests/contact_handler.rs`: honeypot, rate-limit, webhook/SMTP.
+- `tests/migration.rs`: aplica migración UP → verifica conteos/integridad → DOWN → verifica restauración.
+- `tests/json_ld.rs`: cada series.type genera schema.org correcto.
+- `tests/sitemap_feeds.rs`: estructura XML válida, incluye todo.
+
+#### 7.3 Frontend tests (vitest + @testing-library/react)
+
+- `SeriesList`, `EpisodeEditor`, `CommentThread`, `RedirectPatternBuilder` render + interactions.
+- Form validation `EpisodeMetaForm` por tipo.
+
+#### 7.4 E2E (playwright - opcional)
+
+- Flujo: crear serie → crear 3 episodios → publicar → verificar SSR + JSON-LD + search + comments.
+
+### 8. Configuración (Settings Table - Hot Reload)
+
+Nuevas claves en `settings`:
+
+- `contact_webhook_url` (string)
+- `contact_email_to` (string)
+- `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from`
+- `mastodon_instance`, `mastodon_access_token` (para federación comentarios)
+- `default_series_type` (`post`)
+- `episodes_per_page` (20)
+
+### 9. Archivos a Crear/Modificar (Resumen)
+
+#### Migraciones
+
+- `migrations/20261216000000_series_episodes_refactor.up.sql` (+ `.down.sql`)
+
+#### Rust
+
+- `src/models/{series,episode,page,comment,meta}.rs`
+- `src/repositories/{series,episode,page,comment,redirect}_repo.rs`
+- `src/handlers/public/{series,episode,page,search,contact,sitemap,feed}.rs`
+- `src/handlers/admin/{series,episodes,pages,comments,redirects,settings}.rs`
+- `src/middleware/redirect.rs`
+- `src/utils/{episode_number,markdown,json_ld,mastodon}.rs`
+- `src/events/comment.rs`
+
+#### Templates (MiniJinja)
+
+- `templates/series.html.j2`, `templates/episode.html.j2`, `templates/contact.html.j2`
+- Actualizar `base.html`, `index.html`, `search.html`, `sitemap.xml.j2`, feeds.
+
+#### Admin UI (React)
+
+- `admin-ui/src/pages/{SeriesList,SeriesDetail,EpisodesList,EpisodeEditor,PagesList,PageEditor,CommentsDashboard,RedirectsList,Settings}.tsx`
+- `admin-ui/src/components/{SeriesTypeSelector,EpisodeMetaForm,SeasonEpisodeTable,CommentThread,RedirectPatternBuilder,MarkdownEditor}.tsx`
+- `admin-ui/src/api/{series,episodes,pages,comments,redirects,settings}.ts`
+- `admin-ui/src/hooks/useSeries, useEpisodes, useComments.ts`
+
+#### Tests
+
+- `tests/{legacy_posts,legacy_admin_api,series_repo,episode_repo,episode_numbering,comment_repo,page_repo,redirect_middleware,contact_handler,migration,json_ld,sitemap_feeds}.rs`
+- `admin-ui/src/**/*.test.tsx`
+
+#### Documentación
+
+- `docs/series-episodes-model.md` (arquitectura, meta JSON, rutas, migración)
+- `docs/comments-federation.md`
+- `docs/contact-page.md`
+
+### 10. Orden de Ejecución (TDD por módulo)
+
+1. **Migración + Modelos + Repos** → tests `migration`, `series_repo`, `episode_repo`, `episode_numbering`.
+2. **FTS5 + Search** → test `search_fts`.
+3. **Handlers públicos SSR (series, episodes, pages)** → tests integración.
+4. **Redirects middleware** → test `redirect_middleware`.
+5. **Comentarios + Federación** → tests `comment_repo`, evento Mastodon.
+6. **Contacto** → test `contact_handler`.
+7. **Sitemap/Feeds/JSON-LD** → tests `sitemap_feeds`, `json_ld`.
+8. **Admin API** → tests `admin_api`.
+9. **Admin UI** → tests componentes + E2E manual.
+10. **Limpieza + Clippy + Fmt + Test suite completa**.
+
+- [ ] **Paso 1:** Ejecutar en orden 1–10, verificando la suite de tests de cada módulo antes de avanzar
+
+### 11. Criterios de Aceptación (Definition of Done)
+
+- [ ] Migración UP/DOWN idempotente y probada.
+- [ ] Todos los tests Rust `cargo test` pasan (0 warnings clippy).
+- [ ] `cargo fmt --check` pasa.
+- [ ] Admin UI `npm run build` + `npx tsc --noEmit` + `npm test` pasan.
+- [ ] Binario `cargo build --release` arranca y sirve:
+  - `/` → index con últimos episodios
+  - `/blog/`, `/blog/post-slug/` → SSR correcto
+  - `/podcast/atareao/episodio/42/` → number-based
+  - `/docker/episodio/01-intro/` → slug-based
+  - `/contacto/` GET/POST → webhook/SMTP
+  - `/buscar/?q=docker` → FTS resultados
+  - `/sitemap.xml`, `/feed.xml`, `/podcast/atareao.xml` → válidos
+  - `/admin` → SPA carga, CRUD series/episodios/comentarios/redirects/settings
+- [ ] Comentarios: aprobar/spam/responder en admin → federación Mastodon (si configurado).
+- [ ] Redirects: pattern `{number}` → `{slug}` funciona por serie.
+- [ ] Documentación `docs/` actualizada.
+
+### 12. Riesgos y Mitigación
+
+| Riesgo | Probabilidad | Impacto | Mitigación |
+|---|---|---|---|
+| Window functions `ROW_NUMBER()` no soportados en SQLite antiguo | Baja | Alto | SQLite 3.25+ (2018) requerido; CI usa 3.45+. Verificar `sqlite3 --version` en deploy. |
+| Migración datos `meta` JSONB pérdida info | Media | Alto | Tests `migration.rs` comparan campos clave pre/post. Backup BD antes. |
+| Número episodio concurrencia (dos admin crean a la vez) | Media | Medio | Transacción `SELECT MAX+1 FOR UPDATE` en `write_pool` (serializado). |
+| FTS5 `content_html` grande → índice lento | Baja | Medio | `content_html` en FTS sin `detail=none`; paginación 20. Monitor `sqlite3_analyzer`. |
+| Admin UI re-renders excesivos (Ant Design Table grande) | Media | Bajo | `virtualized` list, `React.memo`, pagination server-side. |
+| Pocket ID OIDC cookie `skribo_session` rota tras migración | Baja | Alto | `settings` no toca auth; `reset-auth` subcommand sigue funcionando. |
+
+### 13. Referencias Cruzadas
+
+- Issue GitHub: `#<número>` (crear al aprobar plan)
+- ADR: `docs/adr/001-series-episodes-model.md`
+- GLOSSARY: actualizar `Series`, `Episode`, `Season`, `EpisodeMeta`, `PostIntro`.
+- `PLAN-001.md` → archivar como `PLAN-001-ARCHIVED.md` al completar.
+
+---
+
+## Estado de Ejecución (actualizado 2026-12-17)
+
+### Phase 0 — Caracterización legacy ✅ CERRADA
+- `tests/legacy_posts.rs` → 23/23 GREEN
+- `tests/legacy_admin_api.rs` → 18/18 GREEN
+- Baseline verde antes de tocar el esquema.
+
+### Phase 1 — Migración + Modelos + Repos (en curso)
+- **T1.1–T1.4 Migración: ✅ HECHO/GREEN**
+  - `migrations/20261216000000_series_episodes_refactor.{up,down}.sql`
+  - `tests/migration.rs` → 3/3 GREEN (basic schema, blog year/season, software→aplicaciones)
+- **T1.5–T1.9 Modelos: 🟡 en ejecución (subagente A)**
+  - `src/models/{series,episode,meta,page,comment}.rs` creados pero HUÉRFANOS (sin `mod.rs` ni `pub mod models` en `lib.rs`) → se está cableando el módulo y alineando tipos al spec `database.md`.
+  - Desajustes detectados: `episodes_fts` no coincidía con el DDL del spec; `comments` debe usar `episode_id i64` + campos Mastodon; `page.rs` y `series.rs` con duplicados.
+- **T1.10–T1.21 Repos: ❌ PENDIENTE (subagente B)**
+  - Tests reales de repos contra DB (no contra rutas admin inexistentes).
+  - Implementar `SeriesRepo`, `EpisodeRepo` (incl. `search_fts`, `next_number`), `PageRepo`, `CommentRepo` (CTE recursivo), `RedirectRepo` (resolución de patrones).
+
+### Siguiente
+Completar Phase 1 entera (modelos alineados + repos GREEN), sin regresiones en `legacy_posts`/`legacy_admin_api`/`migration`. Luego Phase 2 (FTS5 search + handler).
+
+---
+
+## Estado de Ejecución — Phase 1 CERRADA (2026-12-17)
+
+- ✅ Phase 0: `legacy_posts` 23/23, `legacy_admin_api` 16/16 (+2 ignorados).
+- ✅ Phase 1 COMPLETA:
+  - Migración UP/DOWN + `tests/migration.rs` 3/3.
+  - Modelos `series/episode/meta/page/comment` cableados.
+  - Repos: Series (6/6), Episode (6/6, incl. FTS + next_number), Page (6/6), Comment (5/5, CTE recursivo), Redirect (9/9, resolución de patrones).
+  - `episode_numbering` 5/5. `cargo clippy -- -D warnings` limpio.
+- Corrección: 3 tests de `legacy_admin_api` eran espurios (endpoints inexistentes); alineados/ignorados con evidencia.
+- Pendiente: Phase 2 (FTS5 + Search Handler) en adelante.

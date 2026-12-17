@@ -1,0 +1,183 @@
+//! Pruebas de episode repo (CRUD, find_by_number, find_by_slug, FTS search).
+//! T1.11 de `openspec/changes/series-episodes-refactor/tasks.md`.
+
+use skribo::content::repos::{
+    create_episode, delete_episode, get_by_id_episode, get_by_number_episode,
+    get_by_slug_episode, list_by_series_episode, next_number_episode,
+    publish_episode, search_fts_episode, NewEpisode,
+};
+use skribo::models::EpisodeStatus;
+use sqlx::SqlitePool;
+use tempfile::TempDir;
+
+async fn test_pool() -> (SqlitePool, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("test.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true)
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    // Clean seeded data so tests start from a known state
+    sqlx::query("DELETE FROM episodes").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM series").execute(&pool).await.unwrap();
+    // Create default series used by tests
+    for (id, slug, title) in [(1i64, "s1", "Series 1"), (2i64, "s2", "Series 2")] {
+        sqlx::query(
+            "INSERT INTO series (id, slug, type, title, status) VALUES (?, ?, 'post', ?, 'draft')",
+        )
+        .bind(id)
+        .bind(slug)
+        .bind(title)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    (pool, dir)
+}
+
+fn new_episode(series_id: i64, number: i32, season: i16, slug: &str, title: &str) -> NewEpisode {
+    NewEpisode {
+        series_id,
+        number,
+        season,
+        slug: slug.to_string(),
+        title: title.to_string(),
+        content_md: "# Test".to_string(),
+        content_html: "<p>Test</p>".to_string(),
+        excerpt: None,
+        seo_title: None,
+        seo_description: None,
+        seo_json_ld: None,
+        status: EpisodeStatus::Draft,
+        published_at: None,
+        scheduled_at: None,
+        meta: skribo::models::EpisodeMeta::default(),
+        sort_order: 0,
+    }
+}
+
+#[tokio::test]
+async fn episode_repo_create_and_get() {
+    let (pool, _dir) = test_pool().await;
+    let ep = new_episode(1, 1, 1, "piloto", "Pilot Episode");
+    let created = create_episode(&pool, &ep).await.unwrap();
+    assert_eq!(created.title, "Pilot Episode");
+    assert_eq!(created.number, 1);
+    assert_eq!(created.series_id, 1);
+
+    // Get by id
+    let got = get_by_id_episode(&pool, &created.id.to_string()).await.unwrap();
+    assert_eq!(got.title, "Pilot Episode");
+
+    // Get by slug (need series first)
+    let by_slug = get_by_slug_episode(&pool, 1, "piloto").await.unwrap();
+    assert_eq!(by_slug.title, "Pilot Episode");
+}
+
+#[tokio::test]
+async fn episode_repo_get_by_number() {
+    let (pool, _dir) = test_pool().await;
+    let ep1 = new_episode(1, 1, 1, "primer-eps", "First");
+    create_episode(&pool, &ep1).await.unwrap();
+
+    let ep2 = new_episode(1, 2, 1, "segundo-eps", "Second");
+    create_episode(&pool, &ep2).await.unwrap();
+
+    // Get by number
+    let got = get_by_number_episode(&pool, 1, 1).await.unwrap();
+    assert_eq!(got.title, "First");
+    assert_eq!(got.number, 1);
+
+    let got2 = get_by_number_episode(&pool, 1, 2).await.unwrap();
+    assert_eq!(got2.title, "Second");
+    assert_eq!(got2.number, 2);
+}
+
+#[tokio::test]
+async fn episode_repo_list_by_series() {
+    let (pool, _dir) = test_pool().await;
+
+    // Create 3 episodes in series 1
+    for i in 1..=3 {
+        let ep = new_episode(1, i, 1, &format!("ep-{i}"), &format!("Episode {i}"));
+        create_episode(&pool, &ep).await.unwrap();
+    }
+
+    // List all
+    let all = list_by_series_episode(&pool, 1, None).await.unwrap();
+    assert_eq!(all.len(), 3);
+
+    // List with status filter = Draft
+    let drafts = list_by_series_episode(&pool, 1, Some(EpisodeStatus::Draft)).await.unwrap();
+    assert_eq!(drafts.len(), 3);
+}
+
+#[tokio::test]
+async fn episode_repo_next_number() {
+    let (pool, _dir) = test_pool().await;
+
+    // Fresh series: next_number should be 1
+    let n1 = next_number_episode(&pool, 1).await.unwrap();
+    assert_eq!(n1, 1);
+
+    // After creating an episode
+    let ep = new_episode(1, 1, 1, "primer-eps", "First");
+    create_episode(&pool, &ep).await.unwrap();
+
+    // Next should be 2
+    let n2 = next_number_episode(&pool, 1).await.unwrap();
+    assert_eq!(n2, 2);
+}
+
+#[tokio::test]
+async fn episode_repo_publish() {
+    let (pool, _dir) = test_pool().await;
+    let ep = new_episode(1, 1, 1, "to-publish", "To Publish");
+    let created = create_episode(&pool, &ep).await.unwrap();
+    assert_eq!(created.status, EpisodeStatus::Draft);
+
+    // Publish
+    let published = publish_episode(&pool, &created.id.to_string()).await.unwrap();
+    assert_eq!(published.status, EpisodeStatus::Published);
+    assert!(published.published_at.is_some());
+
+    // Verify
+    let got = get_by_id_episode(&pool, &created.id.to_string()).await.unwrap();
+    assert_eq!(got.status, EpisodeStatus::Published);
+}
+
+#[tokio::test]
+async fn episode_repo_search_fts() {
+    let (pool, _dir) = test_pool().await;
+
+    // Create episodes in different series
+    let ep1 = new_episode(1, 1, 1, "docker-setup", "Docker Setup Episode");
+    create_episode(&pool, &ep1).await.unwrap();
+
+    let ep2 = new_episode(1, 2, 1, "k8s-deploy", "K8s Deploy Episode");
+    create_episode(&pool, &ep2).await.unwrap();
+
+    // Search for "docker"
+    let (results, total) = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Docker Setup Episode");
+
+    // Search for "k8s"
+    let (results2, total2) = search_fts_episode(&pool, "k8s", 0, 10).await.unwrap();
+    assert_eq!(total2, 1);
+    assert_eq!(results2[0].title, "K8s Deploy Episode");
+
+    // Search for nothing should return 0
+    let (results3, total3) = search_fts_episode(&pool, "nonexistent", 0, 10).await.unwrap();
+    assert_eq!(total3, 0);
+    assert_eq!(results3.len(), 0);
+}
