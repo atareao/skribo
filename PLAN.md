@@ -605,3 +605,67 @@ Auditoría `@rust-reviewer` sobre el slice: 1 bloqueante y 3 importantes, **todo
 ### Siguiente
 
 - T3.8–T3.15: home cross-series (`index` con últimos 10 episodios), `sitemap_index`/`sitemap_series`, feeds RSS/Atom/podcast, y el resto de integraciones JSON-LD.
+
+## Phase 3.2 — Home, Sitemap & Feeds (T3.8–T3.15) — CERRADA (2026-12-17)
+
+Spec: `openspec/changes/series-episodes-refactor/specs/public_handlers.md`.
+Precedente: Fase 3.1 (T3.1–T3.7) cerrada en `29036e0`.
+
+### Decisiones (usuario, 2026-12-17)
+
+- **Reescritura in-place**: `/`, `/sitemap.xml`, `/feed.xml` y `/atom.xml` pasan a leer del modelo nuevo (series/episodes/pages). Los handlers de detalle legacy se mantienen.
+- **Feed de podcast por serie** en `/<serie>.xml`; se retira la ruta legacy `/podcast/feed.xml`.
+- **Sitemaps por serie + páginas**: `/sitemap.xml` (índice) + `/sitemap/<serie>.xml` (episodios con `<lastmod>`) + `/sitemap/pages.xml`.
+- **JSON-LD**: sin `SoftwareApplication`; solo BlogPosting / PodcastEpisode / VideoObject.
+
+### Restricción técnica (motor de rutas)
+
+`matchit 0.8.4` (motor de Axum 0.8) **no soporta sufijos dinámicos** (`/{slug}.xml`); confirmado en el README de la crate. El feed `/<serie>.xml` se resuelve en `public_fallback` mediante un helper de `src/public/sitemap.rs`, no como ruta.
+
+### Tareas (TDD)
+
+- [x] **T3.8** Home cross-series: nuevo `EpisodeRepo::list_recent_published(pool, limit) -> Paginated<EpisodeWithSeries>` (reutiliza `EpisodeWithSeries` de Fase 2; orden `published_at DESC`, solo publicados). `home` (handlers.rs:211) lista hasta 10 episodios; tarjeta con series title, episode title, fecha, excerpt y link vía `episode_public_url`. Actualizar `templates/home.html`. Se elimina la paginación `?page` de la home (la spec solo pide "up to 10").
+- [x] **T3.9** Sitemaps: `sitemap_index` (`/sitemap.xml`) con un `<sitemap>` por serie publicada + uno de páginas; `sitemap_child` (`/sitemap/{file}`) despacha `pages.xml` (urlset de páginas) y `<slug>.xml` (`sitemap_series`); `sitemap_series` emite urlset de episodios publicados con `<lastmod>`. Se retiran los chunks numéricos legacy.
+- [x] **T3.10** Feeds: `rss_feed` (`/feed.xml`, RSS 2.0) y `atom_feed` (`/atom.xml`, Atom) con los últimos episodios publicados cross-series; `podcast_feed` iTunes por serie servido en `/<serie>.xml`.
+- [x] **T3.11** Templates: actualizar `templates/home.html` (los sitemaps/feeds se generan en Rust, como hoy).
+- [x] **T3.12** Tests: reescribir `tests/sitemap_feeds_test.rs` y los tests de home de `tests/public_ssr_seo_test.rs` al modelo nuevo; cubrir índice (serie+páginas), hijo por serie, `pages.xml`, RSS/Atom, feed iTunes (`/<serie>.xml` con enclosure e `itunes:*`), 404 de `/<slug>.xml` inexistente, `content-type` XML, y que `/podcast/feed.xml` ya no responde.
+- [x] **T3.13 / T3.14 / T3.15** JSON-LD: ya implementados en Fase 3.1 (`src/json_ld.rs`, 4 tests, integrados en `episode_detail`/`series.html`/`episode.html`). Verificar y marcar `[x]`.
+
+### Desviación deliberada: caché del sitemap
+
+Se retira la caché RAM del sitemap legacy (`src/public/sitemap.rs`, `AppState::sitemap_cache`) en este slice: los sitemaps se generan bajo demanda (sitio con 0 datos; la invalidación correcta abarcaría tres tablas y los paths de escritura son de fases posteriores). Reevaluar cuando existan esos paths.
+
+### Invariantes a preservar
+
+- `/sitemap.xml` responde 200 XML y figura en `robots.txt` (`tests/url_invariants_test.rs`).
+- Nunca un 404 sin consultar `redirects` (helper `try_redirect`).
+- `episode_public_url` (`src/public/urls.rs`) como fuente única de URLs.
+- Rutas de detalle legacy intactas.
+
+### Verificación de cierre
+
+`cargo fmt --check` · `cargo clippy --all-targets -- -D warnings` · `cargo test` (suite completa) · auditoría `@rust-reviewer` antes del commit.
+
+## Acta de cierre — Fase 3.2 (2026-12-17)
+
+Estado: **verde y auditada**, lista para commit.
+
+**Implementación**
+- `EpisodeRepo::list_recent_published(pool, limit)` (nuevo): JOIN episodes+series, `e.status='published' AND e.published_at IS NOT NULL AND s.status='published'`, `ORDER BY published_at DESC`.
+- `home`: hasta `per_page.min(10)` episodios cross-series; sin paginación `?page`.
+- `src/public/sitemap.rs` reescrito: `/sitemap.xml` (índice por serie + páginas), `/sitemap/<serie>.xml` (urlset con `<lastmod>`), `/sitemap/pages.xml`, `/feed.xml` (RSS 2.0), `/atom.xml` (Atom), `series_podcast_feed` (iTunes por serie). `robots.txt` intacto. Caché RAM retirada (`invalidate()` no-op).
+- `public_fallback`: reconoce `^/[^/]+\.xml$` y sirve el feed de podcast por serie.
+- `src/web.rs`: retirada la ruta `/podcast/feed.xml`; eliminado `AppState::sitemap_cache`.
+- `templates/home.html`: itera episodios.
+
+**Verificación (medida sobre el árbol final)**
+- `cargo fmt --check` limpio.
+- `cargo clippy --all-targets -- -D warnings` limpio.
+- `cargo test --no-fail-fast`: 38 targets, **726 passed / 0 failed / 6 ignored**.
+- `#[ignore]` con motivo (premisa legacy sustituida por la reescritura in-place): `legacy_posts` 2, `security_hardening_test` 2, `web.rs` 1 (`cfg(mcp)`). Cobertura equivalente nueva en `tests/sitemap_feeds_test.rs` (incl. `sitemap_series_reflects_episode_delete`).
+- Auditoría `@rust-reviewer`: **APTO PARA COMMIT**, 0 bloqueantes.
+
+**Deuda registrada**
+- `legacy_admin_17_mcp_http_endpoint` falla bajo `--features mcp` (espera 401, recibe 404) — **preexistente**, probado en un worktree en HEAD `b5ccacd`; `mcp` está OFF por defecto y no hay CI que lo compile. Fuera del alcance de este slice.
+- `public::sitemap::invalidate()` es no-op; `src/api/posts.rs` aún lo invoca (limpiar cuando se retire el modelo legacy).
+- `PublicListQuery`/`list_published_public` en `src/public/db.rs` quedan `#[allow(dead_code)]` (huérfanos tras mover home).

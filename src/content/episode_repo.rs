@@ -412,6 +412,93 @@ pub async fn next_number(pool: &SqlitePool, series_id: i64) -> AppResult<i32> {
     Ok(result)
 }
 
+/// Lista los episodios publicados más recientes (cross-series), con contexto de serie.
+/// Solo incluye episodios publicados con `published_at` no nulo de series publicadas.
+pub async fn list_recent_published(
+    pool: &SqlitePool,
+    limit: i64,
+) -> AppResult<Paginated<EpisodeWithSeries>> {
+    let count_sql = "SELECT COUNT(*) as c \
+         FROM episodes e \
+         JOIN series s ON s.id = e.series_id \
+         WHERE e.status = ? AND e.published_at IS NOT NULL AND s.status = ?";
+    let published = EpisodeStatus::Published.to_string();
+    let series_published = crate::models::series::SeriesStatus::Published.to_string();
+    let count_row = sqlx::query(count_sql)
+        .bind(&published)
+        .bind(&series_published)
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
+    let total: i64 = count_row.try_get("c").unwrap_or(0);
+
+    let list_sql = format!(
+        "SELECT {EPISODE_COLUMNS_P}, \
+            s.title as series_title, s.slug as series_slug, s.type as series_type \
+         FROM episodes e \
+         JOIN series s ON s.id = e.series_id \
+         WHERE e.status = ? AND e.published_at IS NOT NULL AND s.status = ? \
+         ORDER BY e.published_at DESC \
+         LIMIT ?"
+    );
+    let rows = sqlx::query(&list_sql)
+        .bind(&published)
+        .bind(&series_published)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let items: Vec<EpisodeWithSeries> = rows
+        .into_iter()
+        .map(|r| {
+            let status_str: String = r.try_get("status").unwrap_or_default();
+            let episode_status: EpisodeStatus = status_str.parse().unwrap_or(EpisodeStatus::Draft);
+            let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
+            let episode = Episode {
+                id: r.try_get("id").unwrap_or(0),
+                series_id: r.try_get("series_id").unwrap_or(0),
+                number: r.try_get("number").unwrap_or(1),
+                season: r.try_get("season").unwrap_or(1),
+                slug: r.try_get("slug").unwrap_or_default(),
+                title: r.try_get("title").unwrap_or_default(),
+                content_md: r.try_get("content_md").unwrap_or_default(),
+                content_html: r.try_get("content_html").unwrap_or_default(),
+                excerpt: r.try_get("excerpt").ok().flatten(),
+                seo_title: r.try_get("seo_title").ok().flatten(),
+                seo_description: r.try_get("seo_description").ok().flatten(),
+                seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
+                status: episode_status,
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                meta: json_to_episode_meta(&meta_str),
+                sort_order: r.try_get("sort_order").unwrap_or(0),
+                created_at: r.try_get("created_at").unwrap_or_default(),
+                updated_at: r.try_get("updated_at").unwrap_or_default(),
+            };
+            EpisodeWithSeries {
+                episode,
+                series_title: r.try_get("series_title").unwrap_or_default(),
+                series_slug: r.try_get("series_slug").unwrap_or_default(),
+                r#type: r.try_get("series_type").unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    Ok(Paginated {
+        items,
+        total,
+        offset: 0,
+        limit,
+    })
+}
+
 /// Busca episodios por texto completo usando el FTS5 episodes_fts, uniéndolo
 /// de vuelta a episodes + series (contexto unificado).
 pub async fn search_fts(

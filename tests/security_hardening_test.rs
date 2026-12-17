@@ -3,7 +3,7 @@
 //! - canonical/og:url sin inyección (encoding + sin `|safe`), 404 sin reflejar path.
 //! - Validación/normalización de slug (400 si inválido).
 //! - Redirects same-site sin open redirect ni self-loop.
-//! - Huecos: sitemap tras delete/update, home vacía, visibility=password.
+//! - Huecos: home vacía, visibility=password (sitemap delete/update: ignorados aquí por migración Fase 3.2; cobertura activa en tests/sitemap_feeds_test.rs).
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
@@ -450,7 +450,7 @@ async fn valid_same_site_redirect_still_works_with_saved_status() {
     assert_eq!(loc, "/destino/");
 }
 
-// ── 4) Huecos: sitemap tras delete/update, home vacía, visibility=password ──
+// ── 4) Huecos: home vacía, visibility=password (sitemap delete/update ignorados por migración Fase 3.2) ──
 
 async fn sitemap_child_body(server: &TestServer) -> String {
     let index = server.get("/sitemap.xml").await;
@@ -476,6 +476,7 @@ async fn sitemap_child_body(server: &TestServer) -> String {
     child.text()
 }
 
+#[ignore = "premisa legacy: siembra la API admin de posts y asume caché RAM del sitemap, retirada en Fase 3.2 (generación bajo demanda); cobertura equivalente del modelo nuevo en tests/sitemap_feeds_test.rs"]
 #[tokio::test]
 async fn sitemap_reflects_delete_via_api() {
     let (mut server, _dir, _db, _settings) = create_test_server().await;
@@ -506,6 +507,7 @@ async fn sitemap_reflects_delete_via_api() {
     );
 }
 
+#[ignore = "premisa legacy: siembra la API admin de posts y asume caché RAM del sitemap, retirada en Fase 3.2 (generación bajo demanda); cobertura equivalente del modelo nuevo en tests/sitemap_feeds_test.rs"]
 #[tokio::test]
 async fn sitemap_reflects_slug_update_via_api() {
     let (mut server, _dir, _db, _settings) = create_test_server().await;

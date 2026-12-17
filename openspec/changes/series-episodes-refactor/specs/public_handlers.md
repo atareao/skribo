@@ -78,6 +78,7 @@ pub struct Paginated<T> {
 ```
 
 ### Episode Detail Resolution
+
 ```rust
 // En episode_detail: episode_identifier puede ser slug O number
 // Precedencia: si el identificador es numérico se resuelve primero por número, después por slug.
@@ -90,6 +91,7 @@ if episode_identifier.parse::<i32>().is_ok() {
 ```
 
 ### JSON-LD Generation
+
 ```rust
 pub fn generate_json_ld(series: &Series, episode: &Episode) -> String {
     match series.r#type {
@@ -195,3 +197,12 @@ pub fn generate_json_ld(series: &Series, episode: &Episode) -> String {
 ## URL Scheme (decidido 2026-12-17)
 
 Homogéneo para todos los tipos de serie: serie en `/<serie>/`; página en `/<slug>/`; episodio en `/<serie>/<n>/` y `/<serie>/<slug>/` (misma resolución). Sin segmento `/episodio/` ni prefijos por tipo. Única fuente de verdad del mapeo: helper `episode_public_url`. Preservación SEO vía tabla `redirects` + middleware 301.
+
+## Routing Notes (decidido 2026-12-17)
+
+- Home, `sitemap.xml` y feeds se reescriben in-place sobre el modelo nuevo (series/episodes/pages); los handlers de detalle legacy se mantienen.
+- Sitemaps: `/sitemap.xml` = índice (`<sitemap>` por serie publicada + uno de páginas); `/sitemap/<serie>.xml` = urlset de episodios (con `<lastmod>`); `/sitemap/pages.xml` = urlset de páginas.
+- Feeds: `/feed.xml` (RSS 2.0) y `/atom.xml` (Atom) cross-series; feed iTunes por serie en `/<serie>.xml`. Se retira la ruta legacy `/podcast/feed.xml`.
+- Restricción de motor: `matchit 0.8.4` no soporta sufijos dinámicos (`/{slug}.xml`); el feed `/<serie>.xml` se resuelve en `public_fallback` (helper en `src/public/sitemap.rs`), no como ruta.
+- Caché: se retira la caché RAM del sitemap en este slice; generación bajo demanda (desviación deliberada; reevaluar con los paths de escritura).
+- JSON-LD: solo BlogPosting / PodcastEpisode / VideoObject (sin SoftwareApplication).

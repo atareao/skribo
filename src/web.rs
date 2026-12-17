@@ -19,7 +19,6 @@ use crate::config::settings::SettingsStore;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
-use crate::public::sitemap::SitemapCache;
 use crate::public::templates::TemplateStore;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
@@ -41,9 +40,6 @@ pub struct AppState {
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
     /// Motor MiniJinja público recargable en caliente (autoescape HTML ON).
     pub templates: Arc<TemplateStore>,
-    /// Caché RAM del sitemap (índice + hijos). `None` = sucio/no construido.
-    /// Se sirve sin golpear BD cuando está poblada; se invalida en mutaciones de posts.
-    pub sitemap_cache: Arc<tokio::sync::RwLock<Option<SitemapCache>>>,
 }
 
 impl AppState {
@@ -61,7 +57,6 @@ impl AppState {
             setup_lock: Arc::new(Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
-            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
         }))
     }
 }
@@ -87,10 +82,6 @@ pub async fn create_router(
             .route("/robots.txt", get(crate::public::sitemap::robots_txt))
             .route("/feed.xml", get(crate::public::sitemap::rss_feed))
             .route("/atom.xml", get(crate::public::sitemap::atom_feed))
-            .route(
-                "/podcast/feed.xml",
-                get(crate::public::sitemap::podcast_feed),
-            )
             .nest("/api", crate::api::public_routes())
             .fallback(crate::public::redirects::public_fallback)
             .layer(middleware::from_fn_with_state(
@@ -475,7 +466,6 @@ mod tests {
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
-            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
         });
         (state, dir)
     }
@@ -917,6 +907,7 @@ mod tests {
     }
 
     #[cfg(feature = "mcp")]
+    #[ignore = "premisa legacy: siembra la API admin de posts y asume caché RAM del sitemap, retirada en Fase 3.2 (generación bajo demanda); cobertura equivalente del modelo nuevo en tests/sitemap_feeds_test.rs"]
     #[tokio::test]
     async fn mcp_http_create_and_delete_post_invalidates_sitemap() {
         let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;

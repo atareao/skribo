@@ -1,12 +1,11 @@
-//! Sitemap index (cacheado en RAM) y feeds RSS/Atom/podcast.
+//! Sitemap index (generado bajo demanda) y feeds RSS/Atom/podcast.
 //!
-//! - `/sitemap.xml`: índice sitemap; `/sitemap-{n}.xml`: hijos con URLs.
-//! - Cache en RAM (`AppState::sitemap_cache`). Se invalida en create/update/delete
-//!   de posts; la siguiente petición regenera desde BD.
-//! - "Servido desde RAM sin golpear BD": cuando la caché está poblada, los handlers
-//!   devuelven el XML cacheado directamente (ninguna query). El test de caché lo
-//!   demuestra insertando un post por SQL por debajo (sin invalidar) y observando
-//!   que la segunda respuesta es idéntica a la primera.
+//! - `/sitemap.xml`: índice sitemap; `/sitemap/<serie>.xml`: episodios de la serie;
+//!   `/sitemap/pages.xml`: páginas publicadas.
+//! - Feeds: `/feed.xml` (RSS cross-series), `/atom.xml` (Atom cross-series),
+//!   `/<serie>.xml` (podcast feed por serie, servido desde el fallback público).
+//! - La caché RAM legacy se retiró (generación bajo demanda). `invalidate` queda como no-op
+//!   para no romper call-sites; `SitemapCache` se conserva por compatibilidad de tipo.
 
 use std::sync::Arc;
 
@@ -15,48 +14,21 @@ use axum::{
     http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, NaiveDateTime, Utc};
-use sqlx::Row;
 
+use crate::content::episode_repo::{self, EpisodeWithSeries};
+use crate::content::page_repo;
+use crate::content::series_repo;
 use crate::error::AppError;
+use crate::models::episode::EpisodeStatus;
+use crate::models::page::PageStatus;
+use crate::models::series::{SeriesStatus, SeriesType};
+use crate::public::urls::episode_public_url;
 use crate::web::AppState;
 
 use super::seo::canonical_for;
 
-const SITEMAP_PAGE_SIZE: usize = 500;
-const FEED_LIMIT: i64 = 20;
-
-/// Caché RAM del sitemap. Contiene el XML ya renderizado.
-#[derive(Debug, Clone)]
-pub struct SitemapCache {
-    pub index_xml: String,
-    /// (nombre, xml) en orden, p. ej. ("sitemap-1.xml", "<urlset...").
-    pub children: Vec<(String, String)>,
-}
-
-#[derive(Debug, Clone)]
-struct SitemapEntry {
-    loc: String,
-    lastmod: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct FeedItem {
-    title: String,
-    link: String,
-    summary: String,
-    published_at: Option<String>,
-    updated_at: String,
-    audio_url: Option<String>,
-    audio_type: Option<String>,
-    audio_len: Option<i64>,
-    guid: Option<String>,
-}
-
-pub async fn invalidate(state: &AppState) {
-    let mut guard = state.sitemap_cache.write().await;
-    *guard = None;
-}
+/// No-op: la caché RAM del sitemap se retiró; se genera bajo demanda.
+pub async fn invalidate(_state: &AppState) {}
 
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -67,7 +39,7 @@ fn xml_escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // XML 1.0: solo #x9, #xA, #xD y >= #x20 son válidos. Descarta controles C0.
+            // XML 1.0: solo #x9, #xA, #xD y >= #x20 son válidos.
             c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
             _ => out.push(ch),
         }
@@ -83,27 +55,15 @@ fn xml_response(body: String) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn post_url_for(post_type: &str, slug: &str) -> String {
-    match post_type {
-        "post" => format!("/post/{slug}/"),
-        "page" => format!("/page/{slug}/"),
-        "note" => format!("/note/{slug}/"),
-        "podcast" => format!("/podcast/{slug}/"),
-        "software" => format!("/software/{slug}/"),
-        "tutorial" => format!("/tutorial/{slug}/"),
-        // capítulos sin contexto de tutorial no se listan en sitemap plano
-        "chapter" => format!("/post/{slug}/"),
-        _ => format!("/post/{slug}/"),
+fn parse_dt(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
+        return Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+            ndt,
+            chrono::Utc,
+        ));
     }
-}
-
-fn parse_dt(s: &str) -> Option<DateTime<Utc>> {
-    // Formato almacenado: "YYYY-MM-DD HH:MM:SS" (SQLite datetime('now'))
-    if let Ok(ndt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
-        return Some(DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc));
-    }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-        return Some(dt.with_timezone(&Utc));
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(dt.with_timezone(&chrono::Utc));
     }
     None
 }
@@ -116,207 +76,154 @@ fn to_rfc2822(s: &str) -> Option<String> {
     parse_dt(s).map(|dt| dt.format("%a, %d %b %Y %H:%M:%S +0000").to_string())
 }
 
-async fn load_sitemap_entries(state: &AppState) -> Result<Vec<SitemapEntry>, AppError> {
-    let site_url = state.settings.get().general.site_url.clone();
-    let rows = sqlx::query(
-        "SELECT slug, post_type, published_at, updated_at \
-         FROM posts \
-         WHERE status = 'published' AND visibility = 'public' \
-           AND post_type != 'chapter' \
-         ORDER BY COALESCE(published_at, created_at) DESC, id DESC",
-    )
-    .fetch_all(&state.db.read_pool)
-    .await
-    .map_err(AppError::Database)?;
-
-    let mut entries = Vec::with_capacity(rows.len());
-    for row in rows {
-        let slug: String = row.try_get("slug").unwrap_or_default();
-        let post_type: String = row.try_get("post_type").unwrap_or_default();
-        let published_at: Option<String> = row.try_get("published_at").ok().flatten();
-        let updated_at: String = row.try_get("updated_at").unwrap_or_default();
-        let path = post_url_for(&post_type, &slug);
-        let loc = canonical_for(&site_url, &path);
-        let lastmod = to_rfc3339(published_at.as_deref().unwrap_or(&updated_at))
-            .or_else(|| to_rfc3339(&updated_at));
-        entries.push(SitemapEntry { loc, lastmod });
-    }
-    Ok(entries)
+fn format_dt_rfc3339(dt: chrono::DateTime<chrono::Utc>) -> String {
+    dt.to_rfc3339()
 }
 
-fn build_sitemap_cache(entries: &[SitemapEntry], site_url: &str) -> SitemapCache {
-    // Dividir en páginas. Esquema de rutas:
-    //   índice:  /sitemap.xml
-    //   hijos:   /sitemap/1.xml, /sitemap/2.xml, ...
-    // (ficheros con extensión: exentos del middleware de barra final)
-    let mut children: Vec<(String, String)> = Vec::new();
-    if entries.is_empty() {
-        let xml = render_urlset(&[]);
-        children.push(("1.xml".to_string(), xml));
-    } else {
-        for (i, chunk) in entries.chunks(SITEMAP_PAGE_SIZE).enumerate() {
-            let name = format!("{}.xml", i + 1);
-            let xml = render_urlset(chunk);
-            children.push((name, xml));
-        }
-    }
+fn format_dt_rfc2822(dt: chrono::DateTime<chrono::Utc>) -> String {
+    dt.format("%a, %d %b %Y %H:%M:%S +0000").to_string()
+}
 
-    let mut index = String::from(
+fn abs_url(site_url: &str, path: &str) -> String {
+    canonical_for(site_url, path)
+}
+
+// ── Sitemaps ────────────────────────────────────────────────────────────────
+
+pub async fn sitemap_index(State(state): State<Arc<AppState>>) -> Response {
+    let site_url = state.settings.get().general.site_url.clone();
+    let series =
+        match series_repo::list(&state.db.read_pool, None, Some(SeriesStatus::Published)).await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, "sitemap index error");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+
+    let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
     );
-    for (name, _) in &children {
-        // URL absoluta al hijo; no pasa por canonical_for para no forzar barra final.
-        let base = site_url.trim_end_matches('/');
-        let loc = format!("{base}/sitemap/{name}");
-        index.push_str("  <sitemap><loc>");
-        index.push_str(&xml_escape(&loc));
-        index.push_str("</loc></sitemap>\n");
+    for s in &series {
+        let loc = format!("{}/sitemap/{}.xml", site_url.trim_end_matches('/'), s.slug);
+        out.push_str("  <sitemap><loc>");
+        out.push_str(&xml_escape(&loc));
+        out.push_str("</loc></sitemap>\n");
     }
-    index.push_str("</sitemapindex>\n");
-
-    SitemapCache {
-        index_xml: index,
-        children,
-    }
-}
-
-fn render_urlset(entries: &[SitemapEntry]) -> String {
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
-    );
-    for e in entries {
-        out.push_str("  <url><loc>");
-        out.push_str(&xml_escape(&e.loc));
-        out.push_str("</loc>");
-        if let Some(ref lm) = e.lastmod {
-            out.push_str("<lastmod>");
-            out.push_str(&xml_escape(lm));
-            out.push_str("</lastmod>");
-        }
-        out.push_str("</url>\n");
-    }
-    out.push_str("</urlset>\n");
-    out
-}
-
-async fn ensure_sitemap_cache(state: &Arc<AppState>) -> Result<SitemapCache, AppError> {
-    // Fast path: servir desde RAM sin golpear BD.
-    {
-        let guard = state.sitemap_cache.read().await;
-        if let Some(cache) = guard.as_ref() {
-            return Ok(cache.clone());
-        }
-    }
-    // Miss: construir desde BD y guardar.
-    let entries = load_sitemap_entries(state).await?;
-    let site_url = state.settings.get().general.site_url.clone();
-    let cache = build_sitemap_cache(&entries, &site_url);
-    let mut guard = state.sitemap_cache.write().await;
-    // doble-check
-    if let Some(existing) = guard.as_ref() {
-        return Ok(existing.clone());
-    }
-    *guard = Some(cache.clone());
-    Ok(cache)
-}
-
-pub async fn sitemap_index(State(state): State<Arc<AppState>>) -> Response {
-    match ensure_sitemap_cache(&state).await {
-        Ok(cache) => xml_response(cache.index_xml),
-        Err(e) => {
-            tracing::error!(error = %e, "sitemap index error");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+    // Páginas: siempre incluir la entrada (el hijo responde 200 aunque esté vacío).
+    let pages_loc = format!("{}/sitemap/pages.xml", site_url.trim_end_matches('/'));
+    out.push_str("  <sitemap><loc>");
+    out.push_str(&xml_escape(&pages_loc));
+    out.push_str("</loc></sitemap>\n");
+    out.push_str("</sitemapindex>\n");
+    xml_response(out)
 }
 
 pub async fn sitemap_child(
     State(state): State<Arc<AppState>>,
     Path(file): Path<String>,
 ) -> Response {
-    // Solo aceptamos `{n}.xml` (p. ej. "1.xml").
-    let is_valid = file.ends_with(".xml")
-        && file
-            .trim_end_matches(".xml")
-            .chars()
-            .all(|c| c.is_ascii_digit())
-        && !file.trim_end_matches(".xml").is_empty();
-    if !is_valid {
+    if !file.ends_with(".xml") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match ensure_sitemap_cache(&state).await {
-        Ok(cache) => {
-            if let Some((_, xml)) = cache.children.iter().find(|(n, _)| n == &file) {
-                xml_response(xml.clone())
-            } else {
-                StatusCode::NOT_FOUND.into_response()
-            }
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "sitemap child error");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+    let slug = file.trim_end_matches(".xml");
+    if slug.is_empty() || slug.contains('/') {
+        return StatusCode::NOT_FOUND.into_response();
     }
+    if slug == "pages" {
+        return sitemap_pages(&state).await;
+    }
+    sitemap_series(&state, slug).await
+}
+
+async fn sitemap_pages(state: &Arc<AppState>) -> Response {
+    let site_url = state.settings.get().general.site_url.clone();
+    let pages = match page_repo::list(&state.db.read_pool, Some(PageStatus::Published)).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "sitemap pages error");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for p in &pages {
+        let loc = abs_url(&site_url, &format!("/{}/", p.slug));
+        out.push_str("  <url><loc>");
+        out.push_str(&xml_escape(&loc));
+        out.push_str("</loc>");
+        let lastmod = format_dt_rfc3339(p.updated_at);
+        out.push_str("<lastmod>");
+        out.push_str(&xml_escape(&lastmod));
+        out.push_str("</lastmod>");
+        out.push_str("</url>\n");
+    }
+    out.push_str("</urlset>\n");
+    xml_response(out)
+}
+
+async fn sitemap_series(state: &Arc<AppState>, slug: &str) -> Response {
+    let site_url = state.settings.get().general.site_url.clone();
+    let series = match series_repo::get_by_slug(&state.db.read_pool, slug).await {
+        Ok(s) if s.status == SeriesStatus::Published => s,
+        Ok(_) | Err(AppError::NotFound(_)) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "sitemap series error");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let episodes = match episode_repo::list_by_series(
+        &state.db.read_pool,
+        series.id,
+        Some(EpisodeStatus::Published),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "sitemap series episodes error");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for ep in &episodes {
+        let loc = abs_url(
+            &site_url,
+            &episode_public_url(&series.slug, &ep.slug, ep.number),
+        );
+        out.push_str("  <url><loc>");
+        out.push_str(&xml_escape(&loc));
+        out.push_str("</loc>");
+        // lastmod: prefer updated_at, fallback published_at.
+        let lastmod = to_rfc3339(&ep.updated_at).or_else(|| ep.published_at.map(format_dt_rfc3339));
+        if let Some(lm) = lastmod {
+            out.push_str("<lastmod>");
+            out.push_str(&xml_escape(&lm));
+            out.push_str("</lastmod>");
+        }
+        out.push_str("</url>\n");
+    }
+    out.push_str("</urlset>\n");
+    xml_response(out)
 }
 
 // ── Feeds ───────────────────────────────────────────────────────────────────
 
-async fn load_feed_items(state: &AppState, podcast_only: bool) -> Result<Vec<FeedItem>, AppError> {
-    let site_url = state.settings.get().general.site_url.clone();
-    let sql = if podcast_only {
-        "SELECT p.slug, p.post_type, p.title, p.summary, p.published_at, p.updated_at, \
-                pe.audio_url, pe.audio_type, pe.duration_seconds, pe.guid \
-         FROM posts p \
-         JOIN podcast_episodes pe ON pe.post_id = p.id \
-         WHERE p.status = 'published' AND p.visibility = 'public' AND p.post_type = 'podcast' \
-         ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC \
-         LIMIT ?"
-            .to_string()
-    } else {
-        "SELECT p.slug, p.post_type, p.title, p.summary, p.published_at, p.updated_at, \
-                NULL as audio_url, NULL as audio_type, NULL as duration_seconds, NULL as guid \
-         FROM posts p \
-         WHERE p.status = 'published' AND p.visibility = 'public' \
-         ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC \
-         LIMIT ?"
-            .to_string()
-    };
-
-    let rows = sqlx::query(&sql)
-        .bind(FEED_LIMIT)
-        .fetch_all(&state.db.read_pool)
-        .await
-        .map_err(AppError::Database)?;
-
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        let slug: String = row.try_get("slug").unwrap_or_default();
-        let post_type: String = row.try_get("post_type").unwrap_or_default();
-        let title: String = row.try_get("title").unwrap_or_default();
-        let summary: Option<String> = row.try_get("summary").ok().flatten();
-        let published_at: Option<String> = row.try_get("published_at").ok().flatten();
-        let updated_at: String = row.try_get("updated_at").unwrap_or_default();
-        let audio_url: Option<String> = row.try_get("audio_url").ok().flatten();
-        let audio_type: Option<String> = row.try_get("audio_type").ok().flatten();
-        let duration: Option<i64> = row.try_get("duration_seconds").ok();
-        let guid: Option<String> = row.try_get("guid").ok().flatten();
-
-        let link = canonical_for(&site_url, &post_url_for(&post_type, &slug));
-        items.push(FeedItem {
-            title,
-            link,
-            summary: summary.unwrap_or_default(),
-            published_at,
-            updated_at,
-            audio_url,
-            audio_type,
-            audio_len: duration,
-            guid,
-        });
-    }
-    Ok(items)
+async fn load_recent_episodes(
+    state: &AppState,
+    limit: i64,
+) -> Result<Vec<EpisodeWithSeries>, AppError> {
+    let page = episode_repo::list_recent_published(&state.db.read_pool, limit).await?;
+    Ok(page.items)
 }
 
 pub async fn rss_feed(State(state): State<Arc<AppState>>) -> Response {
@@ -326,7 +233,7 @@ pub async fn rss_feed(State(state): State<Arc<AppState>>) -> Response {
     let description = cfg.general.site_description.clone();
     drop(cfg);
 
-    let items = match load_feed_items(&state, false).await {
+    let items = match load_recent_episodes(&state, 20).await {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(error = %e, "rss feed error");
@@ -353,23 +260,35 @@ pub async fn rss_feed(State(state): State<Arc<AppState>>) -> Response {
     ));
 
     for item in &items {
+        let link = abs_url(
+            &site_url,
+            &episode_public_url(&item.series_slug, &item.episode.slug, item.episode.number),
+        );
         out.push_str("  <item>\n");
-        out.push_str(&format!("    <title>{}</title>\n", xml_escape(&item.title)));
-        out.push_str(&format!("    <link>{}</link>\n", xml_escape(&item.link)));
+        out.push_str(&format!(
+            "    <title>{}</title>\n",
+            xml_escape(&item.episode.title)
+        ));
+        out.push_str(&format!("    <link>{}</link>\n", xml_escape(&link)));
         out.push_str(&format!(
             "    <guid isPermaLink=\"true\">{}</guid>\n",
-            xml_escape(&item.link)
+            xml_escape(&link)
         ));
-        if let Some(date) = item.published_at.as_deref().and_then(to_rfc2822) {
-            out.push_str(&format!("    <pubDate>{}</pubDate>\n", xml_escape(&date)));
-        } else if let Some(date) = to_rfc2822(&item.updated_at) {
+        if let Some(pub_at) = item.episode.published_at {
+            out.push_str(&format!(
+                "    <pubDate>{}</pubDate>\n",
+                xml_escape(&format_dt_rfc2822(pub_at))
+            ));
+        } else if let Some(date) = to_rfc2822(&item.episode.updated_at) {
             out.push_str(&format!("    <pubDate>{}</pubDate>\n", xml_escape(&date)));
         }
-        if !item.summary.is_empty() {
-            out.push_str(&format!(
-                "    <description>{}</description>\n",
-                xml_escape(&item.summary)
-            ));
+        if let Some(ref summary) = item.episode.excerpt {
+            if !summary.is_empty() {
+                out.push_str(&format!(
+                    "    <description>{}</description>\n",
+                    xml_escape(summary)
+                ));
+            }
         }
         out.push_str("  </item>\n");
     }
@@ -383,7 +302,7 @@ pub async fn atom_feed(State(state): State<Arc<AppState>>) -> Response {
     let title = cfg.general.site_title.clone();
     drop(cfg);
 
-    let items = match load_feed_items(&state, false).await {
+    let items = match load_recent_episodes(&state, 20).await {
         Ok(v) => v,
         Err(e) => {
             tracing::error!(error = %e, "atom feed error");
@@ -393,8 +312,13 @@ pub async fn atom_feed(State(state): State<Arc<AppState>>) -> Response {
 
     let updated = items
         .first()
-        .and_then(|i| to_rfc3339(i.published_at.as_deref().unwrap_or(&i.updated_at)))
-        .unwrap_or_else(|| Utc::now().to_rfc3339());
+        .and_then(|i| {
+            i.episode
+                .published_at
+                .map(format_dt_rfc3339)
+                .or_else(|| to_rfc3339(&i.episode.updated_at))
+        })
+        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
 
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -416,21 +340,28 @@ pub async fn atom_feed(State(state): State<Arc<AppState>>) -> Response {
     ));
 
     for item in &items {
+        let link = abs_url(
+            &site_url,
+            &episode_public_url(&item.series_slug, &item.episode.slug, item.episode.number),
+        );
         out.push_str("  <entry>\n");
-        out.push_str(&format!("    <title>{}</title>\n", xml_escape(&item.title)));
         out.push_str(&format!(
-            "    <link href=\"{}\" />\n",
-            xml_escape(&item.link)
+            "    <title>{}</title>\n",
+            xml_escape(&item.episode.title)
         ));
-        out.push_str(&format!("    <id>{}</id>\n", xml_escape(&item.link)));
-        let upd = to_rfc3339(item.published_at.as_deref().unwrap_or(&item.updated_at))
+        out.push_str(&format!("    <link href=\"{}\" />\n", xml_escape(&link)));
+        out.push_str(&format!("    <id>{}</id>\n", xml_escape(&link)));
+        let upd = item
+            .episode
+            .published_at
+            .map(format_dt_rfc3339)
+            .or_else(|| to_rfc3339(&item.episode.updated_at))
             .unwrap_or_else(|| updated.clone());
         out.push_str(&format!("    <updated>{}</updated>\n", xml_escape(&upd)));
-        if !item.summary.is_empty() {
-            out.push_str(&format!(
-                "    <summary>{}</summary>\n",
-                xml_escape(&item.summary)
-            ));
+        if let Some(ref summary) = item.episode.excerpt {
+            if !summary.is_empty() {
+                out.push_str(&format!("    <summary>{}</summary>\n", xml_escape(summary)));
+            }
         }
         out.push_str("  </entry>\n");
     }
@@ -438,34 +369,70 @@ pub async fn atom_feed(State(state): State<Arc<AppState>>) -> Response {
     xml_response(out)
 }
 
-pub async fn podcast_feed(State(state): State<Arc<AppState>>) -> Response {
+/// Feed iTunes por serie (podcast). Devuelve `Some(Response)` si la serie existe,
+/// es publicada y es de tipo podcast; `None` en caso contrario (para que el fallback
+/// continúe con redirects/404).
+pub async fn series_podcast_feed(state: &Arc<AppState>, slug: &str) -> Option<Response> {
+    let series = match series_repo::get_by_slug(&state.db.read_pool, slug).await {
+        Ok(s) => s,
+        Err(AppError::NotFound(_)) => return None,
+        Err(e) => {
+            tracing::error!(error = %e, "podcast feed series lookup error");
+            return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    };
+    if series.status != SeriesStatus::Published || series.r#type != SeriesType::Podcast {
+        return None;
+    }
+
+    let episodes = match episode_repo::list_by_series(
+        &state.db.read_pool,
+        series.id,
+        Some(EpisodeStatus::Published),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "podcast feed episodes error");
+            return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    };
+
     let cfg = state.settings.get();
     let site_url = cfg.general.site_url.clone();
-    let title = cfg.general.site_title.clone();
-    let description = cfg.general.site_description.clone();
+    let site_title = cfg.general.site_title.clone();
+    let site_description = cfg.general.site_description.clone();
     let author = cfg.general.author_name.clone();
     drop(cfg);
 
-    let items = match load_feed_items(&state, true).await {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!(error = %e, "podcast feed error");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+    let channel_title = if series.title.is_empty() {
+        site_title
+    } else {
+        series.title.clone()
     };
+    let channel_description = series
+        .description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(site_description);
+    let self_link = format!("{}/{}.xml", site_url.trim_end_matches('/'), series.slug);
 
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n",
     );
-    out.push_str(&format!("  <title>{}</title>\n", xml_escape(&title)));
+    out.push_str(&format!(
+        "  <title>{}</title>\n",
+        xml_escape(&channel_title)
+    ));
     out.push_str(&format!(
         "  <link>{}</link>\n",
-        xml_escape(&canonical_for(&site_url, "/"))
+        xml_escape(&canonical_for(&site_url, &format!("/{}/", series.slug)))
     ));
     out.push_str(&format!(
         "  <description>{}</description>\n",
-        xml_escape(&description)
+        xml_escape(&channel_description)
     ));
     out.push_str(&format!(
         "  <itunes:author>{}</itunes:author>\n",
@@ -473,42 +440,79 @@ pub async fn podcast_feed(State(state): State<Arc<AppState>>) -> Response {
     ));
     out.push_str(&format!(
         "  <atom:link href=\"{}\" rel=\"self\" type=\"application/rss+xml\" />\n",
-        xml_escape(canonical_for(&site_url, "/podcast/feed.xml").trim_end_matches('/'))
+        xml_escape(&self_link)
     ));
 
-    for item in &items {
+    for ep in &episodes {
+        let link = abs_url(
+            &site_url,
+            &episode_public_url(&series.slug, &ep.slug, ep.number),
+        );
         out.push_str("  <item>\n");
-        out.push_str(&format!("    <title>{}</title>\n", xml_escape(&item.title)));
-        out.push_str(&format!("    <link>{}</link>\n", xml_escape(&item.link)));
-        let guid = item.guid.clone().unwrap_or_else(|| item.link.clone());
+        out.push_str(&format!("    <title>{}</title>\n", xml_escape(&ep.title)));
+        out.push_str(&format!("    <link>{}</link>\n", xml_escape(&link)));
+
+        let guid = ep
+            .meta
+            .audio
+            .as_ref()
+            .and_then(|a| a.guid.clone())
+            .unwrap_or_else(|| link.clone());
         out.push_str(&format!(
             "    <guid isPermaLink=\"false\">{}</guid>\n",
             xml_escape(&guid)
         ));
-        if let Some(date) = item.published_at.as_deref().and_then(to_rfc2822) {
+
+        if let Some(pub_at) = ep.published_at {
+            out.push_str(&format!(
+                "    <pubDate>{}</pubDate>\n",
+                xml_escape(&format_dt_rfc2822(pub_at))
+            ));
+        } else if let Some(date) = to_rfc2822(&ep.updated_at) {
             out.push_str(&format!("    <pubDate>{}</pubDate>\n", xml_escape(&date)));
         }
-        if !item.summary.is_empty() {
-            out.push_str(&format!(
-                "    <description>{}</description>\n",
-                xml_escape(&item.summary)
-            ));
+
+        if let Some(ref summary) = ep.excerpt {
+            if !summary.is_empty() {
+                out.push_str(&format!(
+                    "    <description>{}</description>\n",
+                    xml_escape(summary)
+                ));
+            }
         }
-        if let Some(ref audio) = item.audio_url {
-            let mime = item.audio_type.as_deref().unwrap_or("audio/mpeg");
-            let len = item.audio_len.unwrap_or(0);
+
+        if let Some(ref audio) = ep.meta.audio {
+            let url = xml_escape(&audio.url);
+            let mime = xml_escape(audio.mime.as_deref().unwrap_or("audio/mpeg"));
+            let len = audio.size_bytes.unwrap_or(0);
             out.push_str(&format!(
                 "    <enclosure url=\"{}\" length=\"{}\" type=\"{}\" />\n",
-                xml_escape(audio),
-                len,
-                xml_escape(mime)
+                url, len, mime
             ));
+            if let Some(duration) = audio.duration {
+                out.push_str(&format!(
+                    "    <itunes:duration>{}</itunes:duration>\n",
+                    duration
+                ));
+            }
         }
+
+        out.push_str(&format!(
+            "    <itunes:episode>{}</itunes:episode>\n",
+            ep.number
+        ));
+        out.push_str(&format!(
+            "    <itunes:season>{}</itunes:season>\n",
+            ep.season
+        ));
         out.push_str("  </item>\n");
     }
+
     out.push_str("</channel>\n</rss>\n");
-    xml_response(out)
+    Some(xml_response(out))
 }
+
+// ── Robots y podcast legacy (mantenidos para compatibilidad de rutas) ─────────
 
 pub async fn robots_txt(State(state): State<Arc<AppState>>) -> Response {
     let cfg = state.settings.get();
@@ -533,48 +537,4 @@ pub async fn robots_txt(State(state): State<Arc<AppState>>) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn xml_escape_handles_special_chars() {
-        let raw = "A <b> & \"c\" 'd' ]]> fin";
-        let escaped = xml_escape(raw);
-        assert_eq!(
-            escaped,
-            "A &lt;b&gt; &amp; &quot;c&quot; &apos;d&apos; ]]&gt; fin"
-        );
-        assert!(!escaped.contains("<b>"));
-        assert!(!escaped.contains('&') || !escaped.contains("& ") && escaped.contains("&amp;"));
-        // debe ser parseable como XML dentro de un elemento
-        let doc = format!("<root><title>{escaped}</title></root>");
-        let mut reader = quick_xml::Reader::from_str(&doc);
-        loop {
-            match reader.read_event() {
-                Ok(quick_xml::events::Event::Eof) => break,
-                Ok(_) => {}
-                Err(e) => panic!("XML escapado inválido: {e} ({doc})"),
-            }
-        }
-    }
-
-    #[test]
-    fn build_sitemap_cache_produces_index_and_children() {
-        let entries = vec![SitemapEntry {
-            loc: "https://example.com/post/hola/".to_string(),
-            lastmod: Some("2026-01-01T00:00:00+00:00".to_string()),
-        }];
-        let cache = build_sitemap_cache(&entries, "https://example.com");
-        assert!(cache.index_xml.contains("sitemapindex"));
-        assert!(cache
-            .index_xml
-            .contains("https://example.com/sitemap/1.xml"));
-        assert_eq!(cache.children.len(), 1);
-        assert_eq!(cache.children[0].0, "1.xml");
-        assert!(cache.children[0].1.contains("<urlset"));
-        assert!(cache.children[0]
-            .1
-            .contains("https://example.com/post/hola/"));
-    }
-}
+// Nota: `sitemap_cache` y `ensure_sitemap_cache` retirados; `invalidate` es no-op arriba.

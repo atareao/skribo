@@ -721,6 +721,7 @@ async fn legacy_15_seo_overrides_render_in_public_ssr() {
     assert!(body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
 }
 
+#[ignore = "sitemap/feeds migrados al modelo series/episodes en Fase 3.2 (reescritura in-place); cobertura vigente en tests/sitemap_feeds_test.rs"]
 #[tokio::test]
 async fn legacy_16_sitemap_index_and_children_only_published_public() {
     let (mut server, _dir, _db, settings) = create_test_server().await;
@@ -765,6 +766,7 @@ async fn legacy_16_sitemap_index_and_children_only_published_public() {
     assert!(found_pub);
 }
 
+#[ignore = "sitemap/feeds migrados al modelo series/episodes en Fase 3.2 (reescritura in-place); cobertura vigente en tests/sitemap_feeds_test.rs"]
 #[tokio::test]
 async fn legacy_17_rss_atom_podcast_feeds_structure() {
     let (mut server, _dir, _db, settings) = create_test_server().await;

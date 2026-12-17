@@ -18,7 +18,7 @@ use crate::content::models::Post;
 use crate::models::EpisodeStatus;
 use crate::web::AppState;
 
-use super::db::{self, PublicListQuery};
+use super::db;
 use super::seo;
 use tracing::warn;
 
@@ -208,40 +208,35 @@ async fn error_response(
 
 // ── Home ────────────────────────────────────────────────────────────────────
 
-pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>) -> Response {
+pub async fn home(State(state): State<Arc<AppState>>) -> Response {
     let cfg = state.settings.get();
-    let page = q.page.unwrap_or(1).max(1);
-    let limit = per_page(&state);
-    let offset = (page - 1) * limit;
+    let limit = per_page(&state).min(10);
 
-    let (posts, total) = match db::list_published_public(
-        &state.db.read_pool,
-        &PublicListQuery {
-            post_type: Some("post".to_string()),
-            limit,
-            offset,
-        },
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => return error_response(&state, "/", &e).await,
-    };
+    let recent =
+        match crate::content::episode_repo::list_recent_published(&state.db.read_pool, limit).await
+        {
+            Ok(v) => v,
+            Err(e) => return error_response(&state, "/", &e).await,
+        };
 
-    let total_pages = if total == 0 {
-        1
-    } else {
-        ((total + limit - 1) / limit).max(1)
-    };
-    let canonical_path = if page > 1 {
-        format!("/?page={page}")
-    } else {
-        "/".to_string()
-    };
-    let canonical = seo::canonical_for(&cfg.general.site_url, &canonical_path);
-    let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
-    let has_prev = page > 1;
-    let has_next = page < total_pages;
+    let canonical = seo::canonical_for(&cfg.general.site_url, "/");
+    let cards: Vec<Value> = recent
+        .items
+        .iter()
+        .map(|h| {
+            json!({
+                "series_title": h.series_title,
+                "title": h.episode.title,
+                "published_at": h.episode.published_at,
+                "excerpt": h.episode.excerpt,
+                "url": crate::public::urls::episode_public_url(
+                    &h.series_slug,
+                    &h.episode.slug,
+                    h.episode.number,
+                ),
+            })
+        })
+        .collect();
 
     let seo_ctx = seo_context(&cfg, "");
     let css_href = crate::css::active_href(&state.db.read_pool).await;
@@ -262,13 +257,7 @@ pub async fn home(State(state): State<Arc<AppState>>, Query(q): Query<PageQuery>
         "json_ld": "",
         "robots_noindex": false,
         "css_active_href": css_href,
-        "posts": cards,
-        "page": page,
-        "total_pages": total_pages,
-        "has_prev": has_prev,
-        "has_next": has_next,
-        "prev_url": if has_prev { format!("/?page={}", page - 1) } else { String::new() },
-        "next_url": if has_next { format!("/?page={}", page + 1) } else { String::new() },
+        "episodes": cards,
     });
 
     match render_template(&state.templates.get(), "home.html", &ctx) {

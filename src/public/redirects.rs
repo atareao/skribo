@@ -244,6 +244,23 @@ pub fn is_self_loop(from_path: &str, to_path: &str) -> bool {
     normalize_for_compare(from_path).to_lowercase() == normalize_for_compare(to_path).to_lowercase()
 }
 
+/// Extrae el slug de una ruta `/<slug>.xml` (un solo segmento). Devuelve `None`
+/// si no encaja el patrón.
+fn series_feed_slug(path: &str) -> Option<&str> {
+    if !path.starts_with('/') || !path.ends_with(".xml") {
+        return None;
+    }
+    let rest = &path[1..]; // sin '/' inicial
+    if rest.contains('/') {
+        return None;
+    }
+    let slug = rest.strip_suffix(".xml")?;
+    if slug.is_empty() {
+        return None;
+    }
+    Some(slug)
+}
+
 /// Fallback del router público: consulta `redirects` y si no hay, 404 renderizada.
 pub async fn public_fallback(
     State(state): State<Arc<AppState>>,
@@ -257,6 +274,15 @@ pub async fn public_fallback(
     // No aplicar lookup a /api (exento); devolver 404 JSON/plano simple.
     if path.starts_with("/api") {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
+    }
+
+    // Feed de podcast por serie: /<slug>.xml (rutas literales como /feed.xml
+    // se resuelven antes por el router y no llegan aquí).
+    if let Some(slug) = series_feed_slug(&path) {
+        if let Some(resp) = super::sitemap::series_podcast_feed(&state, slug).await {
+            return resp;
+        }
+        // Si no existe/no es podcast publicado, cae a redirects/404.
     }
 
     if let Some(row) = lookup_redirect(&state.db.read_pool, &path).await {

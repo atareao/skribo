@@ -58,16 +58,16 @@
 - [x] **T3.7** Write integration tests for each handler (HTML snapshot + JSON-LD validation)
 
 ### 3.2 Home, Sitemap, Feeds
-- [ ] **T3.8** Update `index` handler (latest 10 cross-series episodes)
-- [ ] **T3.9** Implement `sitemap_index`, `sitemap_series` handlers
-- [ ] **T3.10** Implement `rss_feed`, `atom_feed`, `podcast_feed` handlers
-- [ ] **T3.11** Update templates: `sitemap.xml.j2`, `rss.xml.j2`, `podcast.xml.j2`
-- [ ] **T3.12** Write `tests/sitemap_feeds.rs` (XML structure, all content types included)
+- [x] **T3.8** Update `index` handler (latest 10 cross-series episodes)
+- [x] **T3.9** Implement `sitemap_index`, `sitemap_series` handlers
+- [x] **T3.10** Implement `rss_feed`, `atom_feed`, `podcast_feed` handlers
+- [x] **T3.11** Update templates: `sitemap.xml.j2`, `rss.xml.j2`, `podcast.xml.j2`
+- [x] **T3.12** Write `tests/sitemap_feeds.rs` (XML structure, all content types included)
 
 ### 3.3 JSON-LD Generation
-- [ ] **T3.13** Create `src/utils/json_ld.rs` (`generate_json_ld(series, episode) -> String`)
-- [ ] **T3.14** Write `tests/json_ld.rs` (BlogPosting, PodcastEpisode, VideoObject, SoftwareApplication)
-- [ ] **T3.15** Integrate into `episode_detail` template
+- [x] **T3.13** Create `src/utils/json_ld.rs` (`generate_json_ld(series, episode) -> String`)
+- [x] **T3.14** Write `tests/json_ld.rs` (BlogPosting, PodcastEpisode, VideoObject, SoftwareApplication)
+- [x] **T3.15** Integrate into `episode_detail` template
 
 ## Phase 4: Redirects Middleware
 
@@ -181,3 +181,13 @@ T0.1-T0.3 (Legacy)
 - **Group A** (after T1.21): T2, T3, T4, T5, T6 can run in parallel (different handlers)
 - **Group B** (after T7.8): T8.1-T8.18 (UI pages/components parallel)
 - **Group C** (after T8.20): T9.1-T9.6 (lint, test, build, docs parallel)
+
+## Notas de implementación — Fase 3 (2026-12-17)
+
+Las tareas T3.8–T3.15 quedaron implementadas con estas desviaciones respecto al enunciado original (todas aprobadas por el usuario):
+
+- **T3.11**: los sitemaps y feeds se generan como `String` en Rust (`src/public/sitemap.rs`); NO hay plantillas `sitemap.xml.j2` / `rss.xml.j2` / `podcast.xml.j2`. El único template tocado es `templates/home.html`.
+- **T3.13**: el módulo JSON-LD vive en `src/json_ld.rs` (módulo plano), no en `src/utils/json_ld.rs`.
+- **T3.14**: `SoftwareApplication` se descartó por decisión del usuario; tipos soportados: `BlogPosting` (post), `PodcastEpisode` (podcast), `VideoObject` (show). Los tests viven en `#[cfg(test)]` de `src/json_ld.rs`.
+- **T3.12**: el fichero de tests es `tests/sitemap_feeds_test.rs` (nombre preexistente en el repo), no `tests/sitemap_feeds.rs`.
+- **T3.9 / T3.10**: el feed de podcast se sirve **por serie** en `/<serie>.xml` y se retira la ruta legacy `/podcast/feed.xml`; al no soportar `matchit 0.8.4` sufijos dinámicos, la ruta se resuelve en `public_fallback`. Se retira la caché RAM del sitemap (generación bajo demanda).
