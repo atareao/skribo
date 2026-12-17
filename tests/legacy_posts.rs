@@ -7,7 +7,6 @@ use axum_test::TestServer;
 use serde_json::json;
 use skribo::config::AppConfig;
 use skribo::content::db::reindex_all_posts;
-use skribo::content::models::{PodcastMeta, PostStatus, PostType, SoftwareMeta, Visibility};
 use skribo::db::Database;
 use skribo::web::create_router;
 use std::sync::Arc;
@@ -65,7 +64,7 @@ async fn create_test_server() -> (
     (server, dir, db, settings)
 }
 
-fn auth_cookie(server: &mut TestServer, settings: &skribo::config::settings::SettingsStore) {
+fn auth_cookie(server: &mut TestServer, _settings: &skribo::config::settings::SettingsStore) {
     let value =
         skribo::api::auth::session_cookie_value("admin@example.com", SESSION_SECRET).unwrap();
     server.add_cookie(cookie::Cookie::new("skribo_session", value));
@@ -85,7 +84,7 @@ fn base_post_json(slug: &str, post_type: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn legacy_01_all_seven_post_types_can_be_created_and_retrieved() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let types = [
@@ -146,7 +145,7 @@ async fn legacy_01_all_seven_post_types_can_be_created_and_retrieved() {
 
 #[tokio::test]
 async fn legacy_02_chapter_requires_tutorial_id() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let payload = json!({
@@ -167,7 +166,7 @@ async fn legacy_02_chapter_requires_tutorial_id() {
 
 #[tokio::test]
 async fn legacy_03_tutorial_with_chapters_orders_by_chapter_order() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create tutorial
@@ -215,7 +214,7 @@ async fn legacy_03_tutorial_with_chapters_orders_by_chapter_order() {
 
 #[tokio::test]
 async fn legacy_04_podcast_episode_metadata_persisted_and_rendered() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let mut payload = base_post_json("ep-podcast-legacy", "podcast");
@@ -269,7 +268,7 @@ async fn legacy_04_podcast_episode_metadata_persisted_and_rendered() {
 
 #[tokio::test]
 async fn legacy_05_software_profile_metadata_persisted_and_rendered() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let mut payload = base_post_json("mi-software-legacy", "software");
@@ -323,7 +322,7 @@ async fn legacy_05_software_profile_metadata_persisted_and_rendered() {
 
 #[tokio::test]
 async fn legacy_06_full_text_search_fts5_works_across_post_types() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create posts of different types with searchable content
@@ -360,7 +359,7 @@ async fn legacy_06_full_text_search_fts5_works_across_post_types() {
 
 #[tokio::test]
 async fn legacy_07_fts5_diacritic_insensitive_search() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let mut p = base_post_json("con-tildes", "post");
@@ -382,7 +381,7 @@ async fn legacy_07_fts5_diacritic_insensitive_search() {
 
 #[tokio::test]
 async fn legacy_08_fts5_bm25_relevance_ordering() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Dense post: term repeated
@@ -451,7 +450,7 @@ async fn legacy_09_reindex_rebuilds_fts_index() {
 
 #[tokio::test]
 async fn legacy_10_redirects_crud_and_middleware_priority() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create redirect
@@ -495,7 +494,7 @@ async fn legacy_10_redirects_crud_and_middleware_priority() {
 
 #[tokio::test]
 async fn legacy_11_redirect_self_loop_prevention() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Exact self-loop
@@ -534,7 +533,7 @@ async fn legacy_11_redirect_self_loop_prevention() {
 
 #[tokio::test]
 async fn legacy_12_trailing_slash_normalization_middleware() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create a post to test with
@@ -559,7 +558,7 @@ async fn legacy_12_trailing_slash_normalization_middleware() {
 
 #[tokio::test]
 async fn legacy_13_exempted_routes_not_normalized() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // /api/* exempt
@@ -587,7 +586,7 @@ async fn legacy_13_exempted_routes_not_normalized() {
 
 #[tokio::test]
 async fn legacy_14_json_ld_structured_data_by_post_type() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     fn extract_json_ld(html: &str) -> serde_json::Value {
@@ -724,7 +723,7 @@ async fn legacy_15_seo_overrides_render_in_public_ssr() {
 
 #[tokio::test]
 async fn legacy_16_sitemap_index_and_children_only_published_public() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Published public
@@ -768,7 +767,7 @@ async fn legacy_16_sitemap_index_and_children_only_published_public() {
 
 #[tokio::test]
 async fn legacy_17_rss_atom_podcast_feeds_structure() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let mut p1 = base_post_json("feed-post-1", "post");
@@ -937,7 +936,7 @@ async fn legacy_19_template_name_override_on_pages() {
 
 #[tokio::test]
 async fn legacy_20_delete_post_cascades_tutorial_id_null() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create tutorial
@@ -991,7 +990,7 @@ async fn legacy_20_delete_post_cascades_tutorial_id_null() {
 
 #[tokio::test]
 async fn legacy_21_content_html_precompiled_and_sanitized() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let mut p = base_post_json("sanitize-test", "post");
@@ -1021,7 +1020,7 @@ async fn legacy_21_content_html_precompiled_and_sanitized() {
 
 #[tokio::test]
 async fn legacy_22_pagination_clamping_on_list_endpoints() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     for i in 0..5 {
@@ -1047,7 +1046,7 @@ async fn legacy_22_pagination_clamping_on_list_endpoints() {
 
 #[tokio::test]
 async fn legacy_23_case_sensitive_paths_case_insensitive_self_loop() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create two redirects differing only in case

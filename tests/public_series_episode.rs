@@ -98,6 +98,10 @@ async fn seed_episode_raw(
     seed_episode_raw_season(db, series_id, number, 1, slug, title, content_md, status).await;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper mirrors the episode columns; a struct would add boilerplate without clarity"
+)]
 async fn seed_episode_raw_season(
     db: &Database,
     series_id: i64,

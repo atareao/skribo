@@ -74,7 +74,7 @@ async fn ensure_series(db: &Database, slug: &str, series_type: &str, title: &str
     .execute(&db.write_pool)
     .await
     .unwrap();
-    sqlx::query_scalar(&format!("SELECT last_insert_rowid()"))
+    sqlx::query_scalar("SELECT last_insert_rowid()")
         .fetch_one(&db.write_pool)
         .await
         .unwrap()

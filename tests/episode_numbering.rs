@@ -1,10 +1,7 @@
 //! Pruebas de auto-numero de episodios y unicidad.
 //! T1.12 de `openspec/changes/series-episodes-refactor/tasks.md`.
 
-use skribo::content::repos::{
-    create_episode, delete_episode, get_by_id_episode, get_by_number_episode,
-    list_by_series_episode, next_number_episode, NewEpisode,
-};
+use skribo::content::repos::{create_episode, next_number_episode, NewEpisode};
 use skribo::models::EpisodeStatus;
 use sqlx::SqlitePool;
 use tempfile::TempDir;

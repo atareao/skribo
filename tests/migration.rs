@@ -72,7 +72,7 @@ async fn migration_up_down_basic_schema() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     // Verify legacy tables exist before UP
@@ -178,7 +178,7 @@ async fn migration_blog_posts_year_season() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     // Seed blog posts in different years
@@ -264,7 +264,7 @@ async fn migration_software_to_aplicaciones() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     // Seed a software profile
@@ -288,7 +288,7 @@ async fn migration_software_to_aplicaciones() {
     run_migration_up(&pool).await;
 
     // Should have series 'aplicaciones'
-    let app_series_id: i64 =
+    let _app_series_id: i64 =
         sqlx::query_scalar("SELECT id FROM series WHERE slug = 'aplicaciones' AND type = 'post'")
             .fetch_one(&pool)
             .await
@@ -343,7 +343,7 @@ async fn migration_up_twice_is_idempotent() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     // Seed a couple of posts and redirects
@@ -440,7 +440,7 @@ async fn migration_down_restores_redirects() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     // Seed two redirects: one plain global (non-episodic path), one tutorial/episodic-ish
@@ -528,7 +528,7 @@ async fn migration_up_then_down_roundtrip_preserves_counts() {
         sqlx::raw_sql(&sql)
             .execute(&pool)
             .await
-            .expect(&format!("apply {name}"));
+            .unwrap_or_else(|e| panic!("apply {name}: {e}"));
     }
 
     sqlx::query(

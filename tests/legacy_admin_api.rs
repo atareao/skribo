@@ -63,7 +63,7 @@ async fn create_test_server() -> (
     (server, dir, db, settings)
 }
 
-fn auth_cookie(server: &mut TestServer, settings: &skribo::config::settings::SettingsStore) {
+fn auth_cookie(server: &mut TestServer, _settings: &skribo::config::settings::SettingsStore) {
     let value =
         skribo::api::auth::session_cookie_value("admin@example.com", SESSION_SECRET).unwrap();
     server.add_cookie(cookie::Cookie::new("skribo_session", value));
@@ -83,7 +83,7 @@ fn base_post_payload(slug: &str, post_type: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn legacy_admin_01_posts_crud_endpoints() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // CREATE
@@ -157,7 +157,7 @@ async fn legacy_admin_01_posts_crud_endpoints() {
 
 #[tokio::test]
 async fn legacy_admin_02_posts_list_filters_post_type_and_status() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create posts of different types and statuses
@@ -238,7 +238,7 @@ async fn legacy_admin_03_posts_requires_auth() {
 
 #[tokio::test]
 async fn legacy_admin_04_posts_duplicate_slug_same_type_409() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let res1 = server
@@ -258,7 +258,7 @@ async fn legacy_admin_04_posts_duplicate_slug_same_type_409() {
 
 #[tokio::test]
 async fn legacy_admin_05_posts_put_nonexistent_404() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let missing_id = uuid::Uuid::now_v7().to_string();
@@ -271,7 +271,7 @@ async fn legacy_admin_05_posts_put_nonexistent_404() {
 
 #[tokio::test]
 async fn legacy_admin_06_redirects_crud_endpoints() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // CREATE
@@ -328,7 +328,7 @@ async fn legacy_admin_06_redirects_crud_endpoints() {
 
 #[tokio::test]
 async fn legacy_admin_07_redirects_validation_same_site_only() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // External URL rejected
@@ -396,7 +396,7 @@ async fn legacy_admin_07_redirects_validation_same_site_only() {
 
 #[tokio::test]
 async fn legacy_admin_08_redirects_duplicate_from_path_409() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let res1 = server
@@ -427,7 +427,7 @@ async fn legacy_admin_08_redirects_duplicate_from_path_409() {
 
 #[tokio::test]
 async fn legacy_admin_09_redirects_invalid_status_code_400() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     let res = server
@@ -445,7 +445,7 @@ async fn legacy_admin_09_redirects_invalid_status_code_400() {
 
 #[tokio::test]
 async fn legacy_admin_10_redirects_pagination_clamping() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     server
@@ -473,7 +473,7 @@ async fn legacy_admin_10_redirects_pagination_clamping() {
 
 #[tokio::test]
 async fn legacy_admin_11_media_upload_endpoint_exists() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Media upload endpoint exists
@@ -489,7 +489,7 @@ async fn legacy_admin_11_media_upload_endpoint_exists() {
 
 #[tokio::test]
 async fn legacy_admin_12_settings_get_put() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // GET settings
@@ -528,7 +528,7 @@ async fn legacy_admin_12_settings_get_put() {
 
 #[tokio::test]
 async fn legacy_admin_13_templates_crud() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // LIST templates
@@ -592,7 +592,7 @@ async fn legacy_admin_13_templates_crud() {
 
 #[tokio::test]
 async fn legacy_admin_14_search_endpoint() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create searchable posts
@@ -631,7 +631,7 @@ async fn legacy_admin_14_search_endpoint() {
 #[tokio::test]
 #[ignore = "endpoint inexistente en la app; pendiente de decisión (ver PLAN/HANDOFF)"]
 async fn legacy_admin_15_terms_crud() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // CREATE term
@@ -675,7 +675,7 @@ async fn legacy_admin_15_terms_crud() {
 #[tokio::test]
 #[ignore = "endpoint inexistente en la app; pendiente de decisión (ver PLAN/HANDOFF)"]
 async fn legacy_admin_16_import_endpoints_exist() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // WXR import endpoint exists (POST /api/admin/import/wxr)
@@ -713,7 +713,7 @@ async fn legacy_admin_17_mcp_http_endpoint() {
 #[tokio::test]
 async fn legacy_admin_17_mcp_http_endpoint_no_feature() {
     // Without the mcp feature, /mcp route does not exist → 404
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
     let res = server.get("/mcp").await;
     // Endpoint absent without the mcp feature
@@ -722,7 +722,7 @@ async fn legacy_admin_17_mcp_http_endpoint_no_feature() {
 
 #[tokio::test]
 async fn legacy_admin_18_admin_post_response_includes_1to1_meta() {
-    let (mut server, _dir, db, settings) = create_test_server().await;
+    let (mut server, _dir, _db, settings) = create_test_server().await;
     auth_cookie(&mut server, &settings);
 
     // Create post with podcast meta
