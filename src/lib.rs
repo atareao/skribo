@@ -6,6 +6,7 @@ pub mod content;
 pub mod css;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod import;
 pub mod integrations;
 pub mod json_ld;

@@ -14,6 +14,27 @@ Contenedor lógico `series` + contenido real en `episodes` (con `meta` JSONB uni
 
 #### 1.1 Tablas nuevas
 
+```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
 ```sql
 -- Series: contenedor lógico
 CREATE TABLE series (
@@ -109,8 +130,50 @@ ALTER TABLE redirects ADD COLUMN pattern TEXT;  -- ej: 'episodio/{number}' -> 'e
 CREATE INDEX idx_redirects_series ON redirects(series_id);
 ```
 
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
+```
+
 #### 1.2 FTS5 Unificado
 
+```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
 ```sql
 CREATE VIRTUAL TABLE episodes_fts USING fts5(
   series_id UNINDEXED,
@@ -140,8 +203,50 @@ CREATE TRIGGER episodes_fts_au AFTER UPDATE ON episodes BEGIN
 END;
 ```
 
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
+```
+
 #### 1.3 Estructura `episodes.meta` JSONB
 
+```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
 ```json
 {
   "audio": { "url": "string", "duration": "integer(seconds)", "guid": "string", "size_bytes": "integer", "mime": "string" },
@@ -156,6 +261,27 @@ END;
 -- show → video obligatorio
 -- post (tutorial/software) → software y/o gist_id
 -- post (blog) → suele ir vacío
+```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
 ```
 
 ### 2. Migración de Datos (SQLx migration única, transaccional)
@@ -272,6 +398,27 @@ END;
 #### 4.1 Rutas (SPA bajo `/admin`)
 
 ```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
+```
 /admin/series                    → SeriesList (tabla, filtros type/status, crear)
 /admin/series/:id                → SeriesDetail (tabs: General, Intro/Post, Episodios, SEO, Comentarios)
 /admin/series/:id/episodes       → EpisodesList (tabla con number, season, slug, title, status, actions)
@@ -280,6 +427,27 @@ END;
 /comments                        → CommentsDashboard (filtros global, pending first)
 /admin/redirects                 → RedirectsList + Editor (pattern builder)
 /admin/settings                  → SettingsForm (contact_webhook, smtp, mastodon, etc.)
+```
+
+## Phase 5 — Comments + Federación Mastodon (T5.1–T5.7) — CERRADA (2026-12-17)
+
+**Implementación**
+- T5.1: `src/content/comment_repo.rs` (CommentFilter, list, count_pending, reply, create_from_activitypub).
+- T5.2: Handler público `POST /{series_slug}/{identifier}/comments/` en `src/public/handlers.rs` (form, validación, ip_hash sha256, rate-limit ≥10/h, pending, evento CommentCreated). Handlers admin en `src/api/comments.rs` + rutas en `src/api.rs::admin_routes`.
+- T5.3: Bus de eventos `src/events/{mod,comment}.rs` (Event::CommentCreated, CommentApproved, CommentSpammed).
+- T5.4: `src/integrations/mastodon.rs` (federate_comment_to_mastodon vía API REST Mastodon).
+- T5.5: `src/public/inbox.rs` (parsea Create/Note, deduplica).
+- T5.7: Hilo solo Approved en `templates/episode.html` y `templates/series.html` (intro).
+
+**Verificación**
+- `cargo fmt --check` OK, `cargo clippy --all-targets -- -D warnings` limpio, `cargo test --no-fail-fast`: **41 targets · 754 passed / 0 failed**.
+- Auditoría `@rust-reviewer` del slice T5.1–T5.4: APROBADO, 0 bloqueantes.
+
+**Deuda registrada**
+- Firma HTTP ActivityPub (inbox) pendiente.
+- `CommentsDashboard` (admin-ui) aún no existe.
+- Federación vía REST no ActivityPub directa.
+- Rate-limit sin IP real detrás de proxy mal configurado.
 ```
 
 #### 4.2 Componentes clave

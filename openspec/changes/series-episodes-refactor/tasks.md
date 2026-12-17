@@ -84,13 +84,13 @@ Notas de implementación (2026-12-17):
 
 ## Phase 5: Comments + Mastodon Federation
 
-- [ ] **T5.1** Implement `CommentRepo` (thread CTE, status transitions)
-- [ ] **T5.2** Implement comment handlers (public: form submit; admin: approve/spam/reply/delete)
-- [ ] **T5.3** Create `src/events/comment.rs` (`Event::CommentCreated/Approved`)
-- [ ] **T5.4** Implement `federate_comment_to_mastodon` handler (ActivityPub Create/Note)
-- [ ] **T5.5** Update inbox handler for `Create/Note` → `CommentRepo::create_from_activitypub`
-- [ ] **T5.6** Write `tests/comment_federation.rs` (local approve → federate, inbound → create)
-- [ ] **T5.7** Integrate comment thread in `episode.html.j2` + `series.html.j2` (intro)
+- [x] **T5.1** Implement `CommentRepo` (thread CTE, status transitions)
+- [x] **T5.2** Implement comment handlers (public: form submit; admin: approve/spam/reply/delete)
+- [x] **T5.3** Create `src/events/comment.rs` (`Event::CommentCreated/Approved`)
+- [x] **T5.4** Implement `federate_comment_to_mastodon` handler (ActivityPub Create/Note)
+- [x] **T5.5** Update inbox handler for `Create/Note` → `CommentRepo::create_from_activitypub`
+- [x] **T5.6** Write `tests/comment_federation.rs` (local approve → federate, inbound → create)
+- [x] **T5.7** Integrate comment thread in `episode.html.j2` + `series.html.j2` (intro)
 
 ## Phase 6: Contact Page
 

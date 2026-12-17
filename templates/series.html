@@ -13,6 +13,62 @@
   </div>
   {% endif %}
 
+  {% if comments_enabled %}
+  <section class="series-comments" id="comments">
+    <h2>Comentarios</h2>
+
+    {% macro render_comment(c, depth=0) %}
+    <article class="comment depth-{{ depth }}" id="comment-{{ c.id }}" style="margin-left: {{ depth * 1.2 }}rem; padding: .75rem 0; border-top: 1px solid #e5e7eb;">
+      <header class="comment-meta" style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap;">
+        <span class="comment-avatar" aria-hidden="true" style="display:inline-flex; width:2rem; height:2rem; border-radius:999px; background:#dbeafe; color:#1e3a8a; align-items:center; justify-content:center; font-weight:700; font-size:.9rem; flex:0 0 auto;">{{ c.initial }}</span>
+        <span class="comment-author" style="font-weight:600;">
+          {% if c.author_url %}<a href="{{ c.author_url }}" rel="nofollow ugc noopener">{{ c.author_name }}</a>{% else %}{{ c.author_name }}{% endif %}
+          {% if c.is_federated %}<span class="comment-fed" style="font-size:.8rem; color:#6b7280; font-weight:400;"> · fediverse</span>{% endif %}
+        </span>
+        <time class="comment-date" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
+      </header>
+      <div class="comment-body" style="margin-top:.5rem;">
+        {{ c.content_html | safe }}
+      </div>
+      {% if c.children and c.children|length > 0 %}
+      <div class="comment-children">
+        {% for child in c.children %}
+          {{ render_comment(child, depth + 1) }}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </article>
+    {% endmacro %}
+
+    {% if comments and comments|length > 0 %}
+      <div class="comment-list">
+        {% for c in comments %}
+          {{ render_comment(c, 0) }}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="comments-empty">Todavía no hay comentarios aprobados.</p>
+    {% endif %}
+
+    {% if comment_action %}
+    <form class="comment-form" action="{{ comment_action }}" method="post" aria-label="Formulario de comentarios" style="margin-top:1rem; display:grid; gap:.6rem; max-width:42rem;">
+      <p class="comment-form-note" style="margin:0; color:#374151;">Deja un comentario. Se publicará tras revisión.</p>
+      <label for="comment-name">Nombre</label>
+      <input id="comment-name" name="author_name" type="text" autocomplete="name" required>
+      <label for="comment-email">Email (opcional, no se publica)</label>
+      <input id="comment-email" name="author_email" type="email" autocomplete="email">
+      <label for="comment-url">Web (opcional)</label>
+      <input id="comment-url" name="author_url" type="url" autocomplete="url">
+      <label for="comment-body">Comentario</label>
+      <textarea id="comment-body" name="content_md" rows="4" required></textarea>
+      <button type="submit">Enviar comentario</button>
+    </form>
+    {% else %}
+    <p class="comments-disabled" style="color:#6b7280; margin-top:1rem;">El formulario de comentarios de la intro estará disponible próximamente.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section class="series-episodes">
     <h2>Episodios</h2>
     {% if seasons and seasons|length > 0 %}

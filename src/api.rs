@@ -5,7 +5,7 @@ use axum::{
     extract::{rejection::JsonRejection, State},
     http::{header, StatusCode},
     response::{IntoResponse, Json, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use crate::error::AppResult;
 use crate::web::AppState;
 
 pub mod auth;
+pub mod comments;
 pub mod media;
 pub mod posts;
 pub mod redirects;
@@ -1586,6 +1587,26 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             get(crate::api::media::get_media)
                 .patch(crate::api::media::update_media)
                 .delete(crate::api::media::delete_media),
+        )
+        .route(
+            "/comments",
+            get(crate::api::comments::list_comments_handler),
+        )
+        .route(
+            "/comments/{id}/approve",
+            put(crate::api::comments::approve_comment_handler),
+        )
+        .route(
+            "/comments/{id}/spam",
+            put(crate::api::comments::spam_comment_handler),
+        )
+        .route(
+            "/comments/{id}/reply",
+            post(crate::api::comments::reply_comment_handler),
+        )
+        .route(
+            "/comments/{id}",
+            delete(crate::api::comments::delete_comment_handler),
         )
         .route(
             "/css",

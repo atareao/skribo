@@ -49,3 +49,20 @@ pub struct NewCommentResult {
     pub comment_id: i64,
     pub author_identity: String,
 }
+
+/// Nota ActivityPub entrante (Mastodon → Skribo).
+/// Se usa para deserializar payloads de federación y deduplicar por `id` (URL).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityPubNote {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub note_type: Option<String>,
+    #[serde(default)]
+    pub attributed_to: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub published: String,
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+}

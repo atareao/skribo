@@ -19,7 +19,7 @@ repository = "https://github.com/atareao/skribo"
 mcp = ["dep:rmcp", "dep:schemars"]
 
 [dependencies]
-axum = { version = "0.8", features = ["ws", "multipart"] }
+axum = { version = "0.8", features = ["ws", "multipart", "form"] }
 tokio = { version = "1.42", features = ["full", "macros", "rt-multi-thread", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] } # ReaderStream para servir media en streaming
 tower = "0.5"
@@ -92,3 +92,4 @@ strip = true
 
 [profile.dev]
 debug = true
+

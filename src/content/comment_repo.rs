@@ -7,7 +7,8 @@ use sqlx::Row;
 use sqlx::SqlitePool;
 
 use crate::error::{AppError, AppResult};
-use crate::models::comment::{Comment, CommentStatus, CommentThread};
+use crate::models::comment::{ActivityPubNote, Comment, CommentStatus, CommentThread};
+use crate::models::pagination::Paginated;
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 // Columnas de comentario para SELECT completo.
@@ -338,4 +339,223 @@ pub async fn get_thread(pool: &SqlitePool, episode_id: i64) -> AppResult<Vec<Com
     });
 
     Ok(roots)
+}
+
+/// Filtro para listado de comentarios (admin).
+#[derive(Debug, Clone, Default)]
+pub struct CommentFilter {
+    pub episode_id: Option<i64>,
+    pub status: Option<CommentStatus>,
+    pub search: Option<String>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Lista comentarios con filtro y paginación.
+/// Soporta filtro por episodio, estado y búsqueda textual (author_name/content_md).
+pub async fn list(pool: &SqlitePool, filter: &CommentFilter) -> AppResult<Paginated<Comment>> {
+    let limit = if filter.limit <= 0 { 20 } else { filter.limit };
+    let offset = if filter.offset < 0 { 0 } else { filter.offset };
+
+    let mut where_clauses: Vec<String> = Vec::new();
+    if filter.episode_id.is_some() {
+        where_clauses.push("episode_id = ?".to_string());
+    }
+    if filter.status.is_some() {
+        where_clauses.push("status = ?".to_string());
+    }
+    if filter.search.as_ref().is_some_and(|s| !s.trim().is_empty()) {
+        where_clauses.push("(author_name LIKE ? OR content_md LIKE ?)".to_string());
+    }
+    let where_sql = if where_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_clauses.join(" AND "))
+    };
+
+    let count_sql = format!("SELECT COUNT(*) FROM comments{where_sql}");
+    let mut count_q = sqlx::query_scalar::<_, i64>(&count_sql);
+    if let Some(ep) = filter.episode_id {
+        count_q = count_q.bind(ep);
+    }
+    if let Some(status) = filter.status {
+        count_q = count_q.bind(comment_status_to_str(status));
+    }
+    if let Some(search) = filter.search.as_ref().filter(|s| !s.trim().is_empty()) {
+        let pattern = format!("%{search}%");
+        count_q = count_q.bind(pattern.clone()).bind(pattern);
+    }
+    let total = count_q.fetch_one(pool).await.map_err(AppError::Database)?;
+
+    let list_sql = format!(
+        "SELECT {COMMENT_COLUMNS} FROM comments{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    );
+    let mut list_q = sqlx::query(&list_sql);
+    if let Some(ep) = filter.episode_id {
+        list_q = list_q.bind(ep);
+    }
+    if let Some(status) = filter.status {
+        list_q = list_q.bind(comment_status_to_str(status));
+    }
+    if let Some(search) = filter.search.as_ref().filter(|s| !s.trim().is_empty()) {
+        let pattern = format!("%{search}%");
+        list_q = list_q.bind(pattern.clone()).bind(pattern);
+    }
+    list_q = list_q.bind(limit).bind(offset);
+
+    let rows = list_q.fetch_all(pool).await.map_err(AppError::Database)?;
+    let items = rows.iter().map(row_to_comment).collect();
+
+    Ok(Paginated {
+        items,
+        total,
+        offset,
+        limit,
+    })
+}
+
+/// Cuenta comentarios pendientes (para badge admin).
+pub async fn count_pending(pool: &SqlitePool) -> AppResult<i64> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM comments WHERE status = 'pending'")
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
+    Ok(count)
+}
+
+/// Cuenta comentarios recientes por hash de IP desde una marca temporal (SQLite UTC).
+pub async fn count_recent_by_ip(
+    pool: &SqlitePool,
+    ip_hash: &str,
+    since_sqlite: &str,
+) -> AppResult<i64> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?")
+            .bind(ip_hash)
+            .bind(since_sqlite)
+            .fetch_one(pool)
+            .await
+            .map_err(AppError::Database)?;
+    Ok(count)
+}
+
+/// Responde a un comentario como admin (crea comentario Approved).
+pub async fn reply(
+    pool: &SqlitePool,
+    parent_id: i64,
+    admin_name: &str,
+    body: &str,
+) -> AppResult<Comment> {
+    let parent = get_by_id(pool, &parent_id.to_string()).await?;
+    let rendered = crate::markdown::render_markdown(body);
+    let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let content_md = body.to_string();
+    let content_html = rendered.html;
+    let result = sqlx::query(
+        "INSERT INTO comments (episode_id, parent_id, author_name, author_email,
+            author_url, content_md, content_html, status, mastodon_url,
+            mastodon_account, ip_hash, user_agent, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, 'approved', NULL, NULL, NULL, NULL, ?, ?)",
+    )
+    .bind(parent.episode_id)
+    .bind(parent_id)
+    .bind(admin_name)
+    .bind(&content_md)
+    .bind(&content_html)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(map_db_error)?;
+
+    get_by_id(pool, &result.last_insert_rowid().to_string()).await
+}
+
+/// Crea un comentario desde una nota ActivityPub (federación Mastodon).
+/// Deduplica por `mastodon_url` (id de la nota).
+///
+/// `episode_id == 0` se trata como episodio virtual (intro de serie, sin fila
+/// en `episodes`) y se persiste como `NULL` para respetar la FK.
+pub async fn create_from_activitypub(
+    pool: &SqlitePool,
+    episode_id: i64,
+    note: &ActivityPubNote,
+) -> AppResult<Comment> {
+    // Deduplicación por mastodon_url
+    let existing = sqlx::query("SELECT id FROM comments WHERE mastodon_url = ? LIMIT 1")
+        .bind(&note.id)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?;
+    if let Some(row) = existing {
+        let id: i64 = row.try_get("id").unwrap_or(0);
+        return get_by_id(pool, &id.to_string()).await;
+    }
+
+    let author_name = extract_actor_name(&note.attributed_to);
+    let content_md = strip_html_tags(&note.content);
+    let content_html = ammonia::clean(&note.content);
+    let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let episode_id_db: Option<i64> = if episode_id == 0 {
+        None
+    } else {
+        Some(episode_id)
+    };
+
+    let result = sqlx::query(
+        "INSERT INTO comments (episode_id, parent_id, author_name, author_email,
+            author_url, content_md, content_html, status, mastodon_url,
+            mastodon_account, ip_hash, user_agent, created_at, updated_at)
+         VALUES (?, NULL, ?, NULL, NULL, ?, ?, 'approved', ?, ?, NULL, NULL, ?, ?)",
+    )
+    .bind(episode_id_db)
+    .bind(&author_name)
+    .bind(&content_md)
+    .bind(&content_html)
+    .bind(&note.id)
+    .bind(&note.attributed_to)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map_err(map_db_error)?;
+
+    get_by_id(pool, &result.last_insert_rowid().to_string()).await
+}
+
+/// Extrae un nombre legible del actor ActivityPub (URL o acct).
+fn extract_actor_name(attributed_to: &str) -> String {
+    // Ej: https://mastodon.social/@alice -> alice
+    // Ej: https://mastodon.social/users/alice -> alice
+    let trimmed = attributed_to.trim().trim_end_matches('/');
+    if let Some(name) = trimmed.rsplit('/').next() {
+        let name = name.trim_start_matches('@');
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    "activitypub".to_string()
+}
+
+/// Strip HTML tags muy simple para generar content_md desde contenido remoto.
+fn strip_html_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }

@@ -19,18 +19,88 @@
 
   <section class="episode-comments" id="comments">
     <h2>Comentarios</h2>
-    <p class="comments-empty">Los comentarios estarán disponibles próximamente.</p>
 
-    <form class="comment-form" action="#" method="post" aria-label="Formulario de comentarios">
-      <p class="comment-form-note">El formulario de comentarios aún no está activo.</p>
+    {% macro render_comment(c, depth=0) %}
+    <article class="comment depth-{{ depth }}" id="comment-{{ c.id }}" style="margin-left: {{ depth * 1.2 }}rem; padding: .75rem 0; border-top: 1px solid #e5e7eb;">
+      <header class="comment-meta" style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap;">
+        <span class="comment-avatar" aria-hidden="true" style="display:inline-flex; width:2rem; height:2rem; border-radius:999px; background:#dbeafe; color:#1e3a8a; align-items:center; justify-content:center; font-weight:700; font-size:.9rem; flex:0 0 auto;">{{ c.initial }}</span>
+        <span class="comment-author" style="font-weight:600;">
+          {% if c.author_url %}<a href="{{ c.author_url }}" rel="nofollow ugc noopener">{{ c.author_name }}</a>{% else %}{{ c.author_name }}{% endif %}
+          {% if c.is_federated %}<span class="comment-fed" style="font-size:.8rem; color:#6b7280; font-weight:400;"> · fediverse</span>{% endif %}
+        </span>
+        <time class="comment-date" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
+        {% if comments_enabled %}
+        <button type="button" class="comment-reply-btn" data-reply-to="{{ c.id }}" data-reply-name="{{ c.author_name }}" style="margin-left:auto; font-size:.85rem; background:none; border:1px solid #d1d5db; border-radius:.4rem; padding:.15rem .5rem; cursor:pointer;">Responder</button>
+        {% endif %}
+      </header>
+      <div class="comment-body" style="margin-top:.5rem;">
+        {{ c.content_html | safe }}
+      </div>
+      {% if c.children and c.children|length > 0 %}
+      <div class="comment-children">
+        {% for child in c.children %}
+          {{ render_comment(child, depth + 1) }}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </article>
+    {% endmacro %}
+
+    {% if comments and comments|length > 0 %}
+      <div class="comment-list">
+        {% for c in comments %}
+          {{ render_comment(c, 0) }}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="comments-empty">Todavía no hay comentarios aprobados.</p>
+    {% endif %}
+
+    {% if comments_enabled %}
+    <form class="comment-form" action="{{ comment_action }}" method="post" aria-label="Formulario de comentarios" style="margin-top:1rem; display:grid; gap:.6rem; max-width:42rem;">
+      <p class="comment-form-note" id="comment-form-note" style="margin:0; color:#374151;">Deja un comentario. Se publicará tras revisión.</p>
+      <input type="hidden" name="parent_id" id="comment-parent-id" value="">
+
       <label for="comment-name">Nombre</label>
-      <input id="comment-name" name="name" type="text" autocomplete="name" disabled>
+      <input id="comment-name" name="author_name" type="text" autocomplete="name" required>
+
+      <label for="comment-email">Email (opcional, no se publica)</label>
+      <input id="comment-email" name="author_email" type="email" autocomplete="email">
+
+      <label for="comment-url">Web (opcional)</label>
+      <input id="comment-url" name="author_url" type="url" autocomplete="url">
 
       <label for="comment-body">Comentario</label>
-      <textarea id="comment-body" name="body" rows="4" disabled></textarea>
+      <textarea id="comment-body" name="content_md" rows="4" required></textarea>
 
-      <button type="submit" disabled>Enviar comentario</button>
+      <div style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap;">
+        <button type="submit">Enviar comentario</button>
+        <button type="button" id="comment-cancel-reply" style="display:none; background:none; border:1px solid #d1d5db; border-radius:.4rem; padding:.35rem .7rem; cursor:pointer;">Cancelar respuesta</button>
+      </div>
     </form>
+    <script>
+    (function(){
+      var form=document.querySelector('.comment-form'); if(!form) return;
+      var parent=document.getElementById('comment-parent-id');
+      var note=document.getElementById('comment-form-note');
+      var cancel=document.getElementById('comment-cancel-reply');
+      var baseNote='Deja un comentario. Se publicará tras revisión.';
+      function clearReply(){ parent.value=''; note.textContent=baseNote; cancel.style.display='none'; }
+      document.addEventListener('click', function(e){
+        var btn=e.target.closest('.comment-reply-btn'); if(!btn) return;
+        parent.value=btn.getAttribute('data-reply-to')||'';
+        var name=btn.getAttribute('data-reply-name')||'';
+        note.textContent='Respondiendo a '+name+'. ';
+        cancel.style.display='inline-block';
+        form.scrollIntoView({behavior:'smooth',block:'center'});
+        var ta=document.getElementById('comment-body'); if(ta) ta.focus();
+      });
+      cancel.addEventListener('click', clearReply);
+    })();
+    </script>
+    {% else %}
+      <p class="comments-disabled" style="color:#6b7280;">Los comentarios están desactivados para esta publicación.</p>
+    {% endif %}
   </section>
 </article>
 {% endblock %}

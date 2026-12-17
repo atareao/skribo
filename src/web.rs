@@ -19,6 +19,7 @@ use crate::config::settings::SettingsStore;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
+use crate::events::Event;
 use crate::public::templates::TemplateStore;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
@@ -40,6 +41,8 @@ pub struct AppState {
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
     /// Motor MiniJinja público recargable en caliente (autoescape HTML ON).
     pub templates: Arc<TemplateStore>,
+    /// Bus de eventos (comentarios -> federación, etc.).
+    pub events: crate::events::EventBus,
 }
 
 impl AppState {
@@ -57,6 +60,7 @@ impl AppState {
             setup_lock: Arc::new(Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
+            events: crate::events::EventBus::new(),
         }))
     }
 }
@@ -72,6 +76,8 @@ pub async fn create_router(
     // Rutas públicas (sin middleware de setup wizard/auth)
     let public_router =
         crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
+            .route("/inbox", post(crate::public::inbox::handle_inbox))
+            .route("/inbox/", post(crate::public::inbox::handle_inbox))
             .route("/health", get(health))
             .route("/health/", get(health))
             .route("/sitemap.xml", get(crate::public::sitemap::sitemap_index))
@@ -121,6 +127,29 @@ pub async fn create_router(
         .with_state(state.clone());
 
     let router = Router::new().merge(public_router).merge(admin_router);
+
+    // Suscriptor de eventos: reacciona a CommentApproved disparando federación a Mastodon.
+    #[allow(clippy::let_underscore_future)]
+    let mut rx = state.events.subscribe();
+    let subscriber_state = state.clone();
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        while let Ok(event) = rx.recv().await {
+            if let Event::CommentApproved {
+                comment_id,
+                episode_id,
+            } = event
+            {
+                let _ = crate::integrations::mastodon::federate_comment_to_mastodon(
+                    &subscriber_state.db,
+                    &subscriber_state.settings,
+                    comment_id,
+                    episode_id,
+                )
+                .await;
+            }
+        }
+    });
 
     // Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
     // como router adicional sobre el mismo listener; sin la feature no
@@ -470,6 +499,7 @@ mod tests {
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
+            events: crate::events::EventBus::new(),
         });
         (state, dir)
     }

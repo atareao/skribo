@@ -30,9 +30,12 @@ pub use crate::content::page_repo::{
 
 // Comment repo functions
 pub use crate::content::comment_repo::{
-    approve as approve_comment, create as create_comment, delete as delete_comment,
-    get_by_id as get_by_id_comment, get_thread as get_thread_comment,
-    list_by_episode as list_by_episode_comment, set_status as set_status_comment, NewComment,
+    approve as approve_comment, count_pending as count_pending_comments,
+    count_recent_by_ip as count_recent_by_ip_comment, create as create_comment,
+    create_from_activitypub as create_comment_from_activitypub, delete as delete_comment,
+    get_by_id as get_by_id_comment, get_thread as get_thread_comment, list as list_comments,
+    list_by_episode as list_by_episode_comment, reply as reply_comment,
+    set_status as set_status_comment, CommentFilter, NewComment,
 };
 
 // Redirect repo functions (new series/episode-aware redirect table)

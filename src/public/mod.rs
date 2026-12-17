@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod handlers;
+pub mod inbox;
 pub mod redirects;
 pub mod seo;
 pub mod sitemap;

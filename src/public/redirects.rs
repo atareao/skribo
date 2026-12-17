@@ -29,7 +29,13 @@ pub fn is_exempt_with_mcp(path: &str, mcp_path: Option<&str>) -> bool {
     // `/mcp` es el endpoint operativo MCP por defecto: sin la feature `mcp`
     // debe responder 404 vía el fallback público, no un 301 a `/mcp/`.
     // `/health` y `/health/` están exentos de normalización de barra final.
-    if path == "/health" || path == "/health/" || path == "/mcp" {
+    // `/inbox` es el endpoint ActivityPub (POST) y no debe redirigirse.
+    if path == "/health"
+        || path == "/health/"
+        || path == "/mcp"
+        || path == "/inbox"
+        || path == "/inbox/"
+    {
         return true;
     }
     // Exención dinámica del path MCP configurado (p. ej. `/mcp-alt`).

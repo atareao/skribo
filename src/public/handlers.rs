@@ -4,25 +4,31 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Path, Query, State},
-    http::{header, StatusCode},
+    extract::{ConnectInfo, Form, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
 
 use crate::config::settings::RuntimeConfig;
+use crate::content::comment_repo::{self, NewComment};
 use crate::content::models::Post;
+use crate::events::comment::Event;
+use crate::markdown::render_markdown;
+use crate::models::comment::CommentStatus;
 use crate::models::EpisodeStatus;
 use crate::web::AppState;
 
 use super::db;
 use super::seo;
-use tracing::warn;
 
 use super::templates::{render_template, PublicAssets};
+use tracing::warn;
 
 #[derive(Debug, Deserialize)]
 pub struct PageQuery {
@@ -34,6 +40,15 @@ pub struct SearchQuery {
     pub q: Option<String>,
     #[allow(dead_code)]
     pub page: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CommentForm {
+    pub author_name: String,
+    pub author_email: Option<String>,
+    pub author_url: Option<String>,
+    pub content_md: String,
+    pub parent_id: Option<i64>,
 }
 
 pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
@@ -58,6 +73,10 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/{slug}/", get(series_or_page_detail))
         // Two segments: episode detail resolver (number-first, then slug).
         .route("/{series_slug}/{identifier}/", get(episode_detail_public))
+        .route(
+            "/{series_slug}/{identifier}/comments/",
+            post(create_comment_public),
+        )
 }
 
 fn per_page(state: &AppState) -> i64 {
@@ -1365,6 +1384,26 @@ async fn render_series_landing(
         })
         .unwrap_or_default();
 
+    // Comentarios de la intro de serie (episode_id virtual 0) solo si la serie lo permite.
+    // T5.7-bis pendiente: el endpoint POST público actual resuelve por /{series}/{identifier}/comments/
+    // (dos segmentos) y no soporta intro virtual. Se muestra hilo (solo lectura) y se omite formulario.
+    let (series_comments, series_comments_enabled, series_comment_action) =
+        if series.allow_comments_on_intro {
+            let comments = match comment_repo::get_thread(&state.db.read_pool, 0).await {
+                Ok(threads) => threads
+                    .iter()
+                    .filter_map(comment_thread_to_ctx)
+                    .collect::<Vec<_>>(),
+                Err(e) => {
+                    warn!(error = %e, "no se pudo cargar hilo de comentarios intro");
+                    Vec::new()
+                }
+            };
+            (comments, true, String::new())
+        } else {
+            (Vec::new(), false, String::new())
+        };
+
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -1401,12 +1440,199 @@ async fn render_series_landing(
         "has_next": has_next,
         "prev_url": if has_prev { format!("{}?page={}", path, page - 1) } else { String::new() },
         "next_url": if has_next { format!("{}?page={}", path, page + 1) } else { String::new() },
+        "comments": series_comments,
+        "comments_enabled": series_comments_enabled,
+        "comment_action": series_comment_action,
     });
 
     match render_template(&state.templates.get(), "series.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, path, &e).await,
     }
+}
+
+pub(crate) struct MaybeConnectInfo(pub Option<SocketAddr>);
+
+impl<S> axum::extract::FromRequestParts<S> for MaybeConnectInfo
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let addr = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        Ok(Self(addr))
+    }
+}
+
+fn client_ip(headers: &HeaderMap, connect: Option<SocketAddr>, trust_proxy: bool) -> String {
+    if trust_proxy {
+        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+            if let Some(first) = xff.split(',').next() {
+                let ip = first.trim();
+                if !ip.is_empty() {
+                    return ip.to_string();
+                }
+            }
+        }
+        if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+            let ip = real.trim();
+            if !ip.is_empty() {
+                return ip.to_string();
+            }
+        }
+    }
+    connect
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|| "0.0.0.0".to_string())
+}
+
+fn hash_ip(ip: &str, site_url: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("{ip}:{site_url}").as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn text_response(status: StatusCode, body: &str) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
+}
+
+pub(crate) async fn create_comment_public(
+    State(state): State<Arc<AppState>>,
+    MaybeConnectInfo(connect_addr): MaybeConnectInfo,
+    Path((series_slug, identifier)): Path<(String, String)>,
+    headers: HeaderMap,
+    Form(form): Form<CommentForm>,
+) -> Response {
+    let path = format!("/{series_slug}/{identifier}/");
+    if is_reserved_slug(&series_slug) {
+        return render_404(&state, &path).await;
+    }
+
+    let series =
+        match crate::content::series_repo::get_by_slug(&state.db.read_pool, &series_slug).await {
+            Ok(s) if s.status == crate::models::series::SeriesStatus::Published => s,
+            Ok(_) | Err(crate::error::AppError::NotFound(_)) => {
+                return render_404(&state, &path).await;
+            }
+            Err(e) => return error_response(&state, &path, &e).await,
+        };
+
+    let episode = match resolve_episode(&state, series.id, &identifier).await {
+        Ok(Some(ep)) if ep.status == EpisodeStatus::Published => ep,
+        Ok(_) => return render_404(&state, &path).await,
+        Err(e) => return error_response(&state, &path, &e).await,
+    };
+
+    if form.author_name.trim().is_empty() || form.content_md.trim().is_empty() {
+        return text_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "author_name y content_md son obligatorios",
+        );
+    }
+
+    let settings = state.settings.get();
+    let site_url = settings.general.site_url.clone();
+    let trust_proxy = state.config.trust_proxy;
+    let ip = client_ip(&headers, connect_addr, trust_proxy);
+    let ip_hash = hash_ip(&ip, &site_url);
+
+    let since = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    match comment_repo::count_recent_by_ip(&state.db.read_pool, &ip_hash, &since).await {
+        Ok(count) if count >= 10 => {
+            return text_response(StatusCode::TOO_MANY_REQUESTS, "demasiados comentarios");
+        }
+        Ok(_) => {}
+        Err(e) => return error_response(&state, &path, &e).await,
+    }
+
+    let rendered = render_markdown(&form.content_md);
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let new_comment = NewComment {
+        episode_id: episode.id,
+        parent_id: form.parent_id,
+        author_name: form.author_name.trim().to_string(),
+        author_email: form.author_email.filter(|s| !s.trim().is_empty()),
+        author_url: form.author_url.filter(|s| !s.trim().is_empty()),
+        content_md: form.content_md,
+        content_html: rendered.html,
+        status: CommentStatus::Pending,
+        mastodon_url: None,
+        mastodon_account: None,
+        ip_hash: Some(ip_hash),
+        user_agent,
+    };
+
+    let created = match comment_repo::create(&state.db.write_pool, &new_comment).await {
+        Ok(c) => c,
+        Err(e) => return error_response(&state, &path, &e).await,
+    };
+
+    state.events.publish(Event::CommentCreated {
+        comment_id: created.id,
+        episode_id: created.episode_id,
+        author_name: created.author_name.clone(),
+        status: created.status,
+    });
+
+    let location = format!("/{series_slug}/{identifier}/#comments");
+    Response::builder()
+        .status(StatusCode::SEE_OTHER)
+        .header(header::LOCATION, location)
+        .body(axum::body::Body::empty())
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
+}
+
+fn comment_thread_to_ctx(thread: &crate::models::comment::CommentThread) -> Option<Value> {
+    if thread.comment.status != CommentStatus::Approved {
+        return None;
+    }
+    let children: Vec<Value> = thread
+        .children
+        .iter()
+        .filter_map(comment_thread_to_ctx)
+        .collect();
+    let created_at = thread
+        .comment
+        .created_at
+        .format("%Y-%m-%d %H:%M UTC")
+        .to_string();
+    let is_federated =
+        thread.comment.mastodon_url.is_some() || thread.comment.mastodon_account.is_some();
+    let initial = thread
+        .comment
+        .author_name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    Some(json!({
+        "id": thread.comment.id,
+        "author_name": thread.comment.author_name,
+        "author_url": thread.comment.author_url,
+        "content_html": thread.comment.content_html,
+        "created_at": created_at,
+        "children": children,
+        "is_federated": is_federated,
+        "initial": initial,
+    }))
 }
 
 async fn render_episode_detail(
@@ -1440,6 +1666,26 @@ async fn render_episode_detail(
             Some(crate::json_ld::sanitize_json_ld(s))
         })
         .unwrap_or_else(|| crate::json_ld::generate_json_ld(series, episode));
+
+    let comments = match comment_repo::get_thread(&state.db.read_pool, episode.id).await {
+        Ok(threads) => threads
+            .iter()
+            .filter_map(comment_thread_to_ctx)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            warn!(error = %e, episode_id = episode.id, "no se pudo cargar hilo de comentarios");
+            Vec::new()
+        }
+    };
+    let comment_action = format!(
+        "/{}/{}/comments/",
+        series.slug,
+        if episode.slug.is_empty() {
+            episode.number.to_string()
+        } else {
+            episode.slug.clone()
+        }
+    );
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -1483,6 +1729,9 @@ async fn render_episode_detail(
             "published_at": episode.published_at,
             "updated_at": episode.updated_at,
         },
+        "comments": comments,
+        "comments_enabled": true,
+        "comment_action": comment_action,
     });
 
     match render_template(&state.templates.get(), "episode.html", &ctx) {
