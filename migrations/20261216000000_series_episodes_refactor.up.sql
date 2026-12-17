@@ -3,7 +3,6 @@
 
 
 
-
 -- ── series ──────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS series (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,8 +80,11 @@ FROM posts p
 WHERE p.post_type = 'page';
 
 -- ── comments (new shape) ────────────────────────────────────────────────
--- Preserve legacy comments for DOWN, then create new-shape comments table.
-ALTER TABLE comments RENAME TO comments_legacy;
+-- Backup legacy comments shape once (no-op on re-run). New-shape comments are a
+-- new feature; post-migration comments are not carried over (see note) but the
+-- legacy backup for DOWN is always retained.
+CREATE TABLE IF NOT EXISTS comments_legacy AS SELECT * FROM comments;
+DROP TABLE IF EXISTS comments;
 CREATE TABLE comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     episode_id INTEGER REFERENCES episodes(id) ON DELETE CASCADE,
@@ -102,6 +104,7 @@ CREATE TABLE comments (
 );
 
 -- ── redirects: rebuild with series_id + pattern ─────────────────────────
+DROP TABLE IF EXISTS redirects_new;
 CREATE TABLE redirects_new (
     id TEXT PRIMARY KEY,
     from_path TEXT NOT NULL UNIQUE,
@@ -112,16 +115,16 @@ CREATE TABLE redirects_new (
     series_id INTEGER REFERENCES series(id) ON DELETE SET NULL,
     pattern TEXT
 );
-INSERT INTO redirects_new (id, from_path, to_path, status_code, created_at, updated_at, series_id, pattern)
-SELECT id, from_path, to_path, status_code, created_at, updated_at, NULL, NULL FROM redirects;
-DROP TABLE redirects;
+INSERT OR IGNORE INTO redirects_new (id, from_path, to_path, status_code, created_at, updated_at)
+    SELECT id, from_path, to_path, status_code, created_at, updated_at FROM redirects;
+DROP TABLE IF EXISTS redirects;
 ALTER TABLE redirects_new RENAME TO redirects;
 
 -- ── 1. Blog posts -> single "blog" series ───────────────────────────────
 INSERT OR IGNORE INTO series (slug, type, title, description, default_season, status)
 VALUES ('blog', 'post', 'Blog', 'Blog posts', 1, 'published');
 
-INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
+INSERT OR IGNORE INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
 SELECT
     (SELECT id FROM series WHERE slug = 'blog'),
     ROW_NUMBER() OVER (ORDER BY COALESCE(p.published_at, p.created_at), p.id),
@@ -159,7 +162,7 @@ SELECT
 FROM posts p
 WHERE p.post_type = 'tutorial';
 
-INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
+INSERT OR IGNORE INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
 SELECT
     s.id,
     COALESCE(c.chapter_order, ROW_NUMBER() OVER (PARTITION BY c.tutorial_id ORDER BY c.chapter_order, c.created_at, c.id)),
@@ -201,16 +204,12 @@ FROM posts p
 WHERE p.post_type = 'podcast'
   AND NOT EXISTS (SELECT 1 FROM podcast_episodes pe WHERE pe.post_id = p.id);
 
--- Podcast episodes: posts of type 'podcast' that HAVE a podcast_episodes row.
--- If there is no container series, create a fallback series named by the post slug prefix is not possible;
--- instead we group by a synthetic series 'podcast' if no container exists. For the seeded case we have a container.
--- Strategy: attach to the single podcast container series if exactly one exists; else create per-episode fallback.
 INSERT OR IGNORE INTO series (slug, type, title, description, default_season, status)
 SELECT 'podcast', 'podcast', 'Podcast', 'Podcast episodes', 1, 'published'
 WHERE EXISTS (SELECT 1 FROM posts p JOIN podcast_episodes pe ON pe.post_id = p.id WHERE p.post_type = 'podcast')
   AND NOT EXISTS (SELECT 1 FROM series WHERE type = 'podcast');
 
-INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
+INSERT OR IGNORE INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
 SELECT
     COALESCE(
         (SELECT s.id FROM series s WHERE s.type = 'podcast' AND s.slug = (
@@ -257,7 +256,7 @@ WHERE p.post_type = 'podcast';
 INSERT OR IGNORE INTO series (slug, type, title, description, default_season, status)
 VALUES ('aplicaciones', 'post', 'Aplicaciones', 'Software profiles', 1, 'published');
 
-INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
+INSERT OR IGNORE INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
 SELECT
     (SELECT id FROM series WHERE slug = 'aplicaciones'),
     ROW_NUMBER() OVER (ORDER BY p.title COLLATE NOCASE, p.id),
@@ -293,7 +292,7 @@ JOIN software_profiles sp ON sp.post_id = p.id
 WHERE p.post_type = 'software';
 
 -- ── 5. Notes (legacy type not in spec) -> blog series as fallback ───────
-INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
+INSERT OR IGNORE INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, seo_title, seo_description, status, published_at, meta, sort_order, created_at, updated_at)
 SELECT
     (SELECT id FROM series WHERE slug = 'blog'),
     (SELECT COALESCE(MAX(number), 0) FROM episodes WHERE series_id = (SELECT id FROM series WHERE slug = 'blog'))
@@ -339,7 +338,7 @@ WHERE series_id IS NULL
       )
   );
 
-UPDATE redirects SET pattern = 'episodio/{slug}' WHERE pattern IS NULL OR pattern = '';
+UPDATE redirects SET pattern = 'episodio/{slug}' WHERE series_id IS NOT NULL AND (pattern IS NULL OR pattern = '');
 
 -- ── 7. episodes_fts: populate + triggers ────────────────────────────────
 CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
@@ -353,6 +352,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );
 
+DELETE FROM episodes_fts;
 INSERT INTO episodes_fts(rowid, series_id, episode_id, episode_number, season, title, content_html, meta)
 SELECT id, series_id, id, number, season, title, content_html, meta FROM episodes;
 
@@ -373,8 +373,9 @@ END;
 
 -- ── 8. Backup legacy tables for DOWN, then drop originals ───────────────
 DROP TABLE IF EXISTS _legacy_podcast_episodes;
-CREATE TABLE _legacy_podcast_episodes AS SELECT * FROM podcast_episodes;
-CREATE TABLE _legacy_redirects AS SELECT id, from_path, to_path, status_code, created_at, updated_at FROM redirects;
+CREATE TABLE IF NOT EXISTS _legacy_podcast_episodes AS SELECT * FROM podcast_episodes;
+DROP TABLE IF EXISTS _legacy_redirects;
+CREATE TABLE IF NOT EXISTS _legacy_redirects AS SELECT id, from_path, to_path, status_code, created_at, updated_at FROM redirects;
 
 
 

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AudioMeta {
     pub url: String,
-    pub duration: Option<i32>,      // Segundos
+    pub duration: Option<i32>, // Segundos
     pub guid: Option<String>,
     pub size_bytes: Option<i64>,
     pub mime: Option<String>,
@@ -59,5 +59,3 @@ pub struct EpisodeMeta {
     pub toc: Vec<TocEntry>,
     pub custom: serde_json::Value,
 }
-
-

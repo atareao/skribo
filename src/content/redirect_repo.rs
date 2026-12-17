@@ -54,20 +54,23 @@ fn normalize_path(raw: &str) -> String {
 }
 
 fn validate_entry_input(input: &NewRedirectEntry) -> AppResult<()> {
-    if input.from_path.as_bytes().contains(&b'\r') || input.from_path.as_bytes().contains(&b'\n') {
+    if input.from_path.as_bytes().contains(&b'\r')
+        || input.to_path.as_bytes().contains(&b'\r')
+        || input.from_path.as_bytes().contains(&b'\n')
+        || input.to_path.as_bytes().contains(&b'\n')
+    {
         return Err(AppError::Validation(
-            "from_path no puede contener CR/LF".to_string(),
-        ));
-    }
-    if input.to_path.as_bytes().contains(&b'\r') || input.to_path.as_bytes().contains(&b'\n') {
-        return Err(AppError::Validation(
-            "Destino no seguro: to_path no puede contener CR/LF".to_string(),
+            "from_path/y no pueden contener CR/LF".to_string(),
         ));
     }
 
     let from = input.from_path.trim();
     let to = input.to_path.trim();
-    let has_pattern = input.pattern.as_deref().map(str::trim).is_some_and(|p| !p.is_empty());
+    let has_pattern = input
+        .pattern
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|p| !p.is_empty());
 
     if !has_pattern && !crate::public::redirects::is_safe_redirect_target(from) {
         return Err(AppError::Validation(
@@ -78,11 +81,35 @@ fn validate_entry_input(input: &NewRedirectEntry) -> AppResult<()> {
     if has_pattern && from.is_empty() {
         return Err(AppError::Validation("from_path es requerido".to_string()));
     }
-    if !crate::public::redirects::is_safe_redirect_target(to) && !has_pattern_target(to) {
+
+    // For patterned targets: validate the skeleton (strip {..} tokens) with is_safe_redirect_target
+    // AND keep has_pattern_target as an additional requirement.
+    if has_placeholder_tokens(to) {
+        let skeleton = strip_placeholder_tokens(to);
+        if !crate::public::redirects::is_safe_redirect_target(&skeleton) {
+            return Err(AppError::Validation(
+                "Destino no seguro: to_path skeleton no es un path relativo same-site".to_string(),
+            ));
+        }
+        // Also keep has_pattern_target as additional requirement (not a substitute).
+        if !has_pattern_target(to) {
+            return Err(AppError::Validation(
+                "Destino no seguro: to_path debe empezar por '/' y no por '//'".to_string(),
+            ));
+        }
+    } else if !crate::public::redirects::is_safe_redirect_target(to) {
         return Err(AppError::Validation(
             "Destino no seguro: to_path debe ser un path relativo same-site".to_string(),
         ));
+    } else if !has_pattern_target(to) {
+        // No placeholders but still enforce leading-slash check for patterned entries.
+        if has_pattern {
+            return Err(AppError::Validation(
+                "Destino no seguro: to_path debe empezar por '/'".to_string(),
+            ));
+        }
     }
+
     if !has_pattern && crate::public::redirects::is_self_loop(from, to) {
         return Err(AppError::Validation(
             "Self-loop detectado: from_path y to_path resuelven al mismo path".to_string(),
@@ -106,7 +133,50 @@ fn has_pattern_target(to: &str) -> bool {
     if trimmed.starts_with("//") {
         return false;
     }
-    !trimmed.as_bytes().iter().any(|b| *b == b'\r' || *b == b'\n')
+    !trimmed
+        .as_bytes()
+        .iter()
+        .any(|b| *b == b'\r' || *b == b'\n')
+}
+
+fn has_placeholder_tokens(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(rel_end) = s[i + 1..].find('}') {
+                let name = &s[i + 1..i + 1 + rel_end];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    return true;
+                }
+                i += 1 + rel_end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn strip_placeholder_tokens(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some(rel_end) = s[i + 1..].find('}') {
+                let name = &s[i + 1..i + 1 + rel_end];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.push('X');
+                    i += 1 + rel_end + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
 }
 
 fn map_db_error(e: sqlx::Error) -> AppError {
@@ -192,7 +262,9 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<RedirectEntry> 
 pub async fn list(pool: &SqlitePool, series_id: Option<i64>) -> AppResult<Vec<RedirectEntry>> {
     let (sql, bind_series) = match series_id {
         Some(_) => (
-            format!("SELECT {REDIRECT_COLUMNS} FROM redirects WHERE series_id = ? ORDER BY created_at DESC, id DESC"),
+            format!(
+                "SELECT {REDIRECT_COLUMNS} FROM redirects WHERE series_id = ? ORDER BY created_at DESC, id DESC"
+            ),
             true,
         ),
         None => (
@@ -263,8 +335,12 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
 /// Resolves a request path against a set of redirect entries.
 ///
 /// Priority (per spec):
-/// 1. Series-specific entries (`series_id` is Some)
+/// 1. Series-specific entries for the request's series (`series_id == request_series_id`)
 /// 2. Global entries (`series_id` is None)
+/// 3. Series-specific entries for other series (lowest priority; only as fallback)
+///
+/// When `request_series_id` is `None`, globals are preferred over any series-specific
+/// entry so an unrelated series redirect cannot outrank a global one.
 ///
 /// Within each group, a more specific match wins:
 /// - exact `from_path` match is preferred over pattern match
@@ -273,27 +349,43 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
 /// Pattern tokens supported in `pattern` and substituted into `to_path`:
 /// `{number}`, `{slug}`, `{season}`, `{series_slug}`.
 ///
-/// Only tokens captured from the request path are substituted. If the target
-/// still contains unresolved placeholders, the redirect is still returned
-/// (the caller/middleware may perform DB-aware resolution for dynamic tokens).
-pub fn resolve_redirect(entries: &[RedirectEntry], path: &str) -> Option<ResolvedRedirect> {
+/// Only tokens captured from the request path are substituted. If the final
+/// `to_path` still contains unresolved `{...}` placeholders, this pure resolver
+/// returns `None` (use `resolve_redirect_with_db` for cross-field resolution).
+pub fn resolve_redirect(
+    entries: &[RedirectEntry],
+    path: &str,
+    request_series_id: Option<i64>,
+) -> Option<ResolvedRedirect> {
     let normalized = normalize_request_path(path);
 
-    let mut series_specific: Vec<&RedirectEntry> = entries
-        .iter()
-        .filter(|e| e.series_id.is_some())
-        .collect();
-    let mut global: Vec<&RedirectEntry> = entries
-        .iter()
-        .filter(|e| e.series_id.is_none())
-        .collect();
+    let mut preferred: Vec<&RedirectEntry> = Vec::new();
+    let mut global: Vec<&RedirectEntry> = Vec::new();
+    let mut other_series: Vec<&RedirectEntry> = Vec::new();
+
+    for e in entries {
+        match (request_series_id, e.series_id) {
+            (Some(req_sid), Some(sid)) if sid == req_sid => preferred.push(e),
+            (_, None) => global.push(e),
+            _ => other_series.push(e),
+        }
+    }
 
     // Stable ordering by specificity within each group.
-    sort_by_specificity(&mut series_specific);
+    sort_by_specificity(&mut preferred);
     sort_by_specificity(&mut global);
+    sort_by_specificity(&mut other_series);
 
-    for entry in series_specific.iter().chain(global.iter()) {
+    for entry in preferred
+        .iter()
+        .chain(global.iter())
+        .chain(other_series.iter())
+    {
         if let Some(to_path) = match_entry(entry, &normalized) {
+            if has_unresolved_tokens(&to_path) {
+                // Cross-field patterns (e.g. number->slug) require DB-aware resolution.
+                continue;
+            }
             return Some(ResolvedRedirect {
                 to_path,
                 status_code: entry.status_code,
@@ -314,8 +406,16 @@ fn normalize_request_path(path: &str) -> String {
 
 fn sort_by_specificity(entries: &mut [&RedirectEntry]) {
     entries.sort_by(|a, b| {
-        let a_exact = a.pattern.as_deref().map(str::trim).is_none_or(|p| p.is_empty());
-        let b_exact = b.pattern.as_deref().map(str::trim).is_none_or(|p| p.is_empty());
+        let a_exact = a
+            .pattern
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|p| p.is_empty());
+        let b_exact = b
+            .pattern
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(|p| p.is_empty());
         // Exact matches before pattern matches.
         match (a_exact, b_exact) {
             (true, false) => std::cmp::Ordering::Less,
@@ -363,8 +463,14 @@ fn match_entry(entry: &RedirectEntry, request_path: &str) -> Option<String> {
             }
         }
         Some(pat) => {
-            let captures = match_pattern(pat, request_path, &entry.from_path)?;
-            Some(substitute_tokens(&entry.to_path, &captures))
+            if let Some(captures) = match_pattern(pat, request_path, &entry.from_path) {
+                return Some(substitute_tokens(&entry.to_path, &captures));
+            }
+            // Fallback: exact from_path match even if a configured pattern doesn't match.
+            if paths_match(&entry.from_path, request_path) {
+                return Some(entry.to_path.clone());
+            }
+            None
         }
     }
 }
@@ -554,6 +660,9 @@ fn substitute_tokens(template: &str, captures: &Captures) -> String {
 /// - `{number}` can be resolved from captured `{slug}` (+ series_id)
 /// - `{season}` can be resolved from episode metadata when number/slug known
 ///
+/// The request's series is derived from the path (by matching known series slugs)
+/// so series-specific redirects for a different series cannot outrank a global one.
+///
 /// If resolution fails (missing episode/series), returns `Ok(None)` so the
 /// middleware can continue to the next handler (404) without a redirect loop.
 pub async fn resolve_redirect_with_db(
@@ -561,16 +670,39 @@ pub async fn resolve_redirect_with_db(
     entries: &[RedirectEntry],
     path: &str,
 ) -> AppResult<Option<ResolvedRedirect>> {
+    let request_series_id = derive_series_id_from_path(pool, path).await;
+    resolve_redirect_with_db_for_series(pool, entries, path, request_series_id).await
+}
+
+/// Like `resolve_redirect_with_db` but with an explicit request series context.
+pub async fn resolve_redirect_with_db_for_series(
+    pool: &SqlitePool,
+    entries: &[RedirectEntry],
+    path: &str,
+    request_series_id: Option<i64>,
+) -> AppResult<Option<ResolvedRedirect>> {
     let normalized = normalize_request_path(path);
 
-    let mut series_specific: Vec<&RedirectEntry> =
-        entries.iter().filter(|e| e.series_id.is_some()).collect();
-    let mut global: Vec<&RedirectEntry> =
-        entries.iter().filter(|e| e.series_id.is_none()).collect();
-    sort_by_specificity(&mut series_specific);
-    sort_by_specificity(&mut global);
+    let mut preferred: Vec<&RedirectEntry> = Vec::new();
+    let mut global: Vec<&RedirectEntry> = Vec::new();
+    let mut other_series: Vec<&RedirectEntry> = Vec::new();
 
-    for entry in series_specific.iter().chain(global.iter()) {
+    for e in entries {
+        match (request_series_id, e.series_id) {
+            (Some(req_sid), Some(sid)) if sid == req_sid => preferred.push(e),
+            (_, None) => global.push(e),
+            _ => other_series.push(e),
+        }
+    }
+    sort_by_specificity(&mut preferred);
+    sort_by_specificity(&mut global);
+    sort_by_specificity(&mut other_series);
+
+    for entry in preferred
+        .iter()
+        .chain(global.iter())
+        .chain(other_series.iter())
+    {
         let pattern = entry
             .pattern
             .as_deref()
@@ -605,6 +737,11 @@ pub async fn resolve_redirect_with_db(
             continue;
         }
 
+        // Safety: never emit a redirect to an unsafe target.
+        if !crate::public::redirects::is_safe_redirect_target(&to_path) {
+            continue;
+        }
+
         return Ok(Some(ResolvedRedirect {
             to_path,
             status_code: entry.status_code,
@@ -613,6 +750,34 @@ pub async fn resolve_redirect_with_db(
     }
 
     Ok(None)
+}
+
+async fn derive_series_id_from_path(pool: &SqlitePool, path: &str) -> Option<i64> {
+    let normalized = normalize_request_path(path);
+    let rows = sqlx::query("SELECT id, slug FROM series")
+        .fetch_all(pool)
+        .await
+        .ok()?;
+    let mut best: Option<(i64, usize)> = None;
+    for r in &rows {
+        let id: i64 = r.try_get("id").ok()?;
+        let slug: String = r.try_get("slug").unwrap_or_default();
+        let slug = slug.trim().trim_matches('/');
+        if slug.is_empty() {
+            continue;
+        }
+        let needle = format!("/{slug}/");
+        let matches = normalized.contains(&needle)
+            || normalized == format!("/{slug}")
+            || normalized == needle;
+        if matches {
+            let len = slug.len();
+            if best.is_none_or(|(_, l)| len > l) {
+                best = Some((id, len));
+            }
+        }
+    }
+    best.map(|(id, _)| id)
 }
 
 fn has_unresolved_tokens(s: &str) -> bool {
@@ -768,7 +933,7 @@ mod tests {
             None,
         )];
 
-        let result = resolve_redirect(&entries, "/viejo-post/");
+        let result = resolve_redirect(&entries, "/viejo-post/", None);
         let resolved = result.expect("global exact redirect should match");
         assert_eq!(resolved.to_path, "/blog/nuevo-post/");
         assert_eq!(resolved.status_code, 301);
@@ -789,7 +954,7 @@ mod tests {
             ),
         ];
 
-        let resolved = resolve_redirect(&entries, "/episodio/1/")
+        let resolved = resolve_redirect(&entries, "/episodio/1/", Some(1))
             .expect("series-specific redirect should match");
         assert_eq!(resolved.redirect_id, "s1");
         assert_eq!(resolved.to_path, "/podcast/atareao/episodio/1/");
@@ -806,7 +971,7 @@ mod tests {
             None,
         )];
 
-        assert!(resolve_redirect(&entries, "/inexistente/").is_none());
+        assert!(resolve_redirect(&entries, "/inexistente/", None).is_none());
     }
 
     #[test]
@@ -820,7 +985,7 @@ mod tests {
             Some("episodio/{number}"),
         )];
 
-        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/42/")
+        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/42/", Some(1))
             .expect("pattern with {number} should match");
         assert_eq!(resolved.to_path, "/podcast/atareao/episodio/42/");
         assert_eq!(resolved.status_code, 301);
@@ -837,8 +1002,12 @@ mod tests {
             Some("episodio/{slug}"),
         )];
 
-        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/episodio-42-docker/")
-            .expect("pattern with {slug} should match and substitute");
+        let resolved = resolve_redirect(
+            &entries,
+            "/podcast/atareao/episodio/episodio-42-docker/",
+            Some(1),
+        )
+        .expect("pattern with {slug} should match and substitute");
         assert_eq!(resolved.to_path, "/blog/episodio-42-docker/");
     }
 
@@ -853,8 +1022,12 @@ mod tests {
             Some("temporada/{season}/episodio/{number}"),
         )];
 
-        let resolved = resolve_redirect(&entries, "/tutorial/docker/temporada/1/episodio/3/")
-            .expect("pattern with {season} and {number} should match");
+        let resolved = resolve_redirect(
+            &entries,
+            "/tutorial/docker/temporada/1/episodio/3/",
+            Some(2),
+        )
+        .expect("pattern with {season} and {number} should match");
         assert_eq!(resolved.to_path, "/tutorial/docker/temporada/1/episodio/3/");
         assert_eq!(resolved.status_code, 302);
     }
@@ -880,9 +1053,45 @@ mod tests {
             ),
         ];
 
-        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/7/")
+        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/7/", Some(1))
             .expect("series-specific pattern should match");
         assert_eq!(resolved.redirect_id, "s1");
         assert_eq!(resolved.to_path, "/podcast/atareao/episodio/7-ok/");
+    }
+
+    #[test]
+    fn resolve_redirect_number_to_slug_pattern_returns_none_in_pure_resolver() {
+        // number is captured, but to_path needs {slug} which requires DB lookup.
+        let entries = vec![make_entry(
+            "s1",
+            "/podcast/atareao/episodio/{number}/",
+            "/blog/{slug}/",
+            301,
+            Some(1),
+            Some("episodio/{number}"),
+        )];
+
+        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/42/", Some(1));
+        assert!(
+            resolved.is_none(),
+            "pure resolver must not return a target with unresolved placeholders"
+        );
+    }
+
+    #[test]
+    fn resolve_pattern_falls_back_to_exact_from_path_when_pattern_does_not_match() {
+        let entries = vec![make_entry(
+            "s1",
+            "/podcast/atareao/episodio/especial/",
+            "/podcast/atareao/episodio/especial-ok/",
+            301,
+            Some(1),
+            Some("episodio/{number}"),
+        )];
+
+        let resolved = resolve_redirect(&entries, "/podcast/atareao/episodio/especial/", Some(1))
+            .expect("exact from_path fallback should match when pattern does not");
+        assert_eq!(resolved.redirect_id, "s1");
+        assert_eq!(resolved.to_path, "/podcast/atareao/episodio/especial-ok/");
     }
 }

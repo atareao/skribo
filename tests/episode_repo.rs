@@ -2,11 +2,10 @@
 //! T1.11 de `openspec/changes/series-episodes-refactor/tasks.md`.
 
 use skribo::content::repos::{
-    create_episode, delete_episode, get_by_id_episode, get_by_number_episode,
-    get_by_slug_episode, list_by_series_episode, next_number_episode,
-    publish_episode, search_fts_episode, NewEpisode,
+    create_episode, get_by_id_episode, get_by_number_episode, get_by_slug_episode,
+    list_by_series_episode, next_number_episode, publish_episode, search_fts_episode, NewEpisode,
 };
-use skribo::models::EpisodeStatus;
+use skribo::models::{EpisodeMeta, EpisodeStatus};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -26,8 +25,14 @@ async fn test_pool() -> (SqlitePool, TempDir) {
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     // Clean seeded data so tests start from a known state
-    sqlx::query("DELETE FROM episodes").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM series").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM episodes")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&pool)
+        .await
+        .unwrap();
     // Create default series used by tests
     for (id, slug, title) in [(1i64, "s1", "Series 1"), (2i64, "s2", "Series 2")] {
         sqlx::query(
@@ -74,7 +79,9 @@ async fn episode_repo_create_and_get() {
     assert_eq!(created.series_id, 1);
 
     // Get by id
-    let got = get_by_id_episode(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_episode(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.title, "Pilot Episode");
 
     // Get by slug (need series first)
@@ -116,7 +123,9 @@ async fn episode_repo_list_by_series() {
     assert_eq!(all.len(), 3);
 
     // List with status filter = Draft
-    let drafts = list_by_series_episode(&pool, 1, Some(EpisodeStatus::Draft)).await.unwrap();
+    let drafts = list_by_series_episode(&pool, 1, Some(EpisodeStatus::Draft))
+        .await
+        .unwrap();
     assert_eq!(drafts.len(), 3);
 }
 
@@ -145,13 +154,18 @@ async fn episode_repo_publish() {
     assert_eq!(created.status, EpisodeStatus::Draft);
 
     // Publish
-    let published = publish_episode(&pool, &created.id.to_string()).await.unwrap();
+    let published = publish_episode(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(published.status, EpisodeStatus::Published);
     assert!(published.published_at.is_some());
 
     // Verify
-    let got = get_by_id_episode(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_episode(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.status, EpisodeStatus::Published);
+    assert!(got.published_at.is_some());
 }
 
 #[tokio::test]
@@ -177,7 +191,29 @@ async fn episode_repo_search_fts() {
     assert_eq!(results2[0].title, "K8s Deploy Episode");
 
     // Search for nothing should return 0
-    let (results3, total3) = search_fts_episode(&pool, "nonexistent", 0, 10).await.unwrap();
+    let (results3, total3) = search_fts_episode(&pool, "nonexistent", 0, 10)
+        .await
+        .unwrap();
     assert_eq!(total3, 0);
     assert_eq!(results3.len(), 0);
+}
+
+#[tokio::test]
+async fn episode_repo_search_fts_preserves_meta() {
+    let (pool, _dir) = test_pool().await;
+    let mut ep = new_episode(1, 1, 1, "docker-meta", "Docker Meta Episode");
+    ep.meta = EpisodeMeta {
+        audio: None,
+        video: None,
+        software: None,
+        gist_id: Some("abc123".to_string()),
+        toc: vec![],
+        custom: serde_json::json!({}),
+    };
+    create_episode(&pool, &ep).await.unwrap();
+
+    let (results, total) = search_fts_episode(&pool, "docker", 0, 10).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].meta.gist_id.as_deref(), Some("abc123"));
 }

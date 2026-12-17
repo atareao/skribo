@@ -5,8 +5,8 @@
 
 use sqlx::{Row, SqlitePool};
 
-use crate::models::series::{Series, SeriesType, SeriesStatus};
 use crate::error::{AppError, AppResult};
+use crate::models::series::{Series, SeriesStatus, SeriesType};
 
 // Nueva serie para creacion
 #[derive(Debug, Clone, Default)]
@@ -46,8 +46,7 @@ pub fn normalize_series_slug(raw: &str) -> AppResult<String> {
         let ok = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-';
         if !ok {
             return Err(AppError::Validation(
-                "slug inválido: solo se permiten minúsculas ASCII, dígitos y guiones"
-                    .to_string(),
+                "slug inválido: solo se permiten minúsculas ASCII, dígitos y guiones".to_string(),
             ));
         }
         if ch == '-' {
@@ -103,7 +102,6 @@ pub async fn create(pool: &SqlitePool, input: &NewSeries) -> AppResult<Series> {
     .bind(&now)
     .execute(pool)
     .await;
-    eprintln!("DEBUG: binds count checked");
 
     if let Err(e) = result {
         return Err(map_db_error(e));
@@ -142,7 +140,11 @@ pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> AppResult<Series> {
 }
 
 // Lista series con filtros opcionales.
-pub async fn list(pool: &SqlitePool, r#type: Option<SeriesType>, status: Option<SeriesStatus>) -> AppResult<Vec<Series>> {
+pub async fn list(
+    pool: &SqlitePool,
+    r#type: Option<SeriesType>,
+    status: Option<SeriesStatus>,
+) -> AppResult<Vec<Series>> {
     let mut where_clauses: Vec<&str> = Vec::new();
 
     if r#type.is_some() {
@@ -158,7 +160,9 @@ pub async fn list(pool: &SqlitePool, r#type: Option<SeriesType>, status: Option<
         format!(" WHERE {}", where_clauses.join(" AND "))
     };
 
-    let sql = format!("SELECT {SERIES_COLUMNS} FROM series{where_sql} ORDER BY sort_order, created_at DESC");
+    let sql = format!(
+        "SELECT {SERIES_COLUMNS} FROM series{where_sql} ORDER BY sort_order, created_at DESC"
+    );
 
     let type_bind = r#type.as_ref().map(|t| t.to_string());
     let status_bind = status.as_ref().map(|s| s.to_string());
@@ -212,7 +216,6 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
     .bind(id)
     .execute(pool)
     .await;
-    eprintln!("DEBUG: binds count checked");
 
     if let Err(e) = result {
         return Err(map_db_error(e));
@@ -237,14 +240,12 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
 
 /// Reordena una serie (actualiza sort_order).
 pub async fn reorder(pool: &SqlitePool, id: i64, sort_order: i32) -> AppResult<Series> {
-    let result = sqlx::query(
-        "UPDATE series SET sort_order = ?, updated_at = datetime('now') WHERE id = ?",
-    )
-    .bind(sort_order)
-    .bind(id.to_string())
-    .execute(pool)
-    .await;
-    eprintln!("DEBUG: binds count checked");
+    let result =
+        sqlx::query("UPDATE series SET sort_order = ?, updated_at = datetime('now') WHERE id = ?")
+            .bind(sort_order)
+            .bind(id.to_string())
+            .execute(pool)
+            .await;
 
     if let Err(e) = result {
         return Err(map_db_error(e));
@@ -272,7 +273,10 @@ fn map_series_row(row: &sqlx::sqlite::SqliteRow) -> Series {
         seo_json_ld: row.try_get("seo_json_ld").ok().flatten(),
         intro_content_md: row.try_get("intro_content_md").ok().flatten(),
         intro_content_html: row.try_get("intro_content_html").ok().flatten(),
-        allow_comments_on_intro: row.try_get::<i64, _>("allow_comments_on_intro").unwrap_or(0) != 0,
+        allow_comments_on_intro: row
+            .try_get::<i64, _>("allow_comments_on_intro")
+            .unwrap_or(0)
+            != 0,
         default_season: row.try_get("default_season").unwrap_or(1),
         sort_order: row.try_get("sort_order").unwrap_or(0),
         status: series_status,

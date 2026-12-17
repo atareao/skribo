@@ -25,8 +25,14 @@ async fn test_pool() -> (SqlitePool, TempDir) {
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     // Clean seeded data so tests start from a known state
-    sqlx::query("DELETE FROM episodes").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM series").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM episodes")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&pool)
+        .await
+        .unwrap();
     // Create default series used by tests
     for (id, slug, title) in [(1i64, "s1", "Series 1"), (2i64, "s2", "Series 2")] {
         sqlx::query(
@@ -113,7 +119,10 @@ async fn episode_numbering_slug_uniqueness_per_series() {
     // Try to create another episode with same slug in same series -> should fail with Conflict
     let ep2 = new_episode(1, 2, 1, "my-slug", "Second");
     let result = create_episode(&pool, &ep2).await;
-    assert!(result.is_err(), "debe fallar al crear episodio con slug duplicado en misma serie");
+    assert!(
+        result.is_err(),
+        "debe fallar al crear episodio con slug duplicado en misma serie"
+    );
     assert!(
         matches!(result.unwrap_err(), skribo::error::AppError::Conflict(_)),
         "error debe ser Conflict"
@@ -131,7 +140,10 @@ async fn episode_numbering_number_uniqueness_per_series() {
     // Try to create another episode with number 1 in same series -> should fail
     let ep2 = new_episode(1, 1, 1, "ep-dup", "Duplicate Number");
     let result = create_episode(&pool, &ep2).await;
-    assert!(result.is_err(), "debe fallar al crear episodio con número duplicado en misma serie");
+    assert!(
+        result.is_err(),
+        "debe fallar al crear episodio con número duplicado en misma serie"
+    );
     assert!(
         matches!(result.unwrap_err(), skribo::error::AppError::Conflict(_)),
         "error debe ser Conflict"

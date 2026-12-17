@@ -1,8 +1,8 @@
 //! Episodio model: episodes → series + metadata.
 //! Definido por el OpenSpec `series-episodes-refactor` / specs/database.md.
 
-use serde::{Deserialize, Serialize};
 use crate::models::meta::EpisodeMeta;
+use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
 /// Estado de episodio.
@@ -64,4 +64,3 @@ pub struct Episode {
     pub created_at: String,
     pub updated_at: String,
 }
-

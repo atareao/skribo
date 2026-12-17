@@ -2,11 +2,11 @@
 //! T1.10 de `openspec/changes/series-episodes-refactor/tasks.md`.
 
 use skribo::content::repos::{
-    create_series, delete_series, get_by_id_series, get_by_slug_series, list_series,
-    list_by_type_series, normalize_series_slug, update_series,
+    create_series, delete_series, get_by_id_series, get_by_slug_series, list_by_type_series,
+    list_series, normalize_series_slug, update_series,
 };
 use skribo::content::series_repo::NewSeries;
-use skribo::models::{SeriesType, SeriesStatus};
+use skribo::models::{SeriesStatus, SeriesType};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -27,8 +27,14 @@ async fn test_pool() -> (SqlitePool, TempDir) {
     // Aplicar migraciones (incluye la de series/episodes)
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     // Clean seeded data so tests start from a known state
-    sqlx::query("DELETE FROM episodes").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM series").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM episodes")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&pool)
+        .await
+        .unwrap();
     (pool, dir)
 }
 
@@ -49,7 +55,9 @@ async fn series_repo_create_and_get() {
     assert_eq!(created.status, SeriesStatus::Draft);
 
     // Get by id
-    let got = get_by_id_series(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_series(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.title, "Blog");
 
     // Get by slug
@@ -85,7 +93,9 @@ async fn series_repo_list_by_type() {
     assert_eq!(posts[0].title, "My Blog");
 
     // List by type = Podcast
-    let podcasts = list_by_type_series(&pool, skribo::content::models::SeriesType::Podcast).await.unwrap();
+    let podcasts = list_by_type_series(&pool, skribo::content::models::SeriesType::Podcast)
+        .await
+        .unwrap();
     assert_eq!(podcasts.len(), 1);
     assert_eq!(podcasts[0].title, "My Podcast");
 }
@@ -130,7 +140,9 @@ async fn series_repo_update() {
         title: "Updated".to_string(),
         ..series.clone()
     };
-    let result = update_series(&pool, &created.id.to_string(), &updated).await.unwrap();
+    let result = update_series(&pool, &created.id.to_string(), &updated)
+        .await
+        .unwrap();
     assert_eq!(result.title, "Updated");
 }
 

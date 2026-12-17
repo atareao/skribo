@@ -6,8 +6,8 @@
 use sqlx::Row;
 use sqlx::SqlitePool;
 
-use crate::models::page::{Page, PageStatus};
 use crate::error::{AppError, AppResult};
+use crate::models::page::{Page, PageStatus};
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 // Columnas de página para SELECT completo.
@@ -53,7 +53,9 @@ fn row_to_page(r: &sqlx::sqlite::SqliteRow) -> Page {
                 .unwrap_or_else(|_| "published".to_string())
                 .as_str(),
         ),
-        template: r.try_get("template").unwrap_or_else(|_| "page.html.j2".to_string()),
+        template: r
+            .try_get("template")
+            .unwrap_or_else(|_| "page.html.j2".to_string()),
         created_at: parse_db_datetime(
             r.try_get::<String, _>("created_at")
                 .unwrap_or_else(|_| "".to_string())

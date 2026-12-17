@@ -1,9 +1,9 @@
 //! Comentario model: comments + hilos + federación Mastodon.
 //! Definido por el OpenSpec `series-episodes-refactor` / specs/database.md T1.8, T1.14, T5.
 
-use serde::{Deserialize, Serialize};
 use chrono::DateTime;
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 
 /// Estado de comentario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,17 +19,17 @@ pub enum CommentStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Comment {
     pub id: i64,
-    pub episode_id: i64,          // FK → episodes.id, CASCADE
-    pub parent_id: Option<i64>,   // FK → comments.id, CASCADE (hilos)
-    pub author_name: String,      // NOT NULL
+    pub episode_id: i64,        // FK → episodes.id, CASCADE
+    pub parent_id: Option<i64>, // FK → comments.id, CASCADE (hilos)
+    pub author_name: String,    // NOT NULL
     pub author_email: Option<String>,
     pub author_url: Option<String>,
-    pub content_md: String,       // NOT NULL
-    pub content_html: String,     // Sanitizado ammonia, NOT NULL
-    pub status: CommentStatus,    // 'pending' | 'approved' | 'spam'
-    pub mastodon_url: Option<String>,      // URL original si federado
-    pub mastodon_account: Option<String>,  // @usuario@instancia
-    pub ip_hash: Option<String>,           // Hash IP para rate-limit
+    pub content_md: String,               // NOT NULL
+    pub content_html: String,             // Sanitizado ammonia, NOT NULL
+    pub status: CommentStatus,            // 'pending' | 'approved' | 'spam'
+    pub mastodon_url: Option<String>,     // URL original si federado
+    pub mastodon_account: Option<String>, // @usuario@instancia
+    pub ip_hash: Option<String>,          // Hash IP para rate-limit
     pub user_agent: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

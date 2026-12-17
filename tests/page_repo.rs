@@ -25,7 +25,10 @@ async fn test_pool() -> (SqlitePool, TempDir) {
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     // Clean seeded data so tests start from a known state
-    sqlx::query("DELETE FROM pages").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM pages")
+        .execute(&pool)
+        .await
+        .unwrap();
     (pool, dir)
 }
 
@@ -52,7 +55,9 @@ async fn page_repo_create_and_get() {
     assert_eq!(created.title, "About");
     assert_eq!(created.status, PageStatus::Draft);
 
-    let got = get_by_id_page(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_page(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.title, "About");
 
     let by_slug = get_by_slug_page(&pool, "about").await.unwrap();
@@ -75,11 +80,15 @@ async fn page_repo_list() {
 #[tokio::test]
 async fn page_repo_update() {
     let (pool, _dir) = test_pool().await;
-    let created = create_page(&pool, &new_page("orig", "Original")).await.unwrap();
+    let created = create_page(&pool, &new_page("orig", "Original"))
+        .await
+        .unwrap();
 
     let mut updated = new_page("orig-updated", "Updated Title");
     updated.status = PageStatus::Published;
-    let res = update_page(&pool, &created.id.to_string(), &updated).await.unwrap();
+    let res = update_page(&pool, &created.id.to_string(), &updated)
+        .await
+        .unwrap();
     assert_eq!(res.slug, "orig-updated");
     assert_eq!(res.title, "Updated Title");
     assert_eq!(res.status, PageStatus::Published);
@@ -88,7 +97,9 @@ async fn page_repo_update() {
 #[tokio::test]
 async fn page_repo_delete() {
     let (pool, _dir) = test_pool().await;
-    let created = create_page(&pool, &new_page("to-delete", "Delete me")).await.unwrap();
+    let created = create_page(&pool, &new_page("to-delete", "Delete me"))
+        .await
+        .unwrap();
     delete_page(&pool, &created.id.to_string()).await.unwrap();
     let err = get_by_id_page(&pool, &created.id.to_string()).await;
     assert!(err.is_err());
@@ -97,7 +108,9 @@ async fn page_repo_delete() {
 #[tokio::test]
 async fn page_repo_slug_is_globally_unique() {
     let (pool, _dir) = test_pool().await;
-    create_page(&pool, &new_page("contacto", "Contacto")).await.unwrap();
+    create_page(&pool, &new_page("contacto", "Contacto"))
+        .await
+        .unwrap();
     let dup = create_page(&pool, &new_page("contacto", "Contacto 2")).await;
     assert!(dup.is_err());
     let err = dup.unwrap_err();
@@ -110,7 +123,9 @@ async fn page_repo_slug_is_globally_unique() {
 #[tokio::test]
 async fn page_repo_publish() {
     let (pool, _dir) = test_pool().await;
-    let created = create_page(&pool, &new_page("pub-me", "Publish me")).await.unwrap();
+    let created = create_page(&pool, &new_page("pub-me", "Publish me"))
+        .await
+        .unwrap();
     assert_eq!(created.status, PageStatus::Draft);
     let published = publish_page(&pool, &created.id.to_string()).await.unwrap();
     assert_eq!(published.status, PageStatus::Published);

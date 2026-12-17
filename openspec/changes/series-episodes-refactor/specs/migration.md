@@ -56,7 +56,7 @@
 **And** episodes count = posts count - pages count - podcast containers
 **And** pages count = posts WHERE post_type='page'
 **And** `episodes_fts` row count = episodes count
-**And** `podcast_episodes`, `software_profiles`, `posts` tables dropped
+**And** legacy tables posts/podcast_episodes/software_profiles are PRESERVED (kept as backup for DOWN)
 
 ### Scenario: Blog posts get correct season (year)
 **Given** blog post published 2024-03-15
@@ -105,7 +105,7 @@
 ### Scenario: Migration is idempotent (safe to re-run)
 **Given** migration UP already applied
 **When** running UP again (or `sqlx migrate run` on clean DB)
-**Then** no errors (IF NOT EXISTS / CREATE IF NOT EXISTS)
+**Then** no errors (IF NOT EXISTS / OR IGNORE)
 **And** data not duplicated
 
 ### Scenario: FTS5 triggers fire on migrated data

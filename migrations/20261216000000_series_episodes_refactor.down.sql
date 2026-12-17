@@ -13,6 +13,7 @@ DROP TABLE IF EXISTS episodes;
 DROP TABLE IF EXISTS pages;
 
 -- Restore legacy comments
+DROP TABLE IF EXISTS comments;
 ALTER TABLE comments_legacy RENAME TO comments;
 
 -- Restore redirects (legacy shape, no series_id/pattern)
@@ -25,5 +26,13 @@ CREATE TABLE IF NOT EXISTS redirects (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+INSERT INTO redirects (id, from_path, to_path, status_code, created_at, updated_at)
+SELECT id, from_path, to_path, status_code, created_at, updated_at FROM _legacy_redirects;
 
 DROP TABLE IF EXISTS series;
+
+-- Cleanup backup/helper tables
+DROP TABLE IF EXISTS _legacy_redirects;
+DROP TABLE IF EXISTS _legacy_podcast_episodes;
+DROP TABLE IF EXISTS _migration_marker;
+DROP TABLE IF EXISTS comments_legacy;

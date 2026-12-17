@@ -511,3 +511,17 @@ Completar Phase 1 entera (modelos alineados + repos GREEN), sin regresiones en `
   - `episode_numbering` 5/5. `cargo clippy -- -D warnings` limpio.
 - Corrección: 3 tests de `legacy_admin_api` eran espurios (endpoints inexistentes); alineados/ignorados con evidencia.
 - Pendiente: Phase 2 (FTS5 + Search Handler) en adelante.
+
+---
+
+## Phase 1 — Endurecimiento post-auditoría (2026-12-17)
+
+Auditoría `@rust-reviewer` sobre el diff Phase 0+1 → 5 blockers + should-fix. Resueltos:
+- Migración: patrón solo episódico (#1), DOWN restaura redirects (#2), idempotencia re-ejecutable (#3), spec alineada (#11).
+- Episode repo: `search_fts` preserva `meta` (#4); #5 timestamps = falso positivo (confirmado por test).
+- Redirect repo: prioridad por serie de la petición (#7), tokens sin resolver → None (#6), validación estricta de `to_path` (#10).
+- Comment repo: reply cross-episode rechazado (#8), guard de ciclos (#9), validación de campos (#G).
+- Limpieza: `eprintln!` DEBUG fuera (#13).
+
+Estado: `fmt` limpio · `clippy -D warnings` limpio · suite completa GREEN.
+Recuentos: migration 6, series_repo 6, episode_repo 7, episode_numbering 5, page_repo 6, comment_repo 10, redirect_repo 11, legacy_posts 23, legacy_admin_api 16 (+2 ignorados).

@@ -5,11 +5,11 @@
 
 use sqlx::SqlitePool;
 
-use crate::models::episode::Episode;
-use crate::models::meta::EpisodeMeta;
-use crate::models::episode::EpisodeStatus;
-use serde::{Serialize, Deserialize};
 use crate::error::{AppError, AppResult};
+use crate::models::episode::Episode;
+use crate::models::episode::EpisodeStatus;
+use crate::models::meta::EpisodeMeta;
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 // Columnas de episodio para SELECT completo.
@@ -22,7 +22,7 @@ const EPISODE_COLUMNS: &str = "id, series_id, number, season, slug, title,
 // para evitar conflictos de nombre con las columnas FTS).
 const EPISODE_COLUMNS_P: &str = "e.id, e.series_id, e.number, e.season, e.slug, e.title,
     e.content_md, e.content_html, e.excerpt, e.seo_title, e.seo_description,
-    e.seo_json_ld, e.status, e.published_at, e.scheduled_at, e.sort_order,
+    e.seo_json_ld, e.status, e.published_at, e.scheduled_at, e.meta, e.sort_order,
     e.created_at, e.updated_at";
 
 // Convierte una cadena JSON a EpisodeMeta.
@@ -82,8 +82,18 @@ pub async fn create(pool: &SqlitePool, input: &NewEpisode) -> AppResult<Episode>
     .bind(input.seo_description.as_deref())
     .bind(input.seo_json_ld.as_deref())
     .bind(input.status.to_string().as_str())
-    .bind(input.published_at.as_ref().map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()))
-    .bind(input.scheduled_at.as_ref().map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()))
+    .bind(
+        input
+            .published_at
+            .as_ref()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()),
+    )
+    .bind(
+        input
+            .scheduled_at
+            .as_ref()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()),
+    )
     .bind(&meta_json)
     .bind(input.sort_order)
     .bind(&now)
@@ -123,8 +133,14 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
                 seo_description: r.try_get("seo_description").ok().flatten(),
                 seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
                 status: episode_status,
-                published_at: r.try_get("published_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
-                scheduled_at: r.try_get("scheduled_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
                 meta: json_to_episode_meta(&meta_str),
                 sort_order: r.try_get("sort_order").unwrap_or(0),
                 created_at: r.try_get("created_at").unwrap_or_default(),
@@ -137,7 +153,10 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
 
 // Obtiene un episodio por slug dentro de una serie.
 pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppResult<Episode> {
-    let sql = format!("SELECT {} FROM episodes WHERE series_id = ? AND slug = ?", EPISODE_COLUMNS);
+    let sql = format!(
+        "SELECT {} FROM episodes WHERE series_id = ? AND slug = ?",
+        EPISODE_COLUMNS
+    );
     let row = sqlx::query(&sql)
         .bind(series_id)
         .bind(slug)
@@ -163,8 +182,14 @@ pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppRe
                 seo_description: r.try_get("seo_description").ok().flatten(),
                 seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
                 status: episode_status,
-                published_at: r.try_get("published_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
-                scheduled_at: r.try_get("scheduled_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
                 meta: json_to_episode_meta(&meta_str),
                 sort_order: r.try_get("sort_order").unwrap_or(0),
                 created_at: r.try_get("created_at").unwrap_or_default(),
@@ -179,7 +204,10 @@ pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppRe
 
 // Obtiene un episodio por numero dentro de una serie.
 pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> AppResult<Episode> {
-    let sql = format!("SELECT {} FROM episodes WHERE series_id = ? AND number = ?", EPISODE_COLUMNS);
+    let sql = format!(
+        "SELECT {} FROM episodes WHERE series_id = ? AND number = ?",
+        EPISODE_COLUMNS
+    );
     let row = sqlx::query(&sql)
         .bind(series_id)
         .bind(number)
@@ -205,8 +233,14 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
                 seo_description: r.try_get("seo_description").ok().flatten(),
                 seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
                 status: episode_status,
-                published_at: r.try_get("published_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
-                scheduled_at: r.try_get("scheduled_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
                 meta: json_to_episode_meta(&meta_str),
                 sort_order: r.try_get("sort_order").unwrap_or(0),
                 created_at: r.try_get("created_at").unwrap_or_default(),
@@ -263,8 +297,14 @@ pub async fn list_by_series(
                 seo_description: r.try_get("seo_description").ok().flatten(),
                 seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
                 status: episode_status,
-                published_at: r.try_get("published_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
-                scheduled_at: r.try_get("scheduled_at").ok().map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
                 meta: json_to_episode_meta(&meta_str),
                 sort_order: r.try_get("sort_order").unwrap_or(0),
                 created_at: r.try_get("created_at").unwrap_or_default(),
@@ -298,8 +338,20 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewEpisode) -> AppResul
     .bind(input.seo_description.as_deref())
     .bind(input.seo_json_ld.as_deref())
     .bind(input.status.to_string().as_str())
-    .bind(input.published_at.as_ref().map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()).as_deref())
-    .bind(input.scheduled_at.as_ref().map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string()).as_deref())
+    .bind(
+        input
+            .published_at
+            .as_ref()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+            .as_deref(),
+    )
+    .bind(
+        input
+            .scheduled_at
+            .as_ref()
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+            .as_deref(),
+    )
     .bind(&meta_json)
     .bind(input.sort_order)
     .bind(&now)
@@ -315,7 +367,9 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewEpisode) -> AppResul
 /// Elimina un episodio.
 pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
     let _ = get_by_id(pool, id).await?;
-    let id_num: i64 = id.parse().map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
+    let id_num: i64 = id
+        .parse()
+        .map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
     sqlx::query("DELETE FROM episodes WHERE id = ?")
         .bind(id_num)
         .execute(pool)
@@ -327,7 +381,9 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
 /// Publica un episodio (establece published_at y cambia status a Published).
 pub async fn publish(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
     let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let id_num: i64 = id.parse().map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
+    let id_num: i64 = id
+        .parse()
+        .map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
     let result = sqlx::query(
         "UPDATE episodes SET status = ?, published_at = ?, updated_at = ? WHERE id = ?",
     )

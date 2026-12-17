@@ -1,9 +1,9 @@
 //! Page model: pages → 1:1 from legacy `posts` WHERE post_type='page'.
 //! Definido por el OpenSpec `series-episodes-refactor` / specs/database.md.
 
-use serde::{Deserialize, Serialize};
 use chrono::DateTime;
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 
 /// Página completa (fila `pages`).
 #[derive(Debug, Clone, Serialize, Deserialize)]

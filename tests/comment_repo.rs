@@ -25,9 +25,18 @@ async fn test_pool() -> (SqlitePool, TempDir) {
         .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     // Clean seeded data so tests start from a known state
-    sqlx::query("DELETE FROM comments").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM episodes").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM series").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM comments")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM episodes")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&pool)
+        .await
+        .unwrap();
     // Create a series + episode to satisfy FK (comments reference episodes)
     sqlx::query(
         "INSERT INTO series (id, slug, type, title, status) VALUES (1, 's1', 'post', 'Series 1', 'draft')",
@@ -72,7 +81,9 @@ async fn comment_repo_create_and_get() {
     assert_eq!(created.status, CommentStatus::Pending);
     assert!(created.parent_id.is_none());
 
-    let got = get_by_id_comment(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_comment(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.content_md, "Hello world");
     assert_eq!(got.ip_hash.as_deref(), Some("hash123"));
 }
@@ -80,13 +91,12 @@ async fn comment_repo_create_and_get() {
 #[tokio::test]
 async fn comment_repo_reply_and_thread() {
     let (pool, _dir) = test_pool().await;
-    let parent = create_comment(&pool, &new_comment(1, None, "Alice", "Parent")).await.unwrap();
-    let _reply = create_comment(
-        &pool,
-        &new_comment(1, Some(parent.id), "Bob", "Reply"),
-    )
-    .await
-    .unwrap();
+    let parent = create_comment(&pool, &new_comment(1, None, "Alice", "Parent"))
+        .await
+        .unwrap();
+    let _reply = create_comment(&pool, &new_comment(1, Some(parent.id), "Bob", "Reply"))
+        .await
+        .unwrap();
 
     let thread = get_thread_comment(&pool, 1).await.unwrap();
     assert_eq!(thread.len(), 1, "one root comment");
@@ -99,10 +109,14 @@ async fn comment_repo_reply_and_thread() {
 #[tokio::test]
 async fn comment_repo_status_transition() {
     let (pool, _dir) = test_pool().await;
-    let created = create_comment(&pool, &new_comment(1, None, "Alice", "Needs approval")).await.unwrap();
+    let created = create_comment(&pool, &new_comment(1, None, "Alice", "Needs approval"))
+        .await
+        .unwrap();
     assert_eq!(created.status, CommentStatus::Pending);
 
-    let approved = approve_comment(&pool, &created.id.to_string()).await.unwrap();
+    let approved = approve_comment(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(approved.status, CommentStatus::Approved);
 
     let spam = set_status_comment(&pool, &created.id.to_string(), CommentStatus::Spam)
@@ -140,7 +154,9 @@ async fn comment_repo_mastodon_fields_round_trip() {
         Some("@alice@mastodon.social")
     );
 
-    let got = get_by_id_comment(&pool, &created.id.to_string()).await.unwrap();
+    let got = get_by_id_comment(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     assert_eq!(got.mastodon_url, created.mastodon_url);
     assert_eq!(got.mastodon_account, created.mastodon_account);
 }
@@ -148,8 +164,131 @@ async fn comment_repo_mastodon_fields_round_trip() {
 #[tokio::test]
 async fn comment_repo_delete() {
     let (pool, _dir) = test_pool().await;
-    let created = create_comment(&pool, &new_comment(1, None, "Alice", "bye")).await.unwrap();
-    delete_comment(&pool, &created.id.to_string()).await.unwrap();
+    let created = create_comment(&pool, &new_comment(1, None, "Alice", "bye"))
+        .await
+        .unwrap();
+    delete_comment(&pool, &created.id.to_string())
+        .await
+        .unwrap();
     let err = get_by_id_comment(&pool, &created.id.to_string()).await;
     assert!(err.is_err());
+}
+
+#[tokio::test]
+async fn comment_repo_rejects_cross_episode_reply() {
+    let (pool, _dir) = test_pool().await;
+
+    // Create a second episode in a different series context (same series is fine for FK)
+    sqlx::query(
+        "INSERT INTO episodes (id, series_id, number, season, slug, title, content_md, content_html, status, meta, sort_order, created_at, updated_at)
+         VALUES (2, 1, 2, 1, 'ep-2', 'Episode 2', '# hi', '<p>hi</p>', 'draft', '{}', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let parent = create_comment(&pool, &new_comment(1, None, "Alice", "Parent on ep1"))
+        .await
+        .unwrap();
+
+    let err = create_comment(
+        &pool,
+        &new_comment(2, Some(parent.id), "Bob", "Cross-episode reply"),
+    )
+    .await
+    .unwrap_err();
+
+    match err {
+        skribo::error::AppError::Validation(msg) => {
+            assert!(
+                msg.contains("cross-episode") || msg.contains("otro episodio"),
+                "unexpected message: {msg}"
+            );
+        }
+        other => panic!("expected Validation error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn comment_repo_rejects_reply_to_missing_parent() {
+    let (pool, _dir) = test_pool().await;
+
+    let err = create_comment(&pool, &new_comment(1, Some(99999), "Bob", "Orphan reply"))
+        .await
+        .unwrap_err();
+
+    match err {
+        skribo::error::AppError::Validation(msg) => {
+            assert!(msg.contains("parent_id"), "unexpected message: {msg}");
+        }
+        other => panic!("expected Validation error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn comment_repo_rejects_empty_author_name() {
+    let (pool, _dir) = test_pool().await;
+    let mut c = new_comment(1, None, "   ", "Hello");
+    c.author_name = "   ".to_string();
+    let err = create_comment(&pool, &c).await.unwrap_err();
+    match err {
+        skribo::error::AppError::Validation(msg) => {
+            assert!(msg.contains("author_name"), "unexpected message: {msg}");
+        }
+        other => panic!("expected Validation error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn comment_repo_rejects_empty_content() {
+    let (pool, _dir) = test_pool().await;
+    let mut c = new_comment(1, None, "Alice", "");
+    c.content_md = "   ".to_string();
+    c.content_html = "   ".to_string();
+    let err = create_comment(&pool, &c).await.unwrap_err();
+    match err {
+        skribo::error::AppError::Validation(msg) => {
+            assert!(
+                msg.contains("content_md") || msg.contains("content_html"),
+                "unexpected message: {msg}"
+            );
+        }
+        other => panic!("expected Validation error, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn comment_repo_get_thread_handles_preexisting_cycle_without_error() {
+    let (pool, _dir) = test_pool().await;
+
+    // Insert a cycle via raw SQL (bypassing repo validation). Disable FK checks so we can
+    // create a parent_id cycle even if a self-referential FK exists.
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO comments (id, episode_id, parent_id, author_name, content_md, content_html, status, created_at, updated_at)
+         VALUES (100, 1, 101, 'CycleA', 'a', '<p>a</p>', 'approved', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO comments (id, episode_id, parent_id, author_name, content_md, content_html, status, created_at, updated_at)
+         VALUES (101, 1, 100, 'CycleB', 'b', '<p>b</p>', 'approved', '2026-01-01 00:00:01', '2026-01-01 00:00:01')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("PRAGMA foreign_keys = ON")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Should not loop forever or error; depth guard / missing roots prevents blowup.
+    let thread = get_thread_comment(&pool, 1).await.unwrap();
+    // Neither is a root (both have parent_id), so the thread may be empty.
+    // The key assertion is: no error / no infinite loop.
+    assert!(thread.len() <= 2);
 }

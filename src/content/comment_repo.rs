@@ -6,8 +6,8 @@
 use sqlx::Row;
 use sqlx::SqlitePool;
 
-use crate::models::comment::{Comment, CommentStatus, CommentThread};
 use crate::error::{AppError, AppResult};
+use crate::models::comment::{Comment, CommentStatus, CommentThread};
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 // Columnas de comentario para SELECT completo.
@@ -102,6 +102,32 @@ pub struct NewComment {
 
 /// Crea un comentario nuevo.
 pub async fn create(pool: &SqlitePool, input: &NewComment) -> AppResult<Comment> {
+    if input.author_name.trim().is_empty() {
+        return Err(AppError::Validation("author_name es requerido".to_string()));
+    }
+    if input.content_md.trim().is_empty() && input.content_html.trim().is_empty() {
+        return Err(AppError::Validation(
+            "content_md o content_html es requerido".to_string(),
+        ));
+    }
+
+    if let Some(parent_id) = input.parent_id {
+        let parent = get_by_id(pool, &parent_id.to_string())
+            .await
+            .map_err(|e| match e {
+                AppError::NotFound(_) => {
+                    AppError::Validation(format!("parent_id {parent_id} no existe"))
+                }
+                other => other,
+            })?;
+        if parent.episode_id != input.episode_id {
+            return Err(AppError::Validation(
+                "parent_id pertenece a otro episodio (cross-episode reply no permitido)"
+                    .to_string(),
+            ));
+        }
+    }
+
     let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
     let result = sqlx::query(
@@ -233,7 +259,7 @@ pub async fn get_thread(pool: &SqlitePool, episode_id: i64) -> AppResult<Vec<Com
                    c.ip_hash, c.user_agent, c.created_at, c.updated_at, ct.depth + 1
             FROM comments c
             INNER JOIN comment_tree ct ON c.parent_id = ct.id
-            WHERE c.episode_id = ?
+            WHERE c.episode_id = ? AND ct.depth < 50
         )
         SELECT id, episode_id, parent_id, author_name, author_email, author_url,
                content_md, content_html, status, mastodon_url, mastodon_account,
