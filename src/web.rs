@@ -78,6 +78,7 @@ pub async fn create_router(
     let public_router =
         crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
             .route("/health", get(health))
+            .route("/health/", get(health))
             .route("/sitemap.xml", get(crate::public::sitemap::sitemap_index))
             .route(
                 "/sitemap/{file}",

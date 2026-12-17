@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block content %}
+<article class="episode-detail">
+  <header class="episode-header">
+    <p class="episode-series">
+      <a href="/{{ series.slug }}/">{{ series.title }}</a>
+      {% if episode.season %} · Temporada {{ episode.season }}{% endif %}
+      {% if episode.number %} · Episodio {{ episode.number }}{% endif %}
+    </p>
+    <h1>{{ episode.title }}</h1>
+    {% if episode.published_at %}<p class="episode-date"><time datetime="{{ episode.published_at }}">{{ episode.published_at }}</time></p>{% endif %}
+    {% if episode.summary %}<p class="episode-summary">{{ episode.summary }}</p>{% endif %}
+  </header>
+
+  <section class="episode-content">
+    {{ episode.content_html | safe }}
+  </section>
+
+  <section class="episode-comments" id="comments">
+    <h2>Comentarios</h2>
+    <p class="comments-empty">Los comentarios estarán disponibles próximamente.</p>
+
+    <form class="comment-form" action="#" method="post" aria-label="Formulario de comentarios">
+      <p class="comment-form-note">El formulario de comentarios aún no está activo.</p>
+      <label for="comment-name">Nombre</label>
+      <input id="comment-name" name="name" type="text" autocomplete="name" disabled>
+
+      <label for="comment-body">Comentario</label>
+      <textarea id="comment-body" name="body" rows="4" disabled></textarea>
+
+      <button type="submit" disabled>Enviar comentario</button>
+    </form>
+  </section>
+</article>
+{% endblock %}

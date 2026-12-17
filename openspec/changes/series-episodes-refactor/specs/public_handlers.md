@@ -14,9 +14,9 @@ pub async fn series_detail(
     Path(slug): Path<String>,
 ) -> Html<String>
 
-// GET /blog/<episode_slug>/ → EpisodeDetail
-// GET /podcast/<series_slug>/episodio/<number>/ → EpisodeDetail (number-based)
-// GET /<series_slug>/episodio/<episode_slug>/ → EpisodeDetail (slug-based)
+// GET /<series_slug>/ → SeriesDetail (todos los tipos de serie)
+// GET /<series_slug>/<episode_slug>/ → EpisodeDetail (slug-based)
+// GET /<series_slug>/<number>/ → EpisodeDetail (number-based, mismo episodio)
 pub async fn episode_detail(
     State(repos): State<Repos>,
     Path((series_slug, episode_identifier)): Path<(String, String)>,
@@ -80,11 +80,12 @@ pub struct Paginated<T> {
 ### Episode Detail Resolution
 ```rust
 // En episode_detail: episode_identifier puede ser slug O number
+// Precedencia: si el identificador es numérico se resuelve primero por número, después por slug.
 // Lógica:
 if episode_identifier.parse::<i32>().is_ok() {
-    EpisodeRepo::find_by_series_number(series_slug, number)
+    EpisodeRepo::get_by_number(series_id, number)
 } else {
-    EpisodeRepo::find_by_series_slug(series_slug, episode_identifier)
+    EpisodeRepo::get_by_slug(series_id, episode_identifier)
 }
 ```
 
@@ -118,15 +119,15 @@ pub fn generate_json_ld(series: &Series, episode: &Episode) -> String {
 
 ### Scenario: Podcast series detail shows episodes with player
 **Given** series `slug="atareao"` type=podcast with 3 seasons, 10 episodes each
-**When** GET `/podcast/atareao/`
+**When** GET `/atareao/`
 **Then** response 200
 **And** HTML contains season filter (tabs/links)
 **And** episode list shows: number, title, audio player (if meta.audio), published date
-**And** episode links use number-based URL: `/podcast/atareao/episodio/42/`
+**And** episode links use number-based URL: `/atareao/42/`
 
 ### Scenario: Episode detail renders full content + JSON-LD + comments
 **Given** published episode in podcast series with `meta.audio`, 3 approved comments
-**When** GET `/podcast/atareao/episodio/42/`
+**When** GET `/atareao/42/`
 **Then** response 200
 **And** HTML contains `episode.content_html`
 **And** `<script type="application/ld+json">` with `PodcastEpisode` schema
@@ -136,14 +137,14 @@ pub fn generate_json_ld(series: &Series, episode: &Episode) -> String {
 
 ### Scenario: Episode detail accepts both slug and number
 **Given** episode with `number=42`, `slug="episodio-42-docker"`
-**When** GET `/podcast/atareao/episodio/42/`
+**When** GET `/atareao/42/`
 **Then** response 200 (same episode)
-**When** GET `/podcast/atareao/episodio/episodio-42-docker/`
+**When** GET `/atareao/episodio-42-docker/`
 **Then** response 200 (same episode)
 
 ### Scenario: Tutorial series uses slug-based URLs
 **Given** series `slug="docker"` type=show with episodes
-**When** GET `/docker/episodio/01-contenedores/`
+**When** GET `/docker/01-contenedores/`
 **Then** response 200
 **And** JSON-LD is `VideoObject`
 **And** video player if `meta.video`
@@ -185,8 +186,12 @@ pub fn generate_json_ld(series: &Series, episode: &Episode) -> String {
 
 ### Scenario: Podcast feed is iTunes compatible
 **Given** podcast series with episodes having `meta.audio`
-**When** GET `/podcast/atareao.xml`
+**When** GET `/atareao.xml`
 **Then** response 200, content-type XML
 **And** `<channel>` contains `<itunes:*>` tags
 **And** each `<item>` has `<enclosure url="..." type="audio/mpeg" length="..."/>`
 **And** `<itunes:duration>`, `<itunes:episode>`, `<itunes:season>`
+
+## URL Scheme (decidido 2026-12-17)
+
+Homogéneo para todos los tipos de serie: serie en `/<serie>/`; página en `/<slug>/`; episodio en `/<serie>/<n>/` y `/<serie>/<slug>/` (misma resolución). Sin segmento `/episodio/` ni prefijos por tipo. Única fuente de verdad del mapeo: helper `episode_public_url`. Preservación SEO vía tabla `redirects` + middleware 301.

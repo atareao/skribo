@@ -534,3 +534,74 @@ Recuentos: migration 6, series_repo 6, episode_repo 7, episode_numbering 5, page
 - `tests/search_fts.rs` 5/5 (triggers, unificados, paginación). `search_page` SSR reescrito + `templates/search.html` con highlight y paginación. `tests/search_page.rs` 3/3.
 - `public_ssr_seo_test` 35/35 · `fmt` limpio · `clippy -D warnings` limpio · suite completa (37 targets) GREEN.
 - Siguiente: Phase 3 (Series/Episode/Page SSR + home + sitemaps + feeds + JSON-LD).
+
+## Phase 3 — Public SSR Handlers (T3.1–T3.7) — CERRADA EN VERDE (2026-12-17)
+
+Spec de referencia: `openspec/changes/series-episodes-refactor/specs/public_handlers.md` (Contracts + Scenarios BDD).
+Fases previas: Fase 0 (caracterización legacy), Fase 1 (migración + modelos + 5 repos) y Fase 2 (FTS5 unificado + handler SSR `/search/`) CERRADAS en GREEN.
+
+### Tareas del slice actual (TDD)
+
+- [x] **T3.1** `series_detail` — intro de la serie + lista de episodios paginada (20/página, agrupada por temporada).
+- [x] **T3.2** `episode_detail` — resolución por slug O por número; contenido + comentarios + formulario.
+- [x] **T3.3** `templates/series.html` — intro + lista de episodios agrupada por temporada.
+- [x] **T3.4** `templates/episode.html` — contenido, player de audio/vídeo si `meta`, comentarios y formulario.
+- [x] **T3.5** `page_detail` — páginas estáticas por slug, 404 si no existe.
+- [x] **T3.7** Tests de integración por handler (`tests/public_series_episode.rs`, 17 tests).
+
+### Dependencias
+
+- Repos de Fase 1: `EpisodeRepo`, `SeriesRepo`, `PageRepo`, `CommentRepo`; `Paginated<T>` (Fase 2).
+- Helper `episode_public_url` (Fase 2) como única fuente de verdad del mapeo de URLs.
+
+### Decisión: esquema de URLs (2026-12-17, usuario)
+
+Esquema **homogéneo** para todos los tipos de serie (post/blog, podcast, show/tutorial); prevalece sobre las URLs concretas de los escenarios originales de la spec:
+
+- Serie: `/<serie>/`
+- Página: `/<slug>/`
+- Episodio: `/<serie>/<n>/` y `/<serie>/<slug>/` — ambas formas resuelven al MISMO episodio.
+
+Reglas derivadas:
+- Se elimina el segmento `/episodio/` y todo prefijo por tipo (`/podcast/...` incluido): `episode_public_url` queda como una única fórmula `/<serie>/<identificador>/` (canónico: slug si existe, si no número).
+- Segmento único, por orden: **serie → página → tabla `redirects` → 404**.
+- Identificador de episodio: precedencia número, luego slug.
+- Slugs reservados excluidos de la resolución genérica: `page`, `post`, `note`, `tutorial`, `podcast`, `software`, `category`, `tag`, `series`, `search`, `static`, `media`, `admin`, `mcp`, `api`, feeds/sitemaps.
+- Las rutas genéricas `/{slug}/` y `/{serie}/{identificador}/` van a nivel raíz: se registran AL FINAL del router.
+- Las URLs legacy cambian de forma: la preservación SEO descansa en la tabla `redirects` + middleware 301. Las rutas/handlers legacy NO se borran en esta fase.
+- Las plantillas embebidas pasan de 10 a 12 (`series.html`, `episode.html`); el subconjunto seleccionable por `posts.template_name` (`SELECTABLE_DETAIL_TEMPLATES`) NO cambia.
+
+### Desviación registrada
+
+- El generador JSON-LD vive en `src/json_ld.rs` (módulo plano, convención del repo junto a `css.rs`/`media.rs`/`markdown.rs`), NO en `src/utils/json_ld.rs` como decía el plan original: el repo no tiene carpeta `utils/`.
+
+### Fuera de alcance de este slice
+
+- T3.8–T3.15 (home cross-series, sitemaps, feeds RSS/Atom/podcast, y el resto de integraciones JSON-LD).
+
+### Verificación de cierre (2026-12-17)
+
+Evidencia CLI medida por el director del proyecto sobre el slice completo:
+
+- `cargo fmt --check` → limpio.
+- `cargo clippy -- -D warnings` (lib + bin) → limpio, sin warnings.
+- `cargo test` → 38 targets + doc-tests, **730 passed / 0 failed**; los 2 `ignored` de `tests/legacy_admin_api.rs` son preexistentes.
+- Target nuevo `tests/public_series_episode.rs`: **30 tests** (handler SSR, resolución slug/número, redirects 1 y 2 segmentos, cadena serie→página→redirects→404, no publicado, overflow/0/negativos, `/health/`, slug reservado, colisión serie>página, rutas legacy, JSON-LD válido por tipo, saneado de `seo_json_ld` manual con `</script>` en serie, episodio y página).
+- `src/public/urls.rs`: tests unitarios del contrato del helper (`/<serie>/<slug>/` y fallback a número con slug vacío).
+
+Auditoría `@rust-reviewer` sobre el slice: 1 bloqueante y 3 importantes, **todos corregidos** antes del commit:
+1. El resolver de episodio (2 segmentos) omitía `redirects` antes del 404 → helper compartido `try_redirect` usado por ambos resolvers.
+2. XSS almacenado: `seo_json_ld` manual se inyectaba con `| safe` sin sanear (serie, episodio y página) → `json_ld::sanitize_json_ld` en los tres caminos, con tests de ruptura de `</script>`.
+3. Regresión de router: `/health/` caía en el catch-all genérico y respondía 404 → alias `/health/` + exención de normalización, con test.
+4. Layering: `episode_public_url` movido a `src/public/urls.rs` como fuente única (se eliminó la copia de `handlers.rs` y el parámetro muerto `_series_type`).
+
+### Deuda registrada (no bloqueante, fuera del commit de Fase 3)
+
+- **Fallback robusto de rutas**: la resolución serie/página/episodio vive hoy en rutas catch-all registradas al final del router (`/{slug}/`, `/{serie}/{identificador}/`). Alternativa más robusta: moverla al `public_fallback`, donde ya se consultan `redirects` antes del 404, eliminando el riesgo de sombreado de rutas sensibles.
+- **Higiene de tests**: `cargo clippy --all-targets -- -D warnings` falla por warnings PREEXISTENTES (no de Fase 3) en `tests/episode_numbering.rs` (imports sin usar), `tests/search_page.rs:77` (`useless_format`) y `tests/legacy_posts.rs` (21 imports/variables sin usar). Va en un commit aparte de tipo `✅ test:`.
+- **Doble escapado JSON-LD**: `src/public/seo.rs` (legacy, posts) y `src/json_ld.rs::sanitize_json_ld` (nuevo, series/episodes) implementan escapados equivalentes para el vector `</script>`; el legacy además escapa `U+2028`/`U+2029`. Unificar cuando se retire el modelo legacy.
+- **Layering restante**: `src/json_ld.rs` (módulo raíz) importa `crate::public::urls`; aceptable ahora, pero la ubicación más coherente sería `src/public/json_ld.rs`, junto al legacy `src/public/seo.rs`. No cambiar la firma de `generate_json_ld(series, episode)` sin actualizar la spec.
+
+### Siguiente
+
+- T3.8–T3.15: home cross-series (`index` con últimos 10 episodios), `sitemap_index`/`sitemap_series`, feeds RSS/Atom/podcast, y el resto de integraciones JSON-LD.

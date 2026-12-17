@@ -50,12 +50,12 @@
 ## Phase 3: Public SSR Handlers (Series, Episodes, Pages)
 
 ### 3.1 Series & Episode Detail
-- [ ] **T3.1** Implement `series_detail` handler (intro + paginated episodes)
-- [ ] **T3.2** Implement `episode_detail` handler (slug OR number resolution)
-- [ ] **T3.3** Create `templates/series.html.j2` (intro + episode list grouped by season)
-- [ ] **T3.4** Create `templates/episode.html.j2` (content + JSON-LD + comments + form)
-- [ ] **T3.5** Implement `page_detail` handler
-- [ ] **T3.7** Write integration tests for each handler (HTML snapshot + JSON-LD validation)
+- [x] **T3.1** Implement `series_detail` handler (intro + paginated episodes)
+- [x] **T3.2** Implement `episode_detail` handler (slug OR number resolution)
+- [x] **T3.3** Create `templates/series.html.j2` (intro + episode list grouped by season)
+- [x] **T3.4** Create `templates/episode.html.j2` (content + JSON-LD + comments + form)
+- [x] **T3.5** Implement `page_detail` handler
+- [x] **T3.7** Write integration tests for each handler (HTML snapshot + JSON-LD validation)
 
 ### 3.2 Home, Sitemap, Feeds
 - [ ] **T3.8** Update `index` handler (latest 10 cross-series episodes)

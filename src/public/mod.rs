@@ -6,3 +6,4 @@ pub mod redirects;
 pub mod seo;
 pub mod sitemap;
 pub mod templates;
+pub mod urls;

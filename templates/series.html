@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block content %}
+<section class="series-detail">
+  <header class="series-header">
+    <h1>{{ series.title }}</h1>
+    {% if series.description %}<p class="series-description">{{ series.description }}</p>{% endif %}
+  </header>
+
+  {% if series.intro_content_html %}
+  <div class="series-intro">
+    {{ series.intro_content_html | safe }}
+  </div>
+  {% endif %}
+
+  <section class="series-episodes">
+    <h2>Episodios</h2>
+    {% if seasons and seasons|length > 0 %}
+      {% for group in seasons %}
+      <section class="season-group">
+        <h3>Temporada {{ group.number }}</h3>
+        <ul class="episode-list">
+          {% for ep in group.episodes %}
+          <li class="episode-item">
+            <a class="episode-link" href="{{ ep.url }}">
+              <span class="episode-number">#{{ ep.number }}</span>
+              <span class="episode-title">{{ ep.title }}</span>
+            </a>
+            {% if ep.published_at %}<time class="episode-date" datetime="{{ ep.published_at }}">{{ ep.published_at }}</time>{% endif %}
+            {% if ep.summary %}<p class="episode-excerpt">{{ ep.summary }}</p>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+    {% elif episodes and episodes|length > 0 %}
+      <ul class="episode-list">
+        {% for ep in episodes %}
+        <li class="episode-item">
+          <a class="episode-link" href="{{ ep.url }}">
+            <span class="episode-number">#{{ ep.number }}</span>
+            <span class="episode-title">{{ ep.title }}</span>
+          </a>
+          {% if ep.published_at %}<time class="episode-date" datetime="{{ ep.published_at }}">{{ ep.published_at }}</time>{% endif %}
+          {% if ep.summary %}<p class="episode-excerpt">{{ ep.summary }}</p>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>No hay episodios publicados todavía.</p>
+    {% endif %}
+  </section>
+
+  {% if total_pages > 1 %}
+  <nav class="pagination" aria-label="Paginación">
+    {% if has_prev %}<a class="pagination-prev" href="{{ prev_url }}">Anterior</a>{% endif %}
+    <span class="pagination-current">Página {{ page }} de {{ total_pages }}</span>
+    {% if has_next %}<a class="pagination-next" href="{{ next_url }}">Siguiente</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

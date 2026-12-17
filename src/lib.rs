@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod import;
 pub mod integrations;
+pub mod json_ld;
 pub mod markdown;
 pub mod mcp;
 pub mod media;

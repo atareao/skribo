@@ -9,6 +9,7 @@ mod error;
 #[allow(dead_code)]
 mod import;
 mod integrations;
+mod json_ld;
 mod markdown;
 mod mcp;
 mod media;
