@@ -400,6 +400,31 @@ pub async fn publish(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
     get_by_id(pool, id).await
 }
 
+pub async fn publish_with_dt(
+    pool: &SqlitePool,
+    id: &str,
+    published_at: chrono::DateTime<chrono::Utc>,
+) -> AppResult<Episode> {
+    let published_str = published_at.format("%Y-%m-%d %H:%M:%S").to_string();
+    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let id_num: i64 = id
+        .parse()
+        .map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
+    let result = sqlx::query(
+        "UPDATE episodes SET status = ?, published_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(EpisodeStatus::Published.to_string().as_str())
+    .bind(&published_str)
+    .bind(&now)
+    .bind(id_num)
+    .execute(pool)
+    .await;
+    if let Err(e) = result {
+        return Err(map_db_error(e));
+    }
+    get_by_id(pool, id).await
+}
+
 /// Devuelve el proximo numero de episodio para una serie: SELECT MAX(number)+1 defaulting a 1.
 pub async fn next_number(pool: &SqlitePool, series_id: i64) -> AppResult<i32> {
     let result = sqlx::query_scalar::<_, i32>(

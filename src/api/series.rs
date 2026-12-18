@@ -18,6 +18,26 @@ fn default_season() -> i16 {
     1
 }
 
+/// Verifica si un slug está reservado (coincidencia exacta O prefijo sitemap/feed)
+fn is_reserved_slug(slug: &str) -> bool {
+    let slug_lower = slug.trim().to_lowercase();
+    // Coincidencias exactas conocidas
+    let exact_reserved: &[&str] = &[
+        "contacto", "search", "admin", "sitemap", "feed", "health", "inbox", "mcp",
+    ];
+    if exact_reserved.contains(&slug_lower.as_str()) {
+        return true;
+    }
+    // Prefijos prohibidos: sitemap* y feed*
+    let prefixes: &[&str] = &["sitemap", "feed"];
+    for prefix in prefixes {
+        if slug_lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct NewSeriesPayload {
     pub slug: String,
@@ -86,12 +106,8 @@ pub async fn create_series(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<NewSeriesPayload>,
 ) -> AppResult<impl IntoResponse> {
-    // Validar slug reservado
-    let reserved_slugs: &[&str] = &[
-        "contacto", "search", "admin", "sitemap", "feed", "health", "inbox", "mcp",
-    ];
-    let slug_lower = payload.slug.trim().to_lowercase();
-    if reserved_slugs.contains(&slug_lower.as_str()) {
+    // Validar slug reservado (coincidencia exacta o prefijo sitemap/feed)
+    if is_reserved_slug(&payload.slug) {
         return Err(AppError::Validation(format!(
             "el slug '{}' es reservado y no puede usarse",
             payload.slug
@@ -143,10 +159,7 @@ pub async fn update_series(
     Json(payload): Json<NewSeriesPayload>,
 ) -> AppResult<impl IntoResponse> {
     // Validar slug reservado
-    let reserved_slugs: &[&str] = &[
-        "contacto", "search", "admin", "sitemap", "feed", "health", "inbox", "mcp",
-    ];
-    if reserved_slugs.contains(&payload.slug.trim().to_lowercase().as_str()) {
+    if is_reserved_slug(&payload.slug) {
         return Err(AppError::Validation(format!(
             "el slug '{}' es reservado y no puede usarse",
             payload.slug

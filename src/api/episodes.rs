@@ -168,9 +168,23 @@ pub async fn create_episode(
 pub async fn publish_episode(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
-    Json(_payload): Json<serde_json::Value>,
+    Json(payload): Json<serde_json::Value>,
 ) -> AppResult<impl IntoResponse> {
-    let episode = episode_repo::publish(&state.db.write_pool, &id.to_string()).await?;
+    // Intentar extraer published_at opcional del body (formato RFC3339)
+    let provided_published_at = payload
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .and_then(|s| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .ok()
+        });
+
+    let episode = if let Some(dt) = provided_published_at {
+        episode_repo::publish_with_dt(&state.db.write_pool, &id.to_string(), dt).await?
+    } else {
+        episode_repo::publish(&state.db.write_pool, &id.to_string()).await?
+    };
     Ok(Json(episode))
 }
 

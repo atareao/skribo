@@ -258,6 +258,98 @@ async fn admin_api_series_reorder() {
     assert_eq!(res.status_code(), 200, "reorder series: {}", res.text());
 }
 
+/// Episodio: publish honra el published_at proporcionado en el body (RFC3339)
+#[tokio::test]
+async fn admin_api_episodes_publish_honors_published_at() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Crear serie primero
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-pha","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // Crear episodio en estado draft
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({
+            "title":"Draft ep",
+            "content_md":"hola",
+            "status":"draft"
+        }))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    // Publicar con published_at específico (RFC3339)
+    let res = server
+        .post(&format!("/api/admin/episodes/{ep_id}/publish"))
+        .json(&json!({"published_at":"2026-01-15T10:00:00Z"}))
+        .await;
+    assert_eq!(res.status_code(), 200, "publish: {}", res.text());
+    let published: serde_json::Value = res.json();
+    assert_eq!(published["status"], "published");
+    // El published_at proporcionado debe ser el que devolvemos, no "now"
+    assert_eq!(
+        published["published_at"].as_str(),
+        Some("2026-01-15T10:00:00Z"),
+        "published_at debe ser el valor proporcionado, no ahora"
+    );
+}
+
+/// Serie: slugs con prefijos reservados sitemap/feed rechazados (400)
+#[tokio::test]
+async fn admin_api_series_reserved_slug_prefix_rejected() {
+    let slugs_to_test: &[&str] = &[
+        "sitemap-podcast",
+        "feed2",
+        "sitemap",
+        "feed",
+        // estos deberían pasar (no prefijos)
+        "sitemap-extra",
+        "feed-old",
+    ];
+
+    for slug in slugs_to_test {
+        let (mut server, _dir, _db, settings) = create_test_server().await;
+        auth_cookie(&mut server, &settings);
+
+        let res = server
+            .post("/api/admin/series")
+            .json(&json!({ "slug": *slug, "title": "Test", "type": "post" }))
+            .await;
+        // Los prefijos sitemap y feed siempre deben dar 400
+        // Exactos ya los testa admin_api_series_reserved_slug_rejected
+        // Los prefijos nuevos los testa este test
+        if *slug == "sitemap" || *slug == "feed" {
+            // Exactos: ya probados por el test existente, esperamos 400
+            assert_eq!(
+                res.status_code().as_u16(),
+                400,
+                "slug reservado exacto '{}' debe dar 400, got {}: {}",
+                slug,
+                res.status_code(),
+                res.text()
+            );
+        } else {
+            // Prefijos: el nuevo comportamiento debe rechazarlos también
+            assert_eq!(
+                res.status_code().as_u16(),
+                400,
+                "slug con prefijo '{}' debe dar 400, got {}: {}",
+                slug,
+                res.status_code(),
+                res.text()
+            );
+        }
+    }
+}
+
 /// Serie: slugs reservados rechazados (400)
 #[tokio::test]
 async fn admin_api_series_reserved_slug_rejected() {
