@@ -29,14 +29,14 @@ Completar el refactor WordPress → Series/Episodios por el lado admin: API CRUD
 
 ## Tareas (SDD+TDD)
 
-- [ ] 0. Baseline: `git checkout development && git pull`; `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast` en verde (esperado 766/0).
-- [ ] 1. Crear rama `feature/admin-api-ui-series-episodes` desde `development` y push.
-- [ ] 2. Presentar al usuario las specs `admin_api` + `admin_ui` y obtener aprobación explícita antes de escribir código/tests (OpenSpec fase 1).
-- [ ] 3. RED: `tests/admin_api.rs` con escenarios de T7 (auth, CRUD de Series/Episodes/Pages/Comments/Redirects/Settings, reorder, publish, secretos enmascarados, slug reservado `contacto`) → deben fallar.
-- [ ] 4. GREEN T7.1–T7.6: endpoints de Series (CRUD + reorder), Episodes (CRUD + publish + reorder), Pages (CRUD), Comments (list, approve, spam, reply, delete), Redirects (CRUD con pattern) y Settings (GET/PUT, secretos enmascarados).
-- [ ] 5. GREEN T7.7–T7.8: suite completa en verde (`cargo test`), clippy `-D warnings` y fmt.
-- [ ] 6. Auditoría @rust-reviewer (correctitud, seguridad: secretos, auth, write_pool) → correcciones → re-ejecutar tests.
-- [ ] 7. T8.1–T8.3: cliente API + hooks React Query + rutas con Drawer/Sider responsive (@frontend-dev).
+- [x] 0. Baseline: `git checkout development && git pull`; `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast` en verde (esperado 766/0).
+- [x] 1. Crear rama `feature/admin-api-ui-series-episodes` desde `development` y push.
+- [x] 2. Presentar al usuario las specs `admin_api` + `admin_ui` y obtener aprobación explícita antes de escribir código/tests (OpenSpec fase 1).
+- [x] 3. RED: `tests/admin_api.rs` con escenarios de T7 (auth, CRUD de Series/Episodes/Pages/Comments/Redirects/Settings, reorder, publish, secretos enmascarados, slug reservado `contacto`) → deben fallar.
+- [x] 4. GREEN T7.1–T7.6: endpoints de Series (CRUD + reorder), Episodes (CRUD + publish + reorder), Pages (CRUD), Comments (list, approve, spam, reply, delete), Redirects (CRUD con pattern) y Settings (GET/PUT, secretos enmascarados).
+- [x] 5. GREEN T7.7–T7.8: suite completa en verde (`cargo test`), clippy `-D warnings` y fmt.
+- [x] 6. Auditoría @rust-reviewer (correctitud, seguridad: secretos, auth, write_pool) → correcciones → re-ejecutar tests.
+- [x] 7. T8.1–T8.3: cliente API + hooks React Query + rutas con Drawer/Sider responsive (@frontend-dev).
 - [ ] 8. T8.4–T8.18: páginas y componentes (SeriesList, SeriesDetail, EpisodesList, EpisodeEditor, PagesList, PageEditor, CommentsDashboard, RedirectsList, SettingsForm, SeriesTypeSelector, EpisodeMetaForm, MarkdownEditor, SeasonEpisodeTable, CommentThread, RedirectPatternBuilder).
 - [ ] 9. T8.19–T8.20: vitest de componentes clave; `npx tsc --noEmit` + `npm test` + `npm run build` en verde.
 - [ ] 10. Auditoría @react-reviewer (hooks, a11y, tipos, perf) → correcciones.
