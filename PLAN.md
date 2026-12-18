@@ -879,3 +879,37 @@ Estado: **verde y auditada**, lista para commit.
 
 **Deuda registrada**
 - Token `{year}` no implementado (no forma parte del conjunto definido); si se desea URL por fecha (`/blog/{year}/{slug}/`), es un cambio de feature aparte.
+
+## Phase 6 — Contact Page (T6.1–T6.6) — CERRADA (2026-12-18)
+
+Spec: `openspec/changes/series-episodes-refactor/specs/contact_page.md` (enmendada: sin HTMX, form nativo + 303, nota SSRF).
+Precedente: Fase 5 cerrada en `0930995`. Issue #85 · Plan `plans/PLAN-029-ARCHIVED.md` · Docs `docs/contact-page.md`.
+
+### Tareas (TDD)
+
+- [x] **T6.1** Handlers `contact_get`/`contact_post` (`src/public/contact.rs`).
+- [x] **T6.2** `templates/contact.html` (form POST nativo + honeypot oculto; sin HTMX).
+- [x] **T6.3** Rate-limiter: DashMap + purga TTL throttled (60 s), 5/hora por SHA256(IP).
+- [x] **T6.4** Webhook (reqwest) + SMTP (lettre) tras trait `ContactSender` (mockeable vía `contact_sender_override`).
+- [x] **T6.5** `tests/contact_handler.rs`: 11 tests (8 escenarios BDD + validador SSRF + purga); regresión de shadowing en `tests/public_series_episode.rs`.
+- [x] **T6.6** RED → GREEN → REFACTOR.
+
+### Audit (rust-reviewer) y correcciones
+
+- SSRF `contact_webhook_url`: validador en alta de settings + runtime; solo HTTPS; rechaza `localhost` e IPs loopback/privadas/link-local/no especificadas (v4+v6, ULA `fc00::/7`). Nota en spec.
+- Deadlock DashMap en `try_acquire` (purge global con el lock del shard tomado): purge movido fuera del lock — colgaba el primer POST de cada IP.
+- IPv6 entre corchetes en `host_str()` (`[::1]`): normalización antes de parsear (ambos validadores).
+- `client_ip_hash` fuera del contexto del template; rate-limiter de init eager; `smtp_user` sin validator de email; `autocomplete="nope"` en honeypot; `smtp_pass` secreto (has_value/masked); funciones muertas anidadas en `src/web.rs` eliminadas.
+
+### Verificación (medida sobre el árbol final)
+
+- `cargo fmt --check` limpio.
+- `cargo clippy --all-targets -- -D warnings` limpio.
+- `cargo test --no-fail-fast`: 42 targets, **766 passed / 0 failed / 6 ignored** (baseline 754 + 12 nuevos).
+- Audit inicial BLOQUEADO (1 crítico SSRF + 2 mayores); correcciones aplicadas y verificadas con gate completo por el director (suite + clippy + 11/11 tests de contacto).
+
+### Deuda registrada
+
+- Sombra de slug: una page con slug `contacto` queda tapada por el handler (deuda: rechazar ese slug en la admin API).
+- Rate-limit bajo `TRUST_PROXY` con fallback «0.0.0.0» si el proxy no es confiable (deuda Fase 5).
+- Sin persistencia de mensajes de contacto (una bandeja sería fase nueva).

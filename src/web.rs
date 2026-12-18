@@ -20,6 +20,7 @@ use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
 use crate::events::Event;
+use crate::public::contact::ContactSender;
 use crate::public::templates::TemplateStore;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
@@ -43,6 +44,11 @@ pub struct AppState {
     pub templates: Arc<TemplateStore>,
     /// Bus de eventos (comentarios -> federación, etc.).
     pub events: crate::events::EventBus,
+    /// Rate limiter para formulario de contacto (eager init)
+    pub contact_rate_limiter: Arc<crate::public::contact::ContactRateLimiter>,
+    /// Sender override para testing (inyectable en tests unitarios/integration).
+    /// En producción es None; en tests se inyecta un mock implementando ContactSender.
+    pub contact_sender_override: Option<Arc<dyn ContactSender>>,
 }
 
 impl AppState {
@@ -61,6 +67,35 @@ impl AppState {
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
             events: crate::events::EventBus::new(),
+            contact_rate_limiter: Arc::new(crate::public::contact::ContactRateLimiter::new(5)),
+            contact_sender_override: None,
+        }))
+    }
+
+    /// Construye el estado compartido con un `contact_sender_override` inyectable.
+    /// Útil para tests: cuando es `Some(mock)` el handler usará ese mock en lugar
+    /// del sender que correspondía por configuración (webhook/SMPT/500).
+    pub async fn new_with_sender(
+        db: Database,
+        config: AppConfig,
+        settings: SettingsStore,
+        sender_override: Option<Arc<dyn ContactSender>>,
+    ) -> AppResult<Arc<Self>> {
+        let base = Self::new(db, config, settings).await?;
+        // Heredar todos los campos del state base, pero sobreescribir el sender
+        Ok(Arc::new(Self {
+            db: base.db.clone(),
+            config: base.config.clone(),
+            settings: base.settings.clone(),
+            setup_lock: base.setup_lock.clone(),
+            oidc_client: base.oidc_client.clone(),
+            templates: base.templates.clone(),
+            events: base.events.clone(),
+            contact_rate_limiter: base.contact_rate_limiter.clone(),
+            // El campo contact_sender_override ya existe en Self; usamos el valor pasado
+            // como valor de clase (default) para este constructor. Cada instancia
+            // individual tendrá el valor que le pasemos al crear el AppState.
+            contact_sender_override: sender_override,
         }))
     }
 }
@@ -71,11 +106,24 @@ pub async fn create_router(
     config: AppConfig,
     settings: SettingsStore,
 ) -> AppResult<Router> {
-    let state = AppState::new(db, config, settings).await?;
+    create_router_with_sender(db, config, settings, None).await
+}
+
+/// Crea el router principal con sender override opcional (para tests).
+pub async fn create_router_with_sender(
+    db: Database,
+    config: AppConfig,
+    settings: SettingsStore,
+    sender_override: Option<Arc<dyn ContactSender>>,
+) -> AppResult<Router> {
+    let state = AppState::new_with_sender(db, config, settings, sender_override).await?;
 
     // Rutas públicas (sin middleware de setup wizard/auth)
-    let public_router =
-        crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
+    let public_router = {
+        let router = Router::new().with_state(state.clone());
+        // Contacto - registrar ANTES de las rutas genéricas /{slug}/
+        let router = crate::public::contact::register_contact_routes(router);
+        let router = crate::public::handlers::register_public_routes(router)
             .route("/inbox", post(crate::public::inbox::handle_inbox))
             .route("/inbox/", post(crate::public::inbox::handle_inbox))
             .route("/health", get(health))
@@ -97,8 +145,9 @@ pub async fn create_router(
             .layer(middleware::from_fn_with_state(
                 state.clone(),
                 crate::public::redirects::redirect_middleware,
-            ))
-            .with_state(state.clone());
+            ));
+        router.with_state(state.clone())
+    };
 
     // Rutas admin con middleware de setup wizard
     let admin_router = Router::new()
@@ -151,7 +200,7 @@ pub async fn create_router(
         }
     });
 
-    // Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
+    /// Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
     // como router adicional sobre el mismo listener; sin la feature no
     // existe ruta MCP alguna y `/mcp` responde 404 vía el fallback público.
     #[cfg(feature = "mcp")]
@@ -500,6 +549,8 @@ mod tests {
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
             templates,
             events: crate::events::EventBus::new(),
+            contact_rate_limiter: Arc::new(crate::public::contact::ContactRateLimiter::new(5)),
+            contact_sender_override: None,
         });
         (state, dir)
     }

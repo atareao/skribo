@@ -1,5 +1,6 @@
 //! Render público SSR (MiniJinja) + SEO/structured-data.
 
+pub mod contact;
 pub mod db;
 pub mod handlers;
 pub mod inbox;

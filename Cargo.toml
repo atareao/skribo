@@ -74,6 +74,10 @@ quick-xml = "0.36"
 # proyecto MIT/Apache-2.0) y `fast_html2md` (0.0.x, API menos estable).
 # La más mantenida/descargada (15M+ descargas, releases vigentes 2026).
 htmd = "0.7"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "smtp-transport"] }
+validator = { version = "0.21", features = ["derive"] }
+async-trait = "0.1.92"
+hex = "0.4.3"
 
 [dev-dependencies]
 bytes = "1"

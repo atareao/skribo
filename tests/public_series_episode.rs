@@ -403,11 +403,40 @@ async fn episode_detail_404_when_series_unknown() {
 // ── page_detail (/<page_slug>/) ─────────────────────────────────────────────
 
 #[tokio::test]
-async fn page_detail_contacto_returns_200() {
+async fn page_detail_pagina_contacto_prueba_returns_200() {
     let (server, _dir, db) = create_test_server().await;
     sqlx::query(
         "INSERT INTO pages (slug, title, content_md, content_html, status, template) \
-         VALUES ('contacto', 'Contacto', '# Formulario de contacto', '<p>Formulario de contacto</p>', 'published', 'page.html.j2')",
+         VALUES ('pagina-contacto-prueba', 'Página de Contacto Prueba', '# Formulario de contacto', '<p>Formulario de contacto</p>', 'published', 'page.html.j2')",
+    )
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    let res = server.get("/pagina-contacto-prueba/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("Página de Contacto Prueba"),
+        "page title must appear: {body}"
+    );
+    assert!(
+        body.contains("Formulario de contacto"),
+        "page content must appear: {body}"
+    );
+}
+
+/// Regresión: aunque exista una page con slug "contacto" en la BD,
+/// GET /contacto/ devuelve el handler de contacto (200 + form),
+/// NO la page. El handler explícito tiene precedencia sobre la ruta
+/// genérica /{slug}/ que resuelve pages.
+#[tokio::test]
+async fn contact_handler_shadows_page_with_slug_contacto() {
+    let (server, _dir, db) = create_test_server().await;
+    // Insertar una page con slug "contacto"
+    sqlx::query(
+        "INSERT INTO pages (slug, title, content_md, content_html, status, template) \
+         VALUES ('contacto', 'Contacto Page', '# Page Content', '<p>Page Content</p>', 'published', 'page.html.j2')",
     )
     .execute(&db.write_pool)
     .await
@@ -416,10 +445,22 @@ async fn page_detail_contacto_returns_200() {
     let res = server.get("/contacto/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
-    assert!(body.contains("Contacto"), "page title must appear: {body}");
+    // Debe mostrar el formulario de contacto, no el contenido de la page
     assert!(
-        body.contains("Formulario de contacto"),
-        "page content must appear: {body}"
+        body.contains(r#"name="name""#),
+        "debe renderizar form de contacto: {body}"
+    );
+    assert!(
+        body.contains(r#"name="email""#),
+        "debe renderizar form de contacto: {body}"
+    );
+    assert!(
+        body.contains(r#"name="website""#),
+        "debe incluir honeypot: {body}"
+    );
+    assert!(
+        !body.contains("Page Content"),
+        "NO debe renderizar contenido de la page: {body}"
     );
 }
 

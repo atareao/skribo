@@ -94,12 +94,12 @@ Notas de implementación (2026-12-17):
 
 ## Phase 6: Contact Page
 
-- [ ] **T6.1** Implement `contact_get` + `contact_post` handlers
-- [ ] **T6.2** Create `templates/contact.html.j2` (HTMX form + honeypot)
-- [ ] **T6.3** Implement rate-limiter (DashMap + TTL)
-- [ ] **T6.4** Implement webhook sender + SMTP sender (lettre)
-- [ ] **T6.5** Write `tests/contact_handler.rs` (honeypot, rate-limit, webhook, SMTP, validation)
-- [ ] **T6.6** Run tests → RED → GREEN
+- [x] **T6.1** Implement `contact_get` + `contact_post` handlers
+- [x] **T6.2** Create `templates/contact.html.j2` (HTMX form + honeypot)
+- [x] **T6.3** Implement rate-limiter (DashMap + TTL)
+- [x] **T6.4** Implement webhook sender + SMTP sender (lettre)
+- [x] **T6.5** Write `tests/contact_handler.rs` (honeypot, rate-limit, webhook, SMTP, validation)
+- [x] **T6.6** Run tests → RED → GREEN
 
 ## Phase 7: Admin API
 
