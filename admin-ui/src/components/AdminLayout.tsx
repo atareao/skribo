@@ -27,6 +27,8 @@ import {
   SunOutlined,
   SwapOutlined,
   UserOutlined,
+  CommentOutlined,
+  ProfileOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -48,7 +50,10 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
   { key: '/admin/posts', label: 'Posts', icon: <FileTextOutlined /> },
+  { key: '/admin/series', label: 'Series', icon: <ProfileOutlined /> },
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
+  { key: '/admin/pages', label: 'Páginas', icon: <FileTextOutlined /> },
+  { key: '/admin/comments', label: 'Comentarios', icon: <CommentOutlined /> },
   { key: '/admin/redirects', label: 'Redirecciones', icon: <SwapOutlined /> },
   { key: '/admin/templates', label: 'Plantillas', icon: <LayoutOutlined /> },
   { key: '/admin/css-themes', label: 'Temas CSS', icon: <BgColorsOutlined /> },

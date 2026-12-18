@@ -34,6 +34,41 @@ export const routes: RouteObject[] = [
       { path: 'posts', element: <Posts /> },
       { path: 'posts/new', element: <PostNew /> },
       { path: 'posts/:id', element: <PostEdit /> },
+      {
+        path: 'series',
+        lazy: async () => {
+          const mod = await import('./pages/SeriesList.tsx');
+          return { Component: mod.SeriesList };
+        },
+      },
+      {
+        path: 'series/:id',
+        lazy: async () => {
+          const mod = await import('./pages/SeriesDetail.tsx');
+          return { Component: mod.SeriesDetail };
+        },
+      },
+      {
+        path: 'episodes',
+        lazy: async () => {
+          const mod = await import('./pages/EpisodesList.tsx');
+          return { Component: mod.EpisodesList };
+        },
+      },
+      {
+        path: 'pages',
+        lazy: async () => {
+          const mod = await import('./pages/PagesList.tsx');
+          return { Component: mod.PagesList };
+        },
+      },
+      {
+        path: 'comments',
+        lazy: async () => {
+          const mod = await import('./pages/CommentsDashboard.tsx');
+          return { Component: mod.CommentsDashboard };
+        },
+      },
       { path: 'settings', element: <Settings /> },
       { path: 'media', element: <Media /> },
       {
