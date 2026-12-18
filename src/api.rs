@@ -5,7 +5,7 @@ use axum::{
     extract::{rejection::JsonRejection, State},
     http::{header, StatusCode},
     response::{IntoResponse, Json, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use crate::error::AppResult;
 use crate::web::AppState;
 
 pub mod auth;
+pub mod comments;
 pub mod media;
 pub mod posts;
 pub mod redirects;
@@ -411,6 +412,72 @@ fn all_settings_meta() -> Vec<SettingMeta> {
         }
     };
 
+    // Validador para string no vacío (sin validación de email).
+    let validate_non_empty = |v: &str| -> Result<(), String> {
+        if v.trim().is_empty() {
+            Err("el valor no puede estar vacío".to_string())
+        } else {
+            Ok(())
+        }
+    };
+
+    /// Validador estricto para contact_webhook_url: solo HTTPS, host público.
+    /// Rechaza: http://, file://, localhost, 127.0.0.1, ::1, 10.x, 172.16-31.x, 192.168.x, 169.254.x, 0.0.0.0.
+    fn validate_webhook_url(v: &str) -> Result<(), String> {
+        let url = Url::parse(v).map_err(|_| format!("'{}' no es una URL válida", v))?;
+
+        // Solo esquema HTTPS
+        if url.scheme() != "https" {
+            return Err("contact_webhook_url debe usar esquema HTTPS".to_string());
+        }
+
+        // Validar host
+        if let Some(raw_host) = url.host_str() {
+            // host_str() puede devolver IPv6 entre corchetes ("[::1]"): normalizar.
+            let host = raw_host.trim_start_matches('[').trim_end_matches(']');
+            // Si es IP literal, rechazar privadas/loopback/link-local
+            if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+                match ip {
+                    std::net::IpAddr::V4(ipv4) => {
+                        if ipv4.is_loopback()
+                            || ipv4.is_private()
+                            || ipv4.is_link_local()
+                            || ipv4.is_unspecified()
+                            || ipv4.is_broadcast()
+                        {
+                            return Err(
+                                "contact_webhook_url: host IP no puede ser loopback, privada, link-local o no especificada"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    std::net::IpAddr::V6(ipv6) => {
+                        let o = ipv6.octets();
+                        // fe80::/10 link-local y fc00::/7 ULA
+                        let is_link_local_v6 = o[0] == 0xfe && o[1] & 0xc0 == 0x80;
+                        let is_ula_v6 = o[0] & 0xfe == 0xfc;
+                        if ipv6.is_loopback()
+                            || is_link_local_v6
+                            || is_ula_v6
+                            || ipv6.is_unspecified()
+                        {
+                            return Err(
+                                "contact_webhook_url: host IP no puede ser loopback, link-local o no especificada"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            } else if host.eq_ignore_ascii_case("localhost") {
+                return Err("contact_webhook_url: host no puede ser localhost".to_string());
+            }
+        } else {
+            return Err("contact_webhook_url: host requerido".to_string());
+        }
+
+        Ok(())
+    }
+
     vec![
         // General
         SettingMeta {
@@ -717,6 +784,49 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             is_secret: false,
             validator: None,
         },
+        // Contacto
+        SettingMeta {
+            key: "contact_webhook_url",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_webhook_url),
+        },
+        SettingMeta {
+            key: "contact_email_to",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_email),
+        },
+        SettingMeta {
+            key: "smtp_host",
+            category: "contact",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "smtp_port",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_positive_u32),
+        },
+        SettingMeta {
+            key: "smtp_user",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_non_empty),
+        },
+        SettingMeta {
+            key: "smtp_pass",
+            category: "contact",
+            is_secret: true,
+            validator: None,
+        },
+        SettingMeta {
+            key: "smtp_from",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_email),
+        },
     ]
 }
 
@@ -843,6 +953,19 @@ fn extract_config_value(
         "mail.api_key" => config.mail.api_key.clone(),
         "mail.from_email" => config.mail.from_email.clone(),
         "mail.from_name" => config.mail.from_name.clone(),
+
+        // Contacto
+        "contact_webhook_url" => config.contact.webhook_url.clone().unwrap_or_default(),
+        "contact_email_to" => config.contact.email_to.clone().unwrap_or_default(),
+        "smtp_host" => config.contact.smtp_host.clone().unwrap_or_default(),
+        "smtp_port" => config
+            .contact
+            .smtp_port
+            .map(|p| p.to_string())
+            .unwrap_or_default(),
+        "smtp_user" => config.contact.smtp_user.clone().unwrap_or_default(),
+        "smtp_pass" => config.contact.smtp_pass.clone().unwrap_or_default(),
+        "smtp_from" => config.contact.smtp_from.clone().unwrap_or_default(),
 
         _ => String::new(),
     };
@@ -992,6 +1115,7 @@ fn resolve_secret(
         "mastodon.access_token" => config.mastodon.access_token.clone(),
         "opengist.api_token" => config.opengist.api_token.clone(),
         "mail.api_key" => config.mail.api_key.clone(),
+        "smtp_pass" => config.contact.smtp_pass.clone().unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -1586,6 +1710,26 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             get(crate::api::media::get_media)
                 .patch(crate::api::media::update_media)
                 .delete(crate::api::media::delete_media),
+        )
+        .route(
+            "/comments",
+            get(crate::api::comments::list_comments_handler),
+        )
+        .route(
+            "/comments/{id}/approve",
+            put(crate::api::comments::approve_comment_handler),
+        )
+        .route(
+            "/comments/{id}/spam",
+            put(crate::api::comments::spam_comment_handler),
+        )
+        .route(
+            "/comments/{id}/reply",
+            post(crate::api::comments::reply_comment_handler),
+        )
+        .route(
+            "/comments/{id}",
+            delete(crate::api::comments::delete_comment_handler),
         )
         .route(
             "/css",

@@ -6,13 +6,16 @@ mod content;
 mod css;
 mod db;
 mod error;
+mod events;
 #[allow(dead_code)]
 mod import;
 mod integrations;
+mod json_ld;
 mod markdown;
 mod mcp;
 mod media;
 mod migrate;
+mod models;
 mod notifications;
 mod public;
 mod web;
@@ -185,9 +188,12 @@ async fn run_other(command: Commands, config: AppConfig) -> Result<()> {
                 tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await?;
             let router = create_router(db, config, settings).await?;
             tracing::info!("Servidor escuchando en http://{}", listener.local_addr()?);
-            axum::serve(listener, router)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
         }
         Commands::Reindex => {
             let db = Database::new(&config.database_path).await?;

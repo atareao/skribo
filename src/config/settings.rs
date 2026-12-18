@@ -48,6 +48,8 @@ pub struct RuntimeConfig {
     pub mail: MailSettings,
     /// Configuración de medios (subidas)
     pub media: MediaSettings,
+    /// Configuración de página de contacto
+    pub contact: ContactSettings,
 }
 
 // Debug manual para NO filtrar secretos en logs/traces
@@ -242,6 +244,32 @@ impl std::fmt::Debug for MediaSettings {
             .field("max_size_mb", &self.max_size_mb)
             .field("allowed_mime_types", &self.allowed_mime_types)
             .field("thumbnail_widths", &self.thumbnail_widths)
+            .finish()
+    }
+}
+
+/// Configuración de página de contacto
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct ContactSettings {
+    pub webhook_url: Option<String>,
+    pub email_to: Option<String>,
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
+    pub smtp_user: Option<String>,
+    pub smtp_pass: Option<String>, // Secret, never logged
+    pub smtp_from: Option<String>,
+}
+
+impl std::fmt::Debug for ContactSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContactSettings")
+            .field("webhook_url", &self.webhook_url)
+            .field("email_to", &self.email_to)
+            .field("smtp_host", &self.smtp_host)
+            .field("smtp_port", &self.smtp_port)
+            .field("smtp_user", &self.smtp_user)
+            .field("smtp_pass", &"<REDACTED>")
+            .field("smtp_from", &self.smtp_from)
             .finish()
     }
 }
@@ -879,6 +907,15 @@ impl SettingsStore {
             get_raw("mail.from_email").unwrap_or_else(|| MailSettings::default().from_email);
         config.mail.from_name =
             get_raw("mail.from_name").unwrap_or_else(|| MailSettings::default().from_name);
+
+        // Contacto
+        config.contact.webhook_url = get_raw("contact_webhook_url");
+        config.contact.email_to = get_raw("contact_email_to");
+        config.contact.smtp_host = get_raw("smtp_host");
+        config.contact.smtp_port = get_raw("smtp_port").and_then(|s| s.parse::<u16>().ok());
+        config.contact.smtp_user = get_raw("smtp_user");
+        config.contact.smtp_pass = get_raw("smtp_pass");
+        config.contact.smtp_from = get_raw("smtp_from");
     }
 }
 

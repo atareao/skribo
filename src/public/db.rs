@@ -42,6 +42,7 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct PublicListQuery {
     pub post_type: Option<String>,
     pub limit: i64,
@@ -79,6 +80,7 @@ pub struct SoftwareProfileRow {
     pub architecture: String,
 }
 
+#[allow(dead_code)]
 pub async fn list_published_public(
     pool: &SqlitePool,
     q: &PublicListQuery,

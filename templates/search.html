@@ -2,18 +2,28 @@
 {% block content %}
 <h1>Buscar</h1>
 <form method="get" action="/search/">
-<input type="search" name="q" value="{{ query }}">
-<button type="submit">Buscar</button>
+  <input type="search" name="q" value="{{ query }}" placeholder="Buscar…" aria-label="Buscar">
+  <button type="submit">Buscar</button>
 </form>
 {% if query %}
-{% if results %}
-<ul class="post-list">
-{% for result in results %}
-<li><a href="{{ result.url }}">{{ result.title }}</a></li>
-{% endfor %}
-</ul>
-{% else %}
-<p>Sin resultados para «{{ query }}».</p>
-{% endif %}
+  {% if results %}
+  <p>{{ total }} resultado{% if total != 1 %}s{% endif %} para «{{ query }}»</p>
+  <ul class="post-list search-results">
+    {% for result in results %}
+    <li class="search-result">
+      <a href="{{ result.url }}">{{ result.title }}</a>
+      {% if result.series_title %}<small class="search-result-series">{{ result.series_title }}</small>{% endif %}
+      {% if result.snippet %}<p class="search-result-snippet">{{ result.snippet | safe }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <nav class="pagination" aria-label="Paginación">
+    {% if has_prev %}<a href="{{ prev_url | safe }}" rel="prev">Anterior</a>{% endif %}
+    <span class="pagination-current">Página {{ page }}{% if total_pages %} de {{ total_pages }}{% endif %}</span>
+    {% if has_next %}<a href="{{ next_url | safe }}" rel="next">Siguiente</a>{% endif %}
+  </nav>
+  {% else %}
+  <p>Sin resultados para «{{ query }}».</p>
+  {% endif %}
 {% endif %}
 {% endblock %}

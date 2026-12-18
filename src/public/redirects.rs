@@ -28,7 +28,14 @@ pub fn is_exempt_with_mcp(path: &str, mcp_path: Option<&str>) -> bool {
     // Endpoints operativos/estáticos bien conocidos sin barra final.
     // `/mcp` es el endpoint operativo MCP por defecto: sin la feature `mcp`
     // debe responder 404 vía el fallback público, no un 301 a `/mcp/`.
-    if path == "/health" || path == "/mcp" {
+    // `/health` y `/health/` están exentos de normalización de barra final.
+    // `/inbox` es el endpoint ActivityPub (POST) y no debe redirigirse.
+    if path == "/health"
+        || path == "/health/"
+        || path == "/mcp"
+        || path == "/inbox"
+        || path == "/inbox/"
+    {
         return true;
     }
     // Exención dinámica del path MCP configurado (p. ej. `/mcp-alt`).
@@ -179,6 +186,96 @@ fn percent_decode_repeated(input: &[u8]) -> Vec<u8> {
     cur
 }
 
+/// Middleware de redirects (Fase 4).
+/// Prioridad: redirect series-specific → redirect global → normalización de barra final.
+/// Exime /api, /admin, /mcp (configurable), /health y ficheros con extensión.
+/// Si la resolución de patrón no produce destino (ej. episodio inexistente), continúa al siguiente handler.
+pub async fn redirect_middleware(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_string();
+    let mcp_path = state.settings.get().mcp.http_path.clone();
+
+    // Exenciones: no aplicar redirects ni normalización aquí para rutas exentas.
+    if is_exempt_with_mcp(&path, Some(&mcp_path)) {
+        return next.run(request).await;
+    }
+
+    // 1+2. Resolver redirects con prioridad series-specific → global (DB-aware, soporta patrones).
+    let entries = match crate::content::redirect_repo::list(&state.db.read_pool, None).await {
+        Ok(e) => e,
+        Err(_) => {
+            // En caso de error de DB, no bloquear la request; continuar.
+            return next.run(request).await;
+        }
+    };
+
+    match crate::content::redirect_repo::resolve_redirect_with_db(
+        &state.db.read_pool,
+        &entries,
+        &path,
+    )
+    .await
+    {
+        Ok(Some(resolved)) => {
+            if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
+            {
+                let status = status_from_code(resolved.status_code);
+                return Response::builder()
+                    .status(status)
+                    .header(axum::http::header::LOCATION, resolved.to_path)
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| status.into_response());
+            }
+            // Destino inseguro o self-loop: caer a 404 vía siguiente handler.
+        }
+        Ok(None) => {
+            // Sin redirect: continuar (trailing slash / handler / 404).
+        }
+        Err(_) => {
+            // Error de resolución: continuar sin bloquear.
+        }
+    }
+
+    // 3. Normalización de barra final (301) antes del 404 / siguiente handler.
+    if let Some(normalized) = normalize_trailing_slash_with_mcp(&path, Some(&mcp_path)) {
+        // Antes de normalizar, reintentar resolución con la forma normalizada (tolerancia).
+        // Esto preserva redirects guardados con/sin slash.
+        let normalized_lookup = crate::content::redirect_repo::resolve_redirect_with_db(
+            &state.db.read_pool,
+            &entries,
+            &normalized,
+        )
+        .await
+        .unwrap_or_default();
+        if let Some(resolved) = normalized_lookup {
+            if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
+            {
+                let status = status_from_code(resolved.status_code);
+                return Response::builder()
+                    .status(status)
+                    .header(axum::http::header::LOCATION, resolved.to_path)
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| status.into_response());
+            }
+        }
+
+        let location = match request.uri().query() {
+            Some(q) if !q.is_empty() => format!("{normalized}?{q}"),
+            _ => normalized,
+        };
+        return Response::builder()
+            .status(StatusCode::MOVED_PERMANENTLY)
+            .header(axum::http::header::LOCATION, location)
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::MOVED_PERMANENTLY.into_response());
+    }
+
+    next.run(request).await
+}
+
 /// Destino válido para redirect: solo path relativo del mismo sitio.
 /// Reglas: debe empezar por `/` y NO por `//` (rechaza protocol-relative y externos).
 /// Además rechaza CR/LF y separadores (`/`, `\`), literales o percent-encoded
@@ -243,6 +340,23 @@ pub fn is_self_loop(from_path: &str, to_path: &str) -> bool {
     normalize_for_compare(from_path).to_lowercase() == normalize_for_compare(to_path).to_lowercase()
 }
 
+/// Extrae el slug de una ruta `/<slug>.xml` (un solo segmento). Devuelve `None`
+/// si no encaja el patrón.
+fn series_feed_slug(path: &str) -> Option<&str> {
+    if !path.starts_with('/') || !path.ends_with(".xml") {
+        return None;
+    }
+    let rest = &path[1..]; // sin '/' inicial
+    if rest.contains('/') {
+        return None;
+    }
+    let slug = rest.strip_suffix(".xml")?;
+    if slug.is_empty() {
+        return None;
+    }
+    Some(slug)
+}
+
 /// Fallback del router público: consulta `redirects` y si no hay, 404 renderizada.
 pub async fn public_fallback(
     State(state): State<Arc<AppState>>,
@@ -258,18 +372,34 @@ pub async fn public_fallback(
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     }
 
-    if let Some(row) = lookup_redirect(&state.db.read_pool, &path).await {
-        // Seguridad: solo destinos relativos del mismo sitio, sin self-loop.
-        // Destino inválido => tratar como no encontrado (404).
-        if is_safe_redirect_target(&row.to_path) && !is_self_loop(&path, &row.to_path) {
-            let status = status_from_code(row.status_code);
-            return Response::builder()
-                .status(status)
-                .header(axum::http::header::LOCATION, row.to_path)
-                .body(Body::empty())
-                .unwrap_or_else(|_| status.into_response());
+    // Feed de podcast por serie: /<slug>.xml (rutas literales como /feed.xml
+    // se resuelven antes por el router y no llegan aquí).
+    if let Some(slug) = series_feed_slug(&path) {
+        if let Some(resp) = super::sitemap::series_podcast_feed(&state, slug).await {
+            return resp;
         }
-        // caída controlada a 404
+        // Si no existe/no es podcast publicado, cae a redirects/404.
+    }
+
+    // Última defensa: consultar redirects (DB-aware, soporta patrones) antes del 404.
+    if let Ok(entries) = crate::content::redirect_repo::list(&state.db.read_pool, None).await {
+        if let Ok(Some(resolved)) = crate::content::redirect_repo::resolve_redirect_with_db(
+            &state.db.read_pool,
+            &entries,
+            &path,
+        )
+        .await
+        {
+            if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
+            {
+                let status = status_from_code(resolved.status_code);
+                return Response::builder()
+                    .status(status)
+                    .header(axum::http::header::LOCATION, resolved.to_path)
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| status.into_response());
+            }
+        }
     }
 
     render_public_404(&state, &path).await

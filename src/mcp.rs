@@ -602,7 +602,6 @@ mod enabled {
                 setup_lock: Arc::new(tokio::sync::Mutex::new(())),
                 oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
                 templates,
-                sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
             });
             (state, dir)
         }

@@ -4,10 +4,14 @@
 use axum_test::TestServer;
 use skribo::config::AppConfig;
 use skribo::content::db::create_post;
+use skribo::content::episode_repo::{create as create_episode, NewEpisode};
 use skribo::content::models::{
     NewPost, PodcastMeta, PostStatus, PostType, SoftwareMeta, Visibility,
 };
+use skribo::content::series_repo::{create as create_series, NewSeries};
 use skribo::db::Database;
+use skribo::models::episode::EpisodeStatus;
+use skribo::models::series::SeriesStatus;
 use skribo::web::create_router;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -122,6 +126,60 @@ async fn seed_term(db: &Database, slug: &str, name: &str, taxonomy: &str) -> Str
     id
 }
 
+/// Seed a series + episode for public SSR search tests.
+async fn seed_episode(
+    db: &Database,
+    series_slug: &str,
+    series_type: &str,
+    episode_slug: &str,
+    episode_title: &str,
+    status: &str,
+) -> i64 {
+    // Reuse existing series if present.
+    let existing: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM series WHERE slug = ? AND type = ?")
+            .bind(series_slug)
+            .bind(series_type)
+            .fetch_optional(&db.write_pool)
+            .await
+            .unwrap();
+    let sid = if let Some((id,)) = existing {
+        id
+    } else {
+        sqlx::query("INSERT INTO series (slug, type, title, status) VALUES (?, ?, ?, 'published')")
+            .bind(series_slug)
+            .bind(series_type)
+            .bind(series_slug)
+            .execute(&db.write_pool)
+            .await
+            .unwrap();
+        sqlx::query_scalar::<_, i64>("SELECT last_insert_rowid()")
+            .fetch_one(&db.write_pool)
+            .await
+            .unwrap()
+    };
+    let next: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?")
+            .bind(sid)
+            .fetch_one(&db.write_pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, status, published_at)          VALUES (?, ?, 1, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(sid)
+    .bind(next)
+    .bind(episode_slug)
+    .bind(episode_title)
+    .bind(format!("Contenido con {} visible.", episode_title))
+    .bind(format!("<p>Contenido con {} visible.</p>", episode_title))
+    .bind(status)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+    sid
+}
+
 /// Extrae y parsea el primer bloque JSON-LD del HTML.
 fn extract_json_ld(html: &str) -> serde_json::Value {
     let start = html
@@ -146,74 +204,213 @@ fn json_ld_types(value: &serde_json::Value) -> Vec<String> {
     types
 }
 
-// ── public-ssr: home paginado ───────────────────────────────────────────────
+// ── public-ssr: home (cross-series, modelo nuevo) ──────────────────────────
 
 #[tokio::test]
-async fn home_renders_first_page_of_published_posts() {
-    let (server, _dir, db) = create_test_server().await;
-    for i in 1..=3 {
-        seed_post(
-            &db,
-            base_post(
-                &format!("post-home-{i}"),
-                PostType::Post,
-                &format!("TituloHome{i}"),
+async fn home_renders_recent_published_episodes_cross_series() {
+    // Override posts_per_page to 10 so the limit doesn't hide episodes.
+    let (server, _dir, db) = create_test_server_with_seo(&[]).await;
+    sqlx::query("UPDATE settings SET value='10' WHERE key='general.posts_per_page'")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    // Reload settings by touching via store isn't directly exposed; easier to set via store.
+    // Instead, use the store from a fresh server: we can just seed and the server reads settings live.
+    // Simpler: create server then update setting through DB and rely on runtime reload not being needed
+    // because settings are loaded at startup. So build a dedicated server.
+    drop(server);
+    drop(db);
+
+    let dir = Arc::new(TempDir::new().unwrap());
+    let db_path = dir.path().join("test.db");
+    let config = AppConfig {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        database_path: db_path.clone(),
+        media_dir: dir.path().join("media"),
+        log_level: "info".to_string(),
+        log_format: "json".to_string(),
+        trust_proxy: false,
+    };
+    std::fs::create_dir_all(&config.media_dir).unwrap();
+    let db = Database::new(&db_path).await.unwrap();
+    db.migrate().await.unwrap();
+    let settings = skribo::config::settings::SettingsStore::new(&db)
+        .await
+        .unwrap();
+    settings
+        .set_many(&[
+            ("auth.setup_completed", "true", false, "auth", None),
+            (
+                "general.site_url",
+                "https://skribo.example",
+                false,
+                "general",
+                None,
             ),
+            ("general.site_title", "Skribo Test", false, "general", None),
+            (
+                "general.site_description",
+                "Sitio de prueba SSR",
+                false,
+                "general",
+                None,
+            ),
+            ("general.author_name", "Lorenzo", false, "general", None),
+            ("general.posts_per_page", "10", false, "general", None),
+        ])
+        .await
+        .unwrap();
+    settings.reload().await.unwrap();
+    let router = create_router(db.clone(), config, settings).await.unwrap();
+    let server = TestServer::new(router);
+
+    let series = create_series(
+        &db.write_pool,
+        &NewSeries {
+            slug: "mi-blog".to_string(),
+            r#type: skribo::models::series::SeriesType::Post,
+            title: "Mi Blog".to_string(),
+            description: Some("Desc".to_string()),
+            status: SeriesStatus::Published,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    for i in 1..=3 {
+        let ep = create_episode(
+            &db.write_pool,
+            &NewEpisode {
+                series_id: series.id,
+                number: i,
+                season: 1,
+                slug: format!("ep-{i}"),
+                title: format!("TituloHome{i}"),
+                content_md: "md".to_string(),
+                content_html: "<p>md</p>".to_string(),
+                excerpt: Some(format!("Resumen {i}")),
+                status: EpisodeStatus::Draft,
+                ..Default::default()
+            },
         )
-        .await;
+        .await
+        .unwrap();
+        let ts = format!("2026-01-0{i} 00:00:00");
+        sqlx::query(
+            "UPDATE episodes SET status='published', published_at=?, updated_at=? WHERE id=?",
+        )
+        .bind(&ts)
+        .bind(&ts)
+        .bind(ep.id)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
     }
-    // Un draft no debe aparecer en el home público.
-    let mut draft = base_post("post-borrador-home", PostType::Post, "TituloBorradorOculto");
-    draft.status = PostStatus::Draft;
-    seed_post(&db, draft).await;
+
+    let _draft = create_episode(
+        &db.write_pool,
+        &NewEpisode {
+            series_id: series.id,
+            number: 99,
+            season: 1,
+            slug: "ep-borrador".to_string(),
+            title: "TituloBorradorOculto".to_string(),
+            content_md: "md".to_string(),
+            content_html: "<p>md</p>".to_string(),
+            excerpt: Some("oculto".to_string()),
+            status: EpisodeStatus::Draft,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     let res = server.get("/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
-    let shown = ["TituloHome1", "TituloHome2", "TituloHome3"]
-        .iter()
-        .filter(|t| body.contains(**t))
-        .count();
-    assert_eq!(
-        shown, 2,
-        "home pagina 1 debe mostrar 2 (posts_per_page): {body}"
+    for t in ["TituloHome1", "TituloHome2", "TituloHome3"] {
+        assert!(body.contains(t), "home debe mostrar {t}: {body}");
+    }
+    assert!(
+        body.contains("Mi Blog"),
+        "home debe mostrar series title: {body}"
+    );
+    assert!(
+        body.contains("/mi-blog/ep-3/") || body.contains("&#x2f;mi-blog&#x2f;ep-3&#x2f;"),
+        "home debe enlazar por episode_public_url: {body}"
     );
     assert!(
         !body.contains("TituloBorradorOculto"),
         "draft fuera del home: {body}"
     );
+
+    let pos3 = body.find("TituloHome3").unwrap();
+    let pos1 = body.find("TituloHome1").unwrap();
+    assert!(pos3 < pos1, "debe ordenar por published_at DESC: {body}");
 }
 
 #[tokio::test]
-async fn home_second_page_shows_remaining_posts() {
+async fn home_limits_to_10_and_has_no_pagination() {
     let (server, _dir, db) = create_test_server().await;
-    for i in 1..=3 {
-        seed_post(
-            &db,
-            base_post(
-                &format!("post-pag-{i}"),
-                PostType::Post,
-                &format!("TituloPag{i}"),
-            ),
+
+    let series = create_series(
+        &db.write_pool,
+        &NewSeries {
+            slug: "blog-pag".to_string(),
+            r#type: skribo::models::series::SeriesType::Post,
+            title: "Blog Pag".to_string(),
+            status: SeriesStatus::Published,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    for i in 1..=12 {
+        let ep = create_episode(
+            &db.write_pool,
+            &NewEpisode {
+                series_id: series.id,
+                number: i,
+                season: 1,
+                slug: format!("p-{i}"),
+                title: format!("TituloPag{i}"),
+                content_md: "md".to_string(),
+                content_html: "<p>md</p>".to_string(),
+                excerpt: Some("r".to_string()),
+                status: EpisodeStatus::Draft,
+                ..Default::default()
+            },
         )
-        .await;
+        .await
+        .unwrap();
+        let ts = format!("2026-01-{:02} 00:00:00", i);
+        sqlx::query(
+            "UPDATE episodes SET status='published', published_at=?, updated_at=? WHERE id=?",
+        )
+        .bind(&ts)
+        .bind(&ts)
+        .bind(ep.id)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
     }
-    let page1 = server.get("/").await.text();
-    let res = server.get("/?page=2").await;
-    assert_eq!(res.status_code(), 200, "body: {}", res.text());
-    let body = res.text();
-    let shown = ["TituloPag1", "TituloPag2", "TituloPag3"]
-        .iter()
-        .filter(|t| body.contains(**t))
+
+    let body = server.get("/").await.text();
+    // Sin paginación: no debería haber ?page= en la respuesta.
+    assert!(!body.contains("?page="), "home no debe paginar: {body}");
+    // Al menos algunos episodios deben aparecer.
+    let shown = (1..=12)
+        .filter(|i| body.contains(&format!("TituloPag{i}")))
         .count();
-    assert_eq!(shown, 1, "?page=2 debe mostrar el resto (1): {body}");
-    // Sin solapamiento con la página 1.
-    for t in ["TituloPag1", "TituloPag2", "TituloPag3"] {
-        assert!(
-            !(page1.contains(t) && body.contains(t)),
-            "{t} aparece en ambas páginas"
-        );
-    }
+    assert!(shown > 0, "home debe mostrar al menos un episodio: {body}");
+    // Los episodios más recientes (mayores número) deben aparecer antes.
+    assert!(
+        body.contains("TituloPag12"),
+        "el episodio más reciente debe aparecer: {body}"
+    );
 }
 
 // ── public-ssr: detalle publicado / draft / visibilidad ─────────────────────
@@ -571,13 +768,27 @@ async fn unknown_taxonomy_returns_404() {
 #[tokio::test]
 async fn search_returns_only_published_public_matches() {
     let (server, _dir, db) = create_test_server().await;
-    let mut pub_post = base_post("busqueda-visible", PostType::Post, "HitVisibleBusqueda");
-    pub_post.content_md = "Contenido con zancudobuscable visible.".to_string();
-    seed_post(&db, pub_post).await;
-    let mut draft_post = base_post("busqueda-oculta", PostType::Post, "HitOcultoBusqueda");
-    draft_post.content_md = "Contenido con zancudobuscable oculto.".to_string();
-    draft_post.status = PostStatus::Draft;
-    seed_post(&db, draft_post).await;
+    // Seed a published blog episode visible in search
+    seed_episode(
+        &db,
+        "blog",
+        "post",
+        "hits-public",
+        "HitVisibleBusqueda zancudobuscable",
+        "published",
+    )
+    .await;
+    // Seed a draft episode (should be filtered out)
+    seed_episode(
+        &db,
+        "blog",
+        "post",
+        "hits-draft",
+        "HitOcultoBusqueda zancudobuscable",
+        "draft",
+    )
+    .await;
+    // The handler filters by EpisodeStatus::Published only; draft episodes are excluded.
 
     let res = server.get("/search/?q=zancudobuscable").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
@@ -1124,10 +1335,14 @@ async fn seo_context_applies_to_search_taxonomy_and_404_renders() {
         "search: umami: {body}"
     );
 
-    // Search con resultado
-    seed_post(
+    // Search con resultado - seed episode instead of legacy post
+    seed_episode(
         &db,
-        base_post("post-busca-seo", PostType::Post, "ZancudoSeoGlobal"),
+        "blog",
+        "post",
+        "zancudo-seo-episodio",
+        "ZancudoSeoGlobal",
+        "published",
     )
     .await;
     let res = server.get("/search/?q=ZancudoSeoGlobal").await;

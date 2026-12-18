@@ -332,3 +332,9 @@ pub struct NewRedirect {
 fn default_redirect_status_code() -> i64 {
     301
 }
+
+/// Re-exports from canonical models for compatibility
+#[allow(unused_imports)]
+pub use crate::models::meta::EpisodeMeta;
+#[allow(unused_imports)]
+pub use crate::models::series::SeriesType;
