@@ -270,7 +270,7 @@ pub async fn list_by_series(
         format!(" AND {}", where_clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT {} FROM episodes WHERE series_id = ?{where_sql} ORDER BY season, number",
+        "SELECT {} FROM episodes WHERE series_id = ?{where_sql} ORDER BY sort_order ASC, season ASC, number ASC",
         EPISODE_COLUMNS
     );
     let status_bind_val: String = status_filter.map(|s| s.to_string()).unwrap_or_default();

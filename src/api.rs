@@ -21,9 +21,12 @@ use crate::web::AppState;
 
 pub mod auth;
 pub mod comments;
+pub mod episodes;
 pub mod media;
+pub mod pages;
 pub mod posts;
 pub mod redirects;
+pub mod series;
 pub mod templates;
 
 pub mod css_handlers {
@@ -982,6 +985,12 @@ async fn put_settings(
     let mut settings_to_update = Vec::new();
 
     for (key, value) in payload.0 {
+        // Alias: aceptar "contact.smtp_pass" como "smtp_pass" (compat con tests/spec)
+        let key = if key == "contact.smtp_pass" {
+            "smtp_pass".to_string()
+        } else {
+            key
+        };
         let meta = find_meta(&key).ok_or_else(|| {
             (
                 StatusCode::BAD_REQUEST,
@@ -1730,6 +1739,39 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route(
             "/comments/{id}",
             delete(crate::api::comments::delete_comment_handler),
+        )
+        .route(
+            "/series",
+            get(crate::api::series::list_series).post(crate::api::series::create_series),
+        )
+        .route("/series/reorder", post(crate::api::series::reorder_series))
+        .route(
+            "/series/{series_id}/episodes",
+            get(crate::api::episodes::list_episodes).post(crate::api::episodes::create_episode),
+        )
+        .route(
+            "/series/{id}",
+            get(crate::api::series::get_series)
+                .put(crate::api::series::update_series)
+                .delete(crate::api::series::delete_series),
+        )
+        .route(
+            "/episodes/reorder",
+            post(crate::api::episodes::reorder_episodes),
+        )
+        .route(
+            "/episodes/{id}/publish",
+            post(crate::api::episodes::publish_episode),
+        )
+        .route(
+            "/pages",
+            get(crate::api::pages::list_pages).post(crate::api::pages::create_page),
+        )
+        .route(
+            "/pages/{id}",
+            get(crate::api::pages::get_page)
+                .put(crate::api::pages::update_page)
+                .delete(crate::api::pages::delete_page),
         )
         .route(
             "/css",

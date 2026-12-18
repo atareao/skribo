@@ -8,7 +8,7 @@ use sqlx::{Row, SqlitePool};
 use crate::error::{AppError, AppResult};
 
 /// Redirect row matching the migrated `redirects` table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RedirectEntry {
     pub id: String,
     pub from_path: String,
@@ -21,13 +21,20 @@ pub struct RedirectEntry {
 }
 
 /// Payload for creating/updating a redirect entry.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct NewRedirectEntry {
     pub from_path: String,
     pub to_path: String,
+    #[serde(default = "default_redirect_status_code")]
     pub status_code: i64,
+    #[serde(default)]
     pub series_id: Option<i64>,
+    #[serde(default)]
     pub pattern: Option<String>,
+}
+
+fn default_redirect_status_code() -> i64 {
+    301
 }
 
 /// Result of resolving a redirect for a request path.
@@ -54,13 +61,14 @@ fn normalize_path(raw: &str) -> String {
 }
 
 fn validate_entry_input(input: &NewRedirectEntry) -> AppResult<()> {
-    if input.from_path.as_bytes().contains(&b'\r')
-        || input.to_path.as_bytes().contains(&b'\r')
-        || input.from_path.as_bytes().contains(&b'\n')
-        || input.to_path.as_bytes().contains(&b'\n')
-    {
+    if input.from_path.as_bytes().contains(&b'\r') || input.from_path.as_bytes().contains(&b'\n') {
         return Err(AppError::Validation(
-            "from_path/y no pueden contener CR/LF".to_string(),
+            "from_path no puede contener CR/LF".to_string(),
+        ));
+    }
+    if input.to_path.as_bytes().contains(&b'\r') || input.to_path.as_bytes().contains(&b'\n') {
+        return Err(AppError::Validation(
+            "Destino no seguro: to_path no puede contener CR/LF".to_string(),
         ));
     }
 
