@@ -86,3 +86,7 @@ Estimación: **5-7 sesiones TDD** (módulos secuenciales §10 del plan).
 - Plan completo: `PLAN-001.md`
 - Issue GitHub: `#<por-crear>`
 - ADR: `docs/adr/001-series-episodes-model.md` (a crear tras aprobación)
+
+## Recorte de alcance (2026-12-18)
+
+Las fases 7–9 (Admin API, admin-ui y verificación final) y sus deltas de spec (`admin_api.md`, `admin_ui.md`) se movieron a un change nuevo: `openspec/changes/admin-api-ui-series-episodes/`. Este change queda limitado al slice público (fases 0–6), completo y verificado (766 passed / 0 failed en `cargo test`), y se archiva tras el merge del PR #84 a `development`.

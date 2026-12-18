@@ -2,9 +2,9 @@
 
 ## Phase 0: Legacy Characterization (Pre-TDD)
 
-- [ ] **T0.1** Write `tests/legacy_posts.rs` — snapshot tests for current `posts` queries (7 post_types, FTS, redirects)
-- [ ] **T0.2** Write `tests/legacy_admin_api.rs` — snapshot tests for current admin endpoints
-- [ ] **T0.3** Run `cargo test` → verify all GREEN (baseline)
+- [x] **T0.1** Write `tests/legacy_posts.rs` — snapshot tests for current `posts` queries (7 post_types, FTS, redirects)
+- [x] **T0.2** Write `tests/legacy_admin_api.rs` — snapshot tests for current admin endpoints
+- [x] **T0.3** Run `cargo test` → verify all GREEN (baseline)
 
 ## Phase 1: Database Migration + Models + Repos
 
@@ -12,9 +12,9 @@
 - [x] **T1.1** Create `migrations/20261216000000_series_episodes_refactor.up.sql` per spec
 - [x] **T1.2** Create `.down.sql` rollback
 - [x] **T1.3** Write `tests/migration.rs`:
-  - [ ] Apply UP → verify table counts, indexes, FTS triggers
-  - [ ] Verify data mapping per spec (§2.1 PLAN)
-  - [ ] Apply DOWN → verify legacy schema restored exactly
+  - [x] Apply UP → verify table counts, indexes, FTS triggers
+  - [x] Verify data mapping per spec (§2.1 PLAN)
+  - [x] Apply DOWN → verify legacy schema restored exactly
 - [x] **T1.4** Run `cargo test migration` → RED → GREEN
 
 ### 1.2 Models
@@ -101,70 +101,6 @@ Notas de implementación (2026-12-17):
 - [x] **T6.5** Write `tests/contact_handler.rs` (honeypot, rate-limit, webhook, SMTP, validation)
 - [x] **T6.6** Run tests → RED → GREEN
 
-## Phase 7: Admin API
-
-- [ ] **T7.1** Implement Series endpoints (CRUD + reorder)
-- [ ] **T7.2** Implement Episodes endpoints (CRUD + publish + reorder)
-- [ ] **T7.3** Implement Pages endpoints (CRUD)
-- [ ] **T7.4** Implement Comments endpoints (list, approve, spam, reply, delete)
-- [ ] **T7.5** Implement Redirects endpoints (CRUD with pattern)
-- [ ] **T7.6** Implement Settings endpoints (GET/PUT, secrets masked)
-- [ ] **T7.7** Write `tests/admin_api.rs` (all endpoints, auth, validation)
-- [ ] **T7.8** Run tests → RED → GREEN
-
-## Phase 8: Admin UI (React 19 + Ant Design v6)
-
-### 8.1 Infrastructure
-- [ ] **T8.1** Create API client (`admin-ui/src/api/*.ts`) with React Query hooks
-- [ ] **T8.2** Create hooks (`useSeries`, `useEpisodes`, `useComments`, etc.)
-- [ ] **T8.3** Configure React Router v6 routes (Drawer/Sider responsive)
-
-### 8.2 Pages
-- [ ] **T8.4** `SeriesList` (Table/List, filters, pagination, create Drawer/Modal)
-- [ ] **T8.5** `SeriesDetail` (Tabs: General, Intro, Episodios, SEO, Comentarios)
-- [ ] **T8.6** `EpisodesList` (SeasonEpisodeTable, drag-drop reorder, inline status)
-- [ ] **T8.7** `EpisodeEditor` (Tabs: Contenido, Metadatos, SEO, Publicación)
-- [ ] **T8.8** `PagesList` + `PageEditor`
-- [ ] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
-- [ ] **T8.10** `RedirectsList` + Editor (RedirectPatternBuilder)
-- [ ] **T8.11** `SettingsForm` (sections, masked secrets)
-
-### 8.3 Components
-- [ ] **T8.12** `SeriesTypeSelector` (radio → changes visible meta fields)
-- [ ] **T8.13** `EpisodeMetaForm` (dynamic per type: Audio/Video/Software + Gist + TOC + Custom)
-- [ ] **T8.14** `MarkdownEditor` (textarea + preview + toolbar)
-- [ ] **T8.15** `SeasonEpisodeTable` (grouped, drag-drop, virtualized)
-- [ ] **T8.16** `CommentThread` (tree view, reply forms)
-- [ ] **T8.17** `RedirectPatternBuilder` (placeholder helper + live preview)
-- [ ] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
-
-### 8.4 Tests & Build
-- [ ] **T8.19** Write vitest tests for key components (render, interactions, validation)
-- [ ] **T8.20** Run `npm run build` + `npx tsc --noEmit` + `npm test` → all pass
-
-## Phase 9: Final Verification
-
-- [ ] **T9.1** `cargo clippy -- -D warnings` → 0 warnings
-- [ ] **T9.2** `cargo fmt --check` → pass
-- [ ] **T9.3** `cargo test` (all) → 100% pass
-- [ ] **T9.4** `cargo build --release` → binary runs
-- [ ] **T9.5** Manual E2E verification (all acceptance criteria §11 PLAN):
-  - [ ] `/` → index
-  - [ ] `/blog/`, `/blog/post-slug/` → SSR
-  - [ ] `/podcast/atareao/episodio/42/` → number-based
-  - [ ] `/docker/episodio/01-intro/` → slug-based
-  - [ ] `/contacto/` GET/POST → webhook/SMTP
-  - [ ] `/buscar/?q=docker` → FTS results
-  - [ ] `/sitemap.xml`, `/feed.xml`, `/podcast/atareao.xml` → valid
-  - [ ] `/admin` → SPA loads, CRUD works
-  - [ ] Comments: approve → federate (if configured)
-  - [ ] Redirects: pattern `{number}` → `{slug}` works
-- [ ] **T9.6** Update docs: `docs/series-episodes-model.md`, `docs/comments-federation.md`, `docs/contact-page.md`, `docs/adr/001-series-episodes-model.md`
-- [ ] **T9.7** Create GitHub Issue, link to PR
-- [ ] **T9.8** Archive plan: `mv PLAN-001.md plans/PLAN-001-ARCHIVED.md`
-
----
-
 ## Task Dependencies (Critical Path)
 
 ```
@@ -196,3 +132,5 @@ Las tareas T3.8–T3.15 quedaron implementadas con estas desviaciones respecto a
 - **T3.14**: `SoftwareApplication` se descartó por decisión del usuario; tipos soportados: `BlogPosting` (post), `PodcastEpisode` (podcast), `VideoObject` (show). Los tests viven en `#[cfg(test)]` de `src/json_ld.rs`.
 - **T3.12**: el fichero de tests es `tests/sitemap_feeds_test.rs` (nombre preexistente en el repo), no `tests/sitemap_feeds.rs`.
 - **T3.9 / T3.10**: el feed de podcast se sirve **por serie** en `/<serie>.xml` y se retira la ruta legacy `/podcast/feed.xml`; al no soportar `matchit 0.8.4` sufijos dinámicos, la ruta se resuelve en `public_fallback`. Se retira la caché RAM del sitemap (generación bajo demanda).
+
+> **Nota (2026-12-18):** Las fases 7–9 (Admin API, admin-ui y verificación final) se movieron a `openspec/changes/admin-api-ui-series-episodes/` como recorte de alcance previo al archive de este change.
