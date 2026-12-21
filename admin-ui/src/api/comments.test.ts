@@ -12,7 +12,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function stubFetch() {
-  const fetchMock = vi.fn(async () =>
+  const fetchMock = vi.fn(async (..._args: Parameters<typeof fetch>) =>
     jsonResponse({ items: [], total: 0, page: 1, per_page: 50 } satisfies ListCommentsResponse),
   );
   vi.stubGlobal('fetch', fetchMock);
