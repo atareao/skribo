@@ -70,6 +70,20 @@ export const routes: RouteObject[] = [
         },
       },
       {
+        path: 'pages/new',
+        lazy: async () => {
+          const mod = await import('./pages/PageEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'pages/:id',
+        lazy: async () => {
+          const mod = await import('./pages/PageEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
         path: 'comments',
         lazy: async () => {
           const mod = await import('./pages/CommentsDashboard.tsx');
