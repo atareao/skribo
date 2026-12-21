@@ -30,7 +30,7 @@
 - [x] **T8.8** `PagesList` + `PageEditor`
 - [x] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
 - [x] **T8.10** `RedirectsList` + Editor (RedirectPatternBuilder)
-- [ ] **T8.11** `SettingsForm` (sections, masked secrets)
+- [x] **T8.11** `SettingsForm` (sections, masked secrets)
 
 ### 8.3 Components
 - [x] **T8.12** `SeriesTypeSelector` (radio → changes visible meta fields)
