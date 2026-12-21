@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -98,6 +98,10 @@ export function EpisodesList() {
     [publishEpisode],
   );
 
+  const navigate = useNavigate();
+  const handleEdit = useCallback((id: number) => {
+    navigate(`/admin/episodes/${id}`);
+  }, [navigate]);
   const handleReorder = useCallback(
     (orderedIds: number[]) => {
       reorderEpisodes.mutate(
@@ -183,6 +187,7 @@ export function EpisodesList() {
                     onReorder={handleReorder}
                     loading={episodesLoading}
                     reorderDisabled={reorderEpisodes.isPending}
+                    onEdit={handleEdit}
                   />
                 </div>
 

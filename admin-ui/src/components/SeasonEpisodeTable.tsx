@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { HTMLAttributes } from 'react';
-import { Collapse, Empty, Table, Tag, Typography } from 'antd';
+import { Collapse, Empty, Table, Tag, Typography, Button } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { HolderOutlined } from '@ant-design/icons';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
@@ -25,6 +25,7 @@ export interface SeasonEpisodeTableProps {
    * El padre construye el payload `{ episode_orders: [{id, sort_order}] }`.
    */
   onReorder?: (orderedIds: number[]) => void;
+  onEdit?: (id: number) => void;
   loading?: boolean;
   /** Deshabilita drag-and-drop (p. ej. mientras se guarda). */
   reorderDisabled?: boolean;
@@ -110,11 +111,13 @@ function groupBySeason(episodes: Episode[]): SeasonGroup[] {
 function SeasonTable({
   episodes,
   onReorder,
+  onEdit,
   loading,
   reorderDisabled,
 }: {
   episodes: Episode[];
   onReorder?: (orderedIds: number[]) => void;
+  onEdit?: (id: number) => void;
   loading?: boolean;
   reorderDisabled?: boolean;
 }) {
@@ -204,6 +207,16 @@ function SeasonTable({
         <Text type="secondary">{formatDate(record.published_at ?? record.created_at)}</Text>
       ),
     },
+    {
+      key: 'actions',
+      title: 'Acciones',
+      width: 120,
+      render: (_: unknown, record: Episode) => (
+        <Button size="small" type="link" onClick={() => void onEdit?.(record.id)}>
+          Editar
+        </Button>
+      ),
+    },
   ];
 
   const table = (
@@ -260,6 +273,7 @@ function SeasonTable({
 export default function SeasonEpisodeTable({
   episodes,
   onReorder,
+  onEdit,
   loading = false,
   reorderDisabled = false,
 }: SeasonEpisodeTableProps) {
@@ -280,6 +294,7 @@ export default function SeasonEpisodeTable({
           <SeasonTable
             episodes={group.episodes}
             onReorder={onReorder}
+            onEdit={onEdit}
             loading={loading}
             reorderDisabled={reorderDisabled}
           />
