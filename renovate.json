@@ -1,0 +1,152 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "automerge": false,
+  "baseBranchPatterns": [
+    "development"
+  ],
+  "dependencyDashboard": true,
+  "description": [
+    "skribo: CMS monousuario en Rust (Cargo.toml/Cargo.lock) con admin-ui React (admin-ui/package.json + package-lock.json, npm) e imágenes base en Containerfile.",
+    "Git Flow: los PR de Renovate van siempre a development, nunca a main. Este fichero debe vivir en main (la rama por defecto), porque Renovate lee la configuración desde la rama por defecto aunque los PR apunten a development.",
+    "AUTOMERGE DESACTIVADO A PROPÓSITO: no hay CI en el repo (sin .github/workflows en main ni en development), así que ningún check prueba los PR. Modo aviso: Renovate abre los PR y fusiona Lorenzo tras probar en local. Cuando exista CI que corra en pull_request contra development (cargo test/clippy/fmt y admin-ui typecheck/lint/test/build), activar la política aprobada poniendo automerge=true en parches y menores (excepto crates 0.x, mayores e imágenes base).",
+    "Ojo: Dependabot tiene activadas las actualizaciones de seguridad en los ajustes del repo (sin dependabot.yml) y ya abrió PR contra main. Si Renovate vigila vulnerabilidades hacia development, conviene desactivar las de Dependabot para no duplicar ni saltarse development."
+  ],
+  "enabledManagers": [
+    "cargo",
+    "npm",
+    "dockerfile",
+    "github-actions"
+  ],
+  "extends": [
+    "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "automerge": false,
+      "description": "Parches de crates agrupados en un solo PR semanal (Cargo.toml + Cargo.lock). Sin automerge: no hay CI que pruebe el PR",
+      "groupName": "parches de Cargo",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Parches de npm agrupados en un solo PR semanal (admin-ui/package.json + package-lock.json). Sin automerge: no hay CI que pruebe el PR",
+      "groupName": "parches de npm (admin-ui)",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Menores de crates >= 1.0 agrupados en un solo PR semanal. Sin automerge hasta que haya CI en PR",
+      "groupName": "menores de Cargo",
+      "matchCurrentVersion": "!/^0\\./",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Menores de npm >= 1.0 agrupados en un solo PR semanal. Sin automerge hasta que haya CI en PR",
+      "groupName": "menores de npm (admin-ui)",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "platformAutomerge": false,
+      "matchCurrentVersion": "!/^0\\./"
+    },
+    {
+      "automerge": false,
+      "description": "Crates 0.x: en semver de Cargo el salto menor puede romper compatibilidad, y varios están fijados deliberadamente en Cargo.toml (axum 0.8, sqlx 0.8, reqwest 0.12 y base64 0.22 para no duplicar dependencias vía rmcp, tower-http 0.6, comrak 0.28, image 0.25, lettre 0.11...). PR individual, revisión manual y nunca automerge, ni siquiera cuando se active el automerge general",
+      "matchCurrentVersion": "/^0\\./",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Paquetes npm 0.x (p. ej. eslint-plugin-react-refresh 0.4): el salto menor puede romper, PR individual y revisión manual",
+      "matchCurrentVersion": "/^0\\./",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Imágenes base del Containerfile (node:22-alpine, rust:1.97-slim, gcr.io/distroless/cc-debian12): parche/menor/digest agrupados, revisión manual. Un salto menor de rust o node es salto de toolchain y ningún CI construye la imagen",
+      "groupName": "imágenes base del Containerfile",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "digest",
+        "pinDigest"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "GitHub Actions, si aparecen workflows (hoy no hay .github/workflows): parche/menor/digest agrupados, revisión manual",
+      "groupName": "GitHub Actions",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "digest",
+        "pinDigest"
+      ],
+      "platformAutomerge": false
+    },
+    {
+      "automerge": false,
+      "description": "Mayores siempre a revisión manual, un PR por dependencia y nunca automerge",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "platformAutomerge": false
+    }
+  ],
+  "platformAutomerge": false,
+  "prConcurrentLimit": 5,
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "separateMajorMinor": true,
+  "separateMinorPatch": true,
+  "timezone": "Europe/Madrid",
+  "vulnerabilityAlerts": {
+    "automerge": false,
+    "enabled": true,
+    "schedule": [
+      "at any time"
+    ]
+  }
+}
