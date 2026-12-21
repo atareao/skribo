@@ -56,6 +56,13 @@ export const routes: RouteObject[] = [
         },
       },
       {
+        path: 'episodes/:id',
+        lazy: async () => {
+          const mod = await import('./pages/EpisodeEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
         path: 'pages',
         lazy: async () => {
           const mod = await import('./pages/PagesList.tsx');

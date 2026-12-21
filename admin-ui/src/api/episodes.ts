@@ -1,4 +1,4 @@
-import type { Episode, ListEpisodesResponse } from '../types/content';
+import type { Episode, ListEpisodesResponse, NewEpisodePayload } from '../types/content';
 
 export async function listEpisodesBySeries(seriesId: number, params: { limit?: number; offset?: number; status?: string } = {}): Promise<ListEpisodesResponse> {
   const search = new URLSearchParams();
@@ -25,7 +25,7 @@ export async function listEpisodesBySeries(seriesId: number, params: { limit?: n
   return resp.json() as Promise<ListEpisodesResponse>;
 }
 
-export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: any }): Promise<Episode> {
+export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: Record<string, unknown> | null }): Promise<Episode> {
   const resp = await fetch(`/api/admin/series/${seriesId}/episodes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -100,7 +100,7 @@ export async function reorderEpisodes(payload: { episode_orders: { id: number; s
   return resp.json() as Promise<{ ok: boolean }>;
 }
 
-export async function updateEpisode(id: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: any }): Promise<Episode> {
+export async function updateEpisode(id: number, payload: NewEpisodePayload): Promise<Episode> {
   const resp = await fetch(`/api/admin/episodes/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
