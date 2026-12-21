@@ -992,6 +992,182 @@ async fn admin_api_settings_put_preserves_masked_secret() {
 }
 
 // -------------------------------------------------------
+// Episodios: update y delete
+// -------------------------------------------------------
+
+/// Episodio: update con validaciones de slug y meta
+#[tokio::test]
+async fn admin_api_episodes_update() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Crear serie podcast
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"pod-update","title":"Podcast","type":"podcast"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // Crear episodio
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({
+            "title":"Ep original",
+            "content_md":"contenido original",
+            "status":"draft",
+            "seo_title":"Original SEO",
+            "seo_description":"Original description",
+            "meta":{"audio":{"url":"https://example.com/a.mp3","mime_type":"audio/mpeg","bytes":1,"duration_seconds":10}}
+        }))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    // Actualizar episodio con nuevos datos
+    let res = server
+        .put(&format!("/api/admin/episodes/{ep_id}"))
+        .json(&json!({
+            "title":"Ep actualizado",
+            "content_md":"contenido actualizado",
+            "status":"published",
+            "seo_title":"Updated SEO",
+            "seo_description":"Updated description",
+            "meta":{"audio":{"url":"https://example.com/a.mp3","mime_type":"audio/mpeg","bytes":1,"duration_seconds":10}}
+        }))
+        .await;
+    assert_eq!(res.status_code(), 200, "update episode: {}", res.text());
+    let updated: serde_json::Value = res.json();
+    assert_eq!(updated["title"], "Ep actualizado");
+    assert_eq!(updated["status"], "published");
+    assert_eq!(updated["seo_title"], "Updated SEO");
+
+    // Verificar que la lectura posterior refleja los cambios (GET episodio)
+    let get_res = server.get(&format!("/api/admin/episodes/{ep_id}")).await;
+    assert_eq!(
+        get_res.status_code(),
+        200,
+        "get episode after update: {}",
+        get_res.text()
+    );
+    let got: serde_json::Value = get_res.json();
+    assert_eq!(got["title"], "Ep actualizado");
+    assert_eq!(got["status"], "published");
+    assert_eq!(got["seo_title"], "Updated SEO");
+}
+
+/// Episodio: update con slug reservado por prefijo → 400
+#[tokio::test]
+async fn admin_api_episodes_update_reserved_slug() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Crear serie
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-reserv","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // Crear episodio
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({
+            "title":"Ep original",
+            "content_md":"x",
+            "status":"draft",
+            "meta":{"audio":{"url":"https://example.com/a.mp3","mime_type":"audio/mpeg","bytes":1,"duration_seconds":10}}
+        }))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    // Actualizar con slug con prefijo reservado "feed" → debe dar 400
+    let res = server
+        .put(&format!("/api/admin/episodes/{ep_id}"))
+        .json(&json!({
+            "title":"Ep con slug reservado",
+            "slug":"feed9",
+            "content_md":"x",
+            "status":"draft"
+        }))
+        .await;
+    assert_eq!(
+        res.status_code().as_u16(),
+        400,
+        "actualizar episodio con slug 'feed9' debe dar 400, got {}: {}",
+        res.status_code(),
+        res.text()
+    );
+}
+
+/// Episodio: delete
+#[tokio::test]
+async fn admin_api_episodes_delete() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Crear serie
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-del","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // Crear episodio
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({
+            "title":"Ep a eliminar",
+            "content_md":"x",
+            "status":"draft",
+            "meta":{"audio":{"url":"https://example.com/a.mp3","mime_type":"audio/mpeg","bytes":1,"duration_seconds":10}}
+        }))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    // Borrar episodio
+    let res = server.delete(&format!("/api/admin/episodes/{ep_id}")).await;
+    assert!(
+        res.status_code() == 200 || res.status_code() == 204,
+        "delete episode: {}",
+        res.text()
+    );
+    let body: serde_json::Value = res.json();
+    // El contrato de respuesta debe ser el mismo que delete_series/delete_page: { "ok": true }
+    let ok = body["ok"].as_bool().unwrap_or(false);
+    assert!(ok, "response body debe tener ok=true, got: {}", res.text());
+
+    // Verificar que la lista ya no lo contiene
+    let list = server
+        .get(&format!("/api/admin/series/{series_id}/episodes"))
+        .await;
+    assert_eq!(
+        list.status_code(),
+        200,
+        "list episodes after delete: {}",
+        list.text()
+    );
+    let body: serde_json::Value = list.json();
+    let items = body["items"].as_array().unwrap();
+    let ep_ids: Vec<i64> = items.iter().map(|it| it["id"].as_i64().unwrap()).collect();
+    assert!(
+        !ep_ids.contains(&ep_id),
+        "el episodio {} ya no debe estar en la lista después de delete",
+        ep_id
+    );
+}
+
+// -------------------------------------------------------
 // Main function for cargo test
 // -------------------------------------------------------
 

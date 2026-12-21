@@ -1764,6 +1764,12 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             post(crate::api::episodes::publish_episode),
         )
         .route(
+            "/episodes/{id}",
+            get(crate::api::episodes::get_episode)
+                .put(crate::api::episodes::update_episode)
+                .delete(crate::api::episodes::delete_episode),
+        )
+        .route(
             "/pages",
             get(crate::api::pages::list_pages).post(crate::api::pages::create_page),
         )

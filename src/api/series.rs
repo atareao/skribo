@@ -19,7 +19,7 @@ fn default_season() -> i16 {
 }
 
 /// Verifica si un slug está reservado (coincidencia exacta O prefijo sitemap/feed)
-fn is_reserved_slug(slug: &str) -> bool {
+pub(crate) fn is_reserved_slug(slug: &str) -> bool {
     let slug_lower = slug.trim().to_lowercase();
     // Coincidencias exactas conocidas
     let exact_reserved: &[&str] = &[
