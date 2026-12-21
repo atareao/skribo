@@ -95,7 +95,21 @@ export const routes: RouteObject[] = [
       {
         path: 'redirects',
         lazy: async () => {
-          const mod = await import('./pages/Redirects.tsx');
+          const mod = await import('./pages/RedirectsList.tsx');
+          return { Component: mod.RedirectsList };
+        },
+      },
+      {
+        path: 'redirects/new',
+        lazy: async () => {
+          const mod = await import('./pages/RedirectEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'redirects/:id',
+        lazy: async () => {
+          const mod = await import('./pages/RedirectEditor.tsx');
           return { Component: mod.default };
         },
       },

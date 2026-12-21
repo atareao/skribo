@@ -1,4 +1,4 @@
-import type { Redirect, ListRedirectsResponse } from '../types/redirects';
+import type { Redirect, NewRedirect, ListRedirectsResponse } from '../types/redirects';
 
 export async function listRedirects(params: { limit?: number; offset?: number } = {}): Promise<ListRedirectsResponse> {
   const search = new URLSearchParams();
@@ -24,7 +24,7 @@ export async function listRedirects(params: { limit?: number; offset?: number } 
   return resp.json() as Promise<ListRedirectsResponse>;
 }
 
-export async function createRedirect(payload: { from_path: string; to_path: string; status_code: number }): Promise<Redirect> {
+export async function createRedirect(payload: NewRedirect): Promise<Redirect> {
   const resp = await fetch('/api/admin/redirects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -60,7 +60,7 @@ export async function getRedirect(id: string): Promise<Redirect> {
   return resp.json() as Promise<Redirect>;
 }
 
-export async function updateRedirect(id: string, payload: { from_path: string; to_path: string; status_code: number }): Promise<Redirect> {
+export async function updateRedirect(id: string, payload: NewRedirect): Promise<Redirect> {
   const resp = await fetch(`/api/admin/redirects/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
