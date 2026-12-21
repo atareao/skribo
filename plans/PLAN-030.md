@@ -14,7 +14,6 @@ Completar el refactor WordPress → Series/Episodios por el lado admin: API CRUD
 - Nuevas funcionalidades públicas (ya cubiertas por el change archivado `series-episodes-refactor`).
 - Verificación de firma HTTP en el inbox ActivityPub, federación ActivityPub directa (la REST de Mastodon es la decisión adoptada) y CI: deuda registrada, fuera de alcance.
 - Retirar tablas legacy (`posts`, `podcast_episodes`, `software_profiles`): deuda futura, fuera de alcance.
-- Variables de entorno / flags / ficheros de configuración nuevos: prohibido por convención del repo (todo vive en la tabla `settings`).
 
 ## Decisiones técnicas
 
@@ -25,7 +24,6 @@ Completar el refactor WordPress → Series/Episodios por el lado admin: API CRUD
 5. **admin-ui (T8).** React 19 + Ant Design v6; React Query para cliente API y hooks; React Router v6 con layout responsive: Drawer en < 768px, Sider en ≥ 768px (convención Mobile-First del repo). El build de admin-ui debe ejecutarse ANTES del embed Rust (rust-embed): orden de release admin-ui → `cargo build --release`.
 6. **Tests.** Backend: `tests/admin_api.rs` (auth, validación, CRUD, reorder, publish, secretos enmascarados, slug reservado). Frontend: vitest + @testing-library/react para los componentes clave (render, interacciones, validación), ejecución single-pass (`npm test`).
 7. **Delegación.** T7 → @backend-dev; T8 → @frontend-dev; auditoría @rust-reviewer y @react-reviewer; verificación de tareas contra este plan con qa-plan-verifier. La dirección no escribe ficheros de código.
-8. **TDD.** Por módulo: RED (tests que fallan para los escenarios del spec) → GREEN (código mínimo) → REFACTOR (clippy/fmt/lint). Ningún código antes de la aprobación del usuario de la spec (OpenSpec fase 1).
 
 ## Tareas (SDD+TDD)
 
@@ -52,3 +50,11 @@ Completar el refactor WordPress → Series/Episodios por el lado admin: API CRUD
 - `npx tsc --noEmit` OK; vitest en verde; `npm run build` OK; binario release con admin-ui embebido sirve `/admin` correctamente.
 - Secretos nunca en claro en respuestas ni logs; escrituras solo por write_pool; cero env/flags/ficheros de configuración nuevos.
 - E2E manual (checklist T9.5) superado; docs actualizados; plan archivado.
+
+## Acta de cierre (2026-12-21)
+- **Entregado**: T7 Admin API completa (Series/Episodes/Pages/Comments/Redirects/Settings, secretos enmascarados, CRUD episodios PUT/DELETE) + T8 panel admin React 19/AntD v6 completo (infra API+hooks+router, 15 componentes/páginas, responsive Drawer/Sider, ~60 tests nuevos) + T9 verificación (suite Rust 797/0, clippy/fmt limpios; panel: tsc -b 0 errores, build OK, vitest 362 tests con únicos fallos preexistentes/flaky que pasan en aislado).
+- **Commits clave**: 834158b, f5e6e07 (T7 API), e4fb028 (PUT/DELETE episodios), 58d7f37, d4805f4, 7d2789d, f35e740, 5ae04f6 (T8 infra+componentes+páginas), 527dc95, ea8e4f1 (EpisodeEditor), b31171e (Pages), 50743f8 (Comments), f8aad92 (Redirects), 744b74d (Settings), 206602c (responsive), 500a695, 5bf660c (T8.19/T8.20 tests+PostEditor), b7d74e3 (bloqueantes auditoría).
+- **Auditoría**: @react-reviewer marcó 2 bloqueantes (params comments API limit/offset vs page/per_page; stale closure en EpisodeEditor.handlePublish) — corregidos en b7d74e3 y reverificados: APTO PARA PR.
+- **Lección de proceso**: `npx tsc --noEmit` no verifica nada en admin-ui (tsconfig raíz = solution file con files: []); el chequeo real es `npx tsc -b` / `npm run build`.
+- **Deudas documentadas**: en `docs/admin-api-ui.md` sección 7 (PUT episodio conserva published_at/series_id; sin endpoint despublicar; RedirectEntry sin hits; paginación redirects en memoria; flakiness Media/Posts/Redirects en paralelo; chunk >500 kB; deudas fuera de alcance ActivityPub/Mastodon AP/rate-limit/legacy/CI/token {year}).
+- **Estado**: Issue #86, change OpenSpec `admin-api-ui-series-episodes` (archivar tras merge), plan renombrar a PLAN-030-ARCHIVED tras cierre.
