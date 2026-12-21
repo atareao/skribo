@@ -270,7 +270,7 @@ pub async fn list_by_series(
         format!(" AND {}", where_clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT {} FROM episodes WHERE series_id = ?{where_sql} ORDER BY season, number",
+        "SELECT {} FROM episodes WHERE series_id = ?{where_sql} ORDER BY sort_order ASC, season ASC, number ASC",
         EPISODE_COLUMNS
     );
     let status_bind_val: String = status_filter.map(|s| s.to_string()).unwrap_or_default();
@@ -390,6 +390,31 @@ pub async fn publish(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
     )
     .bind(EpisodeStatus::Published.to_string().as_str())
     .bind(&now)
+    .bind(&now)
+    .bind(id_num)
+    .execute(pool)
+    .await;
+    if let Err(e) = result {
+        return Err(map_db_error(e));
+    }
+    get_by_id(pool, id).await
+}
+
+pub async fn publish_with_dt(
+    pool: &SqlitePool,
+    id: &str,
+    published_at: chrono::DateTime<chrono::Utc>,
+) -> AppResult<Episode> {
+    let published_str = published_at.format("%Y-%m-%d %H:%M:%S").to_string();
+    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let id_num: i64 = id
+        .parse()
+        .map_err(|_| AppError::NotFound(format!("episode {id} no encontrado")))?;
+    let result = sqlx::query(
+        "UPDATE episodes SET status = ?, published_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(EpisodeStatus::Published.to_string().as_str())
+    .bind(&published_str)
     .bind(&now)
     .bind(id_num)
     .execute(pool)

@@ -6,44 +6,44 @@
 
 ## Phase 7: Admin API
 
-- [ ] **T7.1** Implement Series endpoints (CRUD + reorder)
-- [ ] **T7.2** Implement Episodes endpoints (CRUD + publish + reorder)
-- [ ] **T7.3** Implement Pages endpoints (CRUD)
-- [ ] **T7.4** Implement Comments endpoints (list, approve, spam, reply, delete)
-- [ ] **T7.5** Implement Redirects endpoints (CRUD with pattern)
-- [ ] **T7.6** Implement Settings endpoints (GET/PUT, secrets masked)
-- [ ] **T7.7** Write `tests/admin_api.rs` (all endpoints, auth, validation)
-- [ ] **T7.8** Run tests → RED → GREEN
+- [x] **T7.1** Implement Series endpoints (CRUD + reorder)
+- [x] **T7.2** Implement Episodes endpoints (CRUD + publish + reorder)
+- [x] **T7.3** Implement Pages endpoints (CRUD)
+- [x] **T7.4** Implement Comments endpoints (list, approve, spam, reply, delete)
+- [x] **T7.5** Implement Redirects endpoints (CRUD with pattern)
+- [x] **T7.6** Implement Settings endpoints (GET/PUT, secrets masked)
+- [x] **T7.7** Write `tests/admin_api.rs` (all endpoints, auth, validation)
+- [x] **T7.8** Run tests → RED → GREEN
 
 ## Phase 8: Admin UI (React 19 + Ant Design v6)
 
 ### 8.1 Infrastructure
-- [ ] **T8.1** Create API client (`admin-ui/src/api/*.ts`) with React Query hooks
-- [ ] **T8.2** Create hooks (`useSeries`, `useEpisodes`, `useComments`, etc.)
-- [ ] **T8.3** Configure React Router v6 routes (Drawer/Sider responsive)
+- [x] **T8.1** Create API client (`admin-ui/src/api/*.ts`) with React Query hooks
+- [x] **T8.2** Create hooks (`useSeries`, `useEpisodes`, `useComments`, etc.)
+- [x] **T8.3** Configure React Router v6 routes (Drawer/Sider responsive)
 
 ### 8.2 Pages
-- [ ] **T8.4** `SeriesList` (Table/List, filters, pagination, create Drawer/Modal)
-- [ ] **T8.5** `SeriesDetail` (Tabs: General, Intro, Episodios, SEO, Comentarios)
+- [x] **T8.4** `SeriesList` (Table/List, filters, pagination, create Drawer/Modal)
+- [x] **T8.5** `SeriesDetail` (Tabs: General, Intro, Episodios, SEO, Comentarios)
 - [ ] **T8.6** `EpisodesList` (SeasonEpisodeTable, drag-drop reorder, inline status)
-- [ ] **T8.7** `EpisodeEditor` (Tabs: Contenido, Metadatos, SEO, Publicación)
-- [ ] **T8.8** `PagesList` + `PageEditor`
-- [ ] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
-- [ ] **T8.10** `RedirectsList` + Editor (RedirectPatternBuilder)
-- [ ] **T8.11** `SettingsForm` (sections, masked secrets)
+- [x] **T8.7** `EpisodeEditor` (Tabs: Contenido, Metadatos, SEO, Publicación)
+- [x] **T8.8** `PagesList` + `PageEditor`
+- [x] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
+- [x] **T8.10** `RedirectsList` + Editor (RedirectPatternBuilder)
+- [x] **T8.11** `SettingsForm` (sections, masked secrets)
 
 ### 8.3 Components
-- [ ] **T8.12** `SeriesTypeSelector` (radio → changes visible meta fields)
-- [ ] **T8.13** `EpisodeMetaForm` (dynamic per type: Audio/Video/Software + Gist + TOC + Custom)
-- [ ] **T8.14** `MarkdownEditor` (textarea + preview + toolbar)
-- [ ] **T8.15** `SeasonEpisodeTable` (grouped, drag-drop, virtualized)
-- [ ] **T8.16** `CommentThread` (tree view, reply forms)
-- [ ] **T8.17** `RedirectPatternBuilder` (placeholder helper + live preview)
-- [ ] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
+- [x] **T8.12** `SeriesTypeSelector` (radio → changes visible meta fields)
+- [x] **T8.13** `EpisodeMetaForm` (dynamic per type: Audio/Video/Software + Gist + TOC + Custom)
+- [x] **T8.14** `MarkdownEditor` (textarea + preview + toolbar)
+- [x] **T8.15** `SeasonEpisodeTable` (grouped, drag-drop, virtualized)
+- [x] **T8.16** `CommentThread` (tree view, reply forms)
+- [x] **T8.17** `RedirectPatternBuilder` (placeholder helper + live preview)
+- [x] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
 
 ### 8.4 Tests & Build
-- [ ] **T8.19** Write vitest tests for key components (render, interactions, validation)
-- [ ] **T8.20** Run `npm run build` + `npx tsc --noEmit` + `npm test` → all pass
+- [x] **T8.19** Write vitest tests for key components (render, interactions, validation)
+- [x] **T8.20** Run `npm run build` + `npx tsc --noEmit` + `npm test` → all pass
 
 ## Phase 9: Final Verification
 

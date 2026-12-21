@@ -9,12 +9,16 @@ export interface Redirect {
   status_code: number;
   created_at: string;
   updated_at: string;
+  series_id?: number | null;
+  pattern?: string | null;
 }
 
 export interface NewRedirect {
   from_path: string;
   to_path: string;
   status_code: number;
+  series_id?: number | null;
+  pattern?: string | null;
 }
 
 export interface ListRedirectsResponse {

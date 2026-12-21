@@ -205,7 +205,7 @@ describe('Editor de posts', () => {
       target: { value: '# Encabezado preview\n\n<script>alert(1)</script>' },
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    fireEvent.click(screen.getByText('Previa'));
     expect(await screen.findByRole('heading', { name: 'Encabezado preview' })).toBeInTheDocument();
     // El HTML crudo se muestra como texto, no se ejecuta ni crea elementos script
     expect(container.querySelector('script')).toBeNull();
@@ -770,7 +770,7 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
     await user.type(content, 'Hola mundo');
     expect(content).toHaveValue('Hola mundo');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    fireEvent.click(screen.getByText('Previa'));
 
     expect(
       screen.queryByRole('toolbar', { name: /barra de herramientas markdown/i }),
@@ -778,7 +778,7 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
     expect(screen.queryByRole('button', { name: /^imagen$/i })).not.toBeInTheDocument();
 
     // El contenido sigue intacto al volver a editar
-    fireEvent.click(screen.getByRole('tab', { name: 'Editar' }));
+    fireEvent.click(screen.getByText('Editar'));
     expect(screen.getByLabelText(/contenido/i)).toHaveValue('Hola mundo');
   });
 
@@ -907,7 +907,6 @@ describe('Editor de posts: sección SEO', () => {
     renderNew();
 
     await screen.findByLabelText(/^título$/i);
-    fireEvent.click(screen.getByRole('tab', { name: 'SEO' }));
     expect(await screen.findByRole('heading', { name: /seo/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/meta título/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/meta descripción/i)).toBeInTheDocument();
@@ -929,7 +928,6 @@ describe('Editor de posts: sección SEO', () => {
     renderNew();
 
     await screen.findByLabelText(/^título$/i);
-    fireEvent.click(screen.getByRole('tab', { name: 'SEO' }));
     await user.type(await screen.findByLabelText(/meta título/i), 'Hola SEO');
     expect(await screen.findByText(/8\/60/)).toBeInTheDocument();
   });
@@ -943,7 +941,6 @@ describe('Editor de posts: sección SEO', () => {
 
     await user.type(screen.getByLabelText(/^título$/i), 'Post SEO');
     await user.type(screen.getByLabelText(/slug/i), 'post-seo');
-    fireEvent.click(screen.getByRole('tab', { name: 'SEO' }));
     await user.type(await screen.findByLabelText(/meta título/i), 'Meta título SEO');
     await user.type(await screen.findByLabelText(/meta descripción/i), 'Descripción SEO del post');
     await user.type(await screen.findByLabelText(/url canónica/i), 'https://example.com/post-seo');
@@ -984,7 +981,6 @@ describe('Editor de posts: sección SEO', () => {
     renderEdit('seo1');
 
     await screen.findByDisplayValue('Post existente');
-    fireEvent.click(screen.getByRole('tab', { name: 'SEO' }));
     expect(await screen.findByLabelText(/meta título/i)).toHaveValue('Meta título previo');
     expect(screen.getByLabelText(/meta descripción/i)).toHaveValue('Meta descripción previa');
     expect(screen.getByLabelText(/url canónica/i)).toHaveValue('https://example.com/canonica');
@@ -1021,7 +1017,6 @@ describe('Editor de posts: sección SEO', () => {
     renderEdit('123');
 
     await screen.findByDisplayValue('Post existente');
-    fireEvent.click(screen.getByRole('tab', { name: 'SEO' }));
     // La previsualización OG reutiliza la imagen destacada como fallback.
     // Verificamos que la imagen mostrada en la sección SEO tenga la misma URL que la destacada.
     const seoPreview = await screen.findByRole('img', { name: /imagen destacada \(fallback opengraph\)/i });
@@ -1107,13 +1102,6 @@ describe('Editor de posts: plantilla (template_name)', () => {
   }
 
   async function chooseTemplateOption(label: string) {
-    const tab = screen.getByRole('tab', { name: 'Plantilla' });
-    if (tab.getAttribute('aria-selected') !== 'true') {
-      fireEvent.click(tab);
-    }
-    await waitFor(() => {
-      expect(screen.getByRole('tabpanel', { name: 'Plantilla' })).toBeInTheDocument();
-    });
     const select = await screen.findByRole('combobox', { name: /^plantilla$/i });
     fireEvent.mouseDown(select);
     fireEvent.click(await screen.findByTitle(label));
@@ -1134,7 +1122,6 @@ describe('Editor de posts: plantilla (template_name)', () => {
       ).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Plantilla' }));
     const select = await screen.findByRole('combobox', { name: /^plantilla$/i });
     expect(select).toBeInTheDocument();
 
@@ -1184,7 +1171,6 @@ describe('Editor de posts: plantilla (template_name)', () => {
     await screen.findByDisplayValue('Post existente');
 
     // El selector precarga la plantilla del post; se cambia a Automática
-    fireEvent.click(screen.getByRole('tab', { name: 'Plantilla' }));
     await chooseTemplateOption('Automática (por defecto)');
 
     await user.click(screen.getByRole('button', { name: /guardar/i }));
@@ -1234,7 +1220,6 @@ describe('Editor de posts: plantilla (template_name)', () => {
     await user.type(screen.getByLabelText(/slug/i), 'post-con-plantilla');
 
     // Se elige una plantilla en un tipo soportado (post)
-    fireEvent.click(screen.getByRole('tab', { name: 'Plantilla' }));
     await chooseTemplateOption('detail.html (modificada)');
 
     // Cambia a un tipo fuera de TEMPLATE_POST_TYPES: el selector se oculta

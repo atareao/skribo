@@ -34,12 +34,82 @@ export const routes: RouteObject[] = [
       { path: 'posts', element: <Posts /> },
       { path: 'posts/new', element: <PostNew /> },
       { path: 'posts/:id', element: <PostEdit /> },
+      {
+        path: 'series',
+        lazy: async () => {
+          const mod = await import('./pages/SeriesList.tsx');
+          return { Component: mod.SeriesList };
+        },
+      },
+      {
+        path: 'series/:id',
+        lazy: async () => {
+          const mod = await import('./pages/SeriesDetail.tsx');
+          return { Component: mod.SeriesDetail };
+        },
+      },
+      {
+        path: 'episodes',
+        lazy: async () => {
+          const mod = await import('./pages/EpisodesList.tsx');
+          return { Component: mod.EpisodesList };
+        },
+      },
+      {
+        path: 'episodes/:id',
+        lazy: async () => {
+          const mod = await import('./pages/EpisodeEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'pages',
+        lazy: async () => {
+          const mod = await import('./pages/PagesList.tsx');
+          return { Component: mod.PagesList };
+        },
+      },
+      {
+        path: 'pages/new',
+        lazy: async () => {
+          const mod = await import('./pages/PageEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'pages/:id',
+        lazy: async () => {
+          const mod = await import('./pages/PageEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'comments',
+        lazy: async () => {
+          const mod = await import('./pages/CommentsDashboard.tsx');
+          return { Component: mod.CommentsDashboard };
+        },
+      },
       { path: 'settings', element: <Settings /> },
       { path: 'media', element: <Media /> },
       {
         path: 'redirects',
         lazy: async () => {
-          const mod = await import('./pages/Redirects.tsx');
+          const mod = await import('./pages/RedirectsList.tsx');
+          return { Component: mod.RedirectsList };
+        },
+      },
+      {
+        path: 'redirects/new',
+        lazy: async () => {
+          const mod = await import('./pages/RedirectEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'redirects/:id',
+        lazy: async () => {
+          const mod = await import('./pages/RedirectEditor.tsx');
           return { Component: mod.default };
         },
       },

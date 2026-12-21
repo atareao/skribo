@@ -4,7 +4,6 @@ import {
   Button,
   Drawer,
   Dropdown,
-  Grid,
   Layout,
   Menu,
   Tooltip,
@@ -27,9 +26,12 @@ import {
   SunOutlined,
   SwapOutlined,
   UserOutlined,
+  CommentOutlined,
+  ProfileOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useTheme } from '../theme/ThemeContext.tsx';
 import Brand from './Brand.tsx';
 import { version } from '../../package.json';
@@ -48,7 +50,10 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
   { key: '/admin/posts', label: 'Posts', icon: <FileTextOutlined /> },
+  { key: '/admin/series', label: 'Series', icon: <ProfileOutlined /> },
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
+  { key: '/admin/pages', label: 'Páginas', icon: <FileTextOutlined /> },
+  { key: '/admin/comments', label: 'Comentarios', icon: <CommentOutlined /> },
   { key: '/admin/redirects', label: 'Redirecciones', icon: <SwapOutlined /> },
   { key: '/admin/templates', label: 'Plantillas', icon: <LayoutOutlined /> },
   { key: '/admin/css-themes', label: 'Temas CSS', icon: <BgColorsOutlined /> },
@@ -162,8 +167,8 @@ export default function AdminLayout() {
   const { token } = theme.useToken();
   const navigate = useNavigate();
   const location = useLocation();
-  const screens = Grid.useBreakpoint();
-  const isDesktop = Boolean(screens.md);
+  const isMobile = useIsMobile();
+  const isDesktop = !isMobile;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -233,6 +238,7 @@ export default function AdminLayout() {
         <Drawer
           title={<Brand size={16} />}
           placement="left"
+          width={280}
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
@@ -242,8 +248,8 @@ export default function AdminLayout() {
         </Drawer>
       )}
 
-      <Layout>
-        <Content style={{ padding: '1.5rem' }}>
+      <Layout style={{ minWidth: 0 }}>
+        <Content style={{ padding: isDesktop ? '1.5rem' : '1rem', minWidth: 0 }}>
           {!isDesktop && (
             <div style={{ marginBottom: '1rem' }}>
               <Button

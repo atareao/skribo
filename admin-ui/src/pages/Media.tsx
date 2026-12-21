@@ -25,6 +25,7 @@ import {
 } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
 import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import FormField from '../components/FormField.tsx';
 import { deleteMedia, listMedia, updateMedia, uploadMedia } from '../api/client';
 import { copyText } from '../utils/clipboard';
@@ -181,6 +182,7 @@ const MediaCard = memo(function MediaCard({ item, onEdit, onDelete, onCopy }: Me
 
 export default function Media(props: MediaProps) {
   const { token } = theme.useToken();
+  const isMobile = useIsMobile();
   const pageSize = props.pageSize ?? 12;
   const [items, setItems] = useState<MediaFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -377,8 +379,9 @@ export default function Media(props: MediaProps) {
         pageSize={pagination.limit}
         total={total}
         onChange={handlePageChange}
-        showQuickJumper
-        showSizeChanger
+        showQuickJumper={!isMobile}
+        showSizeChanger={!isMobile}
+        size={isMobile ? 'small' : undefined}
         style={{ marginTop: token.marginLG }}
       />
 
