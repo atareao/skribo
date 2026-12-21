@@ -137,7 +137,9 @@ export function SeriesDetail() {
   }, [episodes, selectedCommentEpisodeId]);
 
   const { data: commentsData, isLoading: commentsLoading, error: commentsError } = useComments(
-    selectedCommentEpisodeId ? { episode_id: selectedCommentEpisodeId, limit: 100, offset: 0 } : { limit: 100, offset: 0 },
+    selectedCommentEpisodeId
+      ? { episode_id: selectedCommentEpisodeId, page: 1, per_page: 100 }
+      : { page: 1, per_page: 100 },
   );
   const comments = commentsData?.items ?? [];
 

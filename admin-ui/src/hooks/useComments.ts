@@ -1,8 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listComments, approveComment, spamComment, replyComment, deleteComment } from '../api/comments';
+import type { ListCommentsParams } from '../api/comments';
 import type { ListCommentsResponse } from '../types/content';
 
-export function useComments(params: { limit?: number; offset?: number; status?: string; episode_id?: number } = {}) {
+export function useComments(params: ListCommentsParams = {}) {
   return useQuery<ListCommentsResponse>({
     queryKey: ['comments', params],
     queryFn: () => listComments(params),

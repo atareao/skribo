@@ -109,7 +109,7 @@ afterEach(() => {
 
 describe('CommentsDashboard: listado de comentarios', () => {
   it('muestra el skeleton de carga y luego lista los comentarios con su estado', async () => {
-    setupFetch();
+    const { calls } = setupFetch();
     renderDashboard();
 
     expect(screen.getByLabelText('Cargando comentarios')).toBeInTheDocument();
@@ -118,6 +118,13 @@ describe('CommentsDashboard: listado de comentarios', () => {
     expect(screen.getByText('Muy buen episodio, gracias.')).toBeInTheDocument();
     expect(screen.getByText('Pendiente')).toBeInTheDocument();
     expect(screen.queryByLabelText('Cargando comentarios')).not.toBeInTheDocument();
+
+    const listCall = calls.find((c) => c.method === 'GET' && c.url.startsWith('/api/admin/comments'));
+    const params = new URL(listCall?.url ?? '', 'http://localhost').searchParams;
+    expect(params.get('page')).toBe('1');
+    expect(params.get('per_page')).toBe('50');
+    expect(params.has('limit')).toBe(false);
+    expect(params.has('offset')).toBe(false);
   });
 
   it('muestra el estado vacío cuando no hay comentarios', async () => {

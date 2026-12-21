@@ -234,7 +234,7 @@ export default function EpisodeEditor() {
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Error al publicar el episodio');
     }
-  }, [episode, form.title, slugError, publishEpisode]);
+  }, [episode, form, slugError, publishEpisode]);
 
   const handleUnpublish = useCallback(async () => {
     if (!episode) return;

@@ -33,8 +33,8 @@ export function CommentsDashboard() {
   const statusFilter = parseStatusFilter(searchParams.get('status'));
 
   const { data, isLoading, error } = useComments({
-    limit: 50,
-    offset: 0,
+    page: 1,
+    per_page: 50,
     status: statusFilter || undefined,
   });
   const comments = useMemo(() => data?.items ?? [], [data]);

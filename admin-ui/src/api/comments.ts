@@ -1,9 +1,16 @@
 import type { Comment, ListCommentsResponse } from '../types/content';
 
-export async function listComments(params: { limit?: number; offset?: number; status?: string; episode_id?: number } = {}): Promise<ListCommentsResponse> {
+export interface ListCommentsParams {
+  page?: number;
+  per_page?: number;
+  status?: string;
+  episode_id?: number;
+}
+
+export async function listComments(params: ListCommentsParams = {}): Promise<ListCommentsResponse> {
   const search = new URLSearchParams();
-  if (params.limit !== undefined) search.set('limit', String(params.limit));
-  if (params.offset !== undefined) search.set('offset', String(params.offset));
+  if (params.page !== undefined) search.set('page', String(params.page));
+  if (params.per_page !== undefined) search.set('per_page', String(params.per_page));
   if (params.status !== undefined) search.set('status', params.status);
   if (params.episode_id !== undefined) search.set('episode_id', String(params.episode_id));
   const qs = search.toString();

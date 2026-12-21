@@ -395,6 +395,26 @@ describe('SettingsForm: secretos enmascarados', () => {
 
     expect(putBody(calls)['mail.api_key']).toBe('');
   });
+
+  it('tocar un secreto y dejarlo vacío envía "" (limpiar) y nunca la máscara', async () => {
+    const user = userEvent.setup();
+    const { calls } = makeFetch();
+    renderForm();
+
+    await openTab(user, /integraciones/i);
+    const apiKey = await screen.findByLabelText('Clave de API');
+    await user.click(apiKey);
+    await user.type(apiKey, 'a');
+    await user.keyboard('{Backspace}');
+    expect(apiKey).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /guardar/i }));
+    expect(await screen.findByText('Ajustes guardados')).toBeInTheDocument();
+
+    const body = putBody(calls);
+    expect(body['mail.api_key']).toBe('');
+    expect(body).not.toHaveProperty('matrix.access_token');
+    expect(JSON.stringify(body)).not.toContain('•');
+  });
 });
 
 describe('SettingsForm: guardado', () => {

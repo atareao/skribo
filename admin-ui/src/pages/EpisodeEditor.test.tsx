@@ -257,6 +257,23 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
     expect(await screen.findByText('Episodio publicado')).toBeInTheDocument();
   });
 
+  it('publica usando el título cargado del episodio, no el estado inicial vacío', async () => {
+    const user = userEvent.setup();
+    const { calls } = setupFetch();
+    const { title } = await loadEditor();
+
+    expect(title).toHaveValue('Episodio dos');
+
+    await user.click(screen.getByRole('button', { name: 'Publicar ahora' }));
+
+    expect(screen.queryByText('El título es obligatorio')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        calls.some((c) => c.method === 'POST' && c.url === '/api/admin/episodes/5/publish'),
+      ).toBe(true);
+    });
+  });
+
   it('muestra 404 cuando el episodio no existe', async () => {
     setupFetch({
       episodeResponse: () => jsonResponse({ error: 'episode 5 no encontrado' }, 404),
