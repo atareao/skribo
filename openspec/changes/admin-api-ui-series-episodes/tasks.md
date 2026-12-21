@@ -42,8 +42,8 @@
 - [x] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
 
 ### 8.4 Tests & Build
-- [ ] **T8.19** Write vitest tests for key components (render, interactions, validation)
-- [ ] **T8.20** Run `npm run build` + `npx tsc --noEmit` + `npm test` → all pass
+- [x] **T8.19** Write vitest tests for key components (render, interactions, validation)
+- [x] **T8.20** Run `npm run build` + `npx tsc --noEmit` + `npm test` → all pass
 
 ## Phase 9: Final Verification
 
