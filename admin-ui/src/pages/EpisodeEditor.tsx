@@ -5,7 +5,6 @@ import {
   Button,
   DatePicker,
   Empty,
-  Grid,
   Input,
   InputNumber,
   Modal,
@@ -21,6 +20,7 @@ import PageHeader from '../components/PageHeader.tsx';
 import MarkdownEditor from '../components/MarkdownEditor.tsx';
 import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useDeleteEpisode, useEpisode, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
 import { useSeries } from '../hooks/useSeries';
 import type { EpisodeStatus, NewEpisodePayload, SeriesType } from '../types/content';
@@ -123,8 +123,7 @@ function Field({
 export default function EpisodeEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const parsedId = id ? Number(id) : NaN;
   const episodeId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : undefined;

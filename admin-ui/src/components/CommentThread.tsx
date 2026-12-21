@@ -6,6 +6,7 @@ import {
   MessageOutlined,
   StopOutlined,
 } from '@ant-design/icons';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import type { Comment, CommentStatus } from '../types/content';
 
 const { Text, Paragraph } = Typography;
@@ -85,11 +86,13 @@ function buildTree(comments: Comment[]): CommentNode[] {
 function CommentNodeCard({
   node,
   depth,
+  indentStep,
   onAction,
   actionLoadingId,
 }: {
   node: CommentNode;
   depth: number;
+  indentStep: number;
   onAction: CommentThreadProps['onAction'];
   actionLoadingId?: number | null;
 }) {
@@ -108,7 +111,7 @@ function CommentNodeCard({
   };
 
   return (
-    <div style={{ marginLeft: depth > 0 ? 24 : 0 }}>
+    <div style={{ marginLeft: depth > 0 ? indentStep : 0 }}>
       <Card
         size="small"
         style={{ marginBottom: 12 }}
@@ -125,7 +128,7 @@ function CommentNodeCard({
             </Space>
           </Space>
 
-          <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+          <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
             {node.content_md}
           </Paragraph>
 
@@ -206,6 +209,7 @@ function CommentNodeCard({
               key={child.id}
               node={child}
               depth={depth + 1}
+              indentStep={indentStep}
               onAction={onAction}
               actionLoadingId={actionLoadingId}
             />
@@ -230,6 +234,8 @@ export default function CommentThread({
   actionLoadingId = null,
 }: CommentThreadProps) {
   const roots = useMemo(() => buildTree(comments), [comments]);
+  const isMobile = useIsMobile();
+  const indentStep = isMobile ? 12 : 24;
 
   if (comments.length === 0) {
     return <Empty description="No hay comentarios" />;
@@ -242,6 +248,7 @@ export default function CommentThread({
           key={node.id}
           node={node}
           depth={0}
+          indentStep={indentStep}
           onAction={onAction}
           actionLoadingId={actionLoadingId}
         />

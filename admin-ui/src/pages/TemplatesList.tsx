@@ -4,6 +4,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { deleteTemplate, listTemplates } from '../api/templates';
 import type { TemplateSummary } from '../types/templates';
 import { errorMessage, formatDate, formatVersion } from './template-helpers.ts';
@@ -11,6 +12,7 @@ import { errorMessage, formatDate, formatVersion } from './template-helpers.ts';
 export default function TemplatesList() {
   const { token } = theme.useToken();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<TemplateSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -197,8 +199,9 @@ export default function TemplatesList() {
         pageSize={pagination.limit}
         total={total}
         onChange={handlePageChange}
-        showQuickJumper
-        showSizeChanger
+        showQuickJumper={!isMobile}
+        showSizeChanger={!isMobile}
+        size={isMobile ? 'small' : undefined}
         style={{ marginTop: token.marginLG }}
       />
     </div>

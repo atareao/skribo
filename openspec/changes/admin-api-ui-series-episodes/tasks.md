@@ -39,7 +39,7 @@
 - [x] **T8.15** `SeasonEpisodeTable` (grouped, drag-drop, virtualized)
 - [x] **T8.16** `CommentThread` (tree view, reply forms)
 - [x] **T8.17** `RedirectPatternBuilder` (placeholder helper + live preview)
-- [ ] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
+- [x] **T8.18** Responsive: Drawer (<768px) / Sider+Modal (≥768px)
 
 ### 8.4 Tests & Build
 - [ ] **T8.19** Write vitest tests for key components (render, interactions, validation)

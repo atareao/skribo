@@ -5,7 +5,6 @@ import {
   Button,
   Collapse,
   Empty,
-  Grid,
   Select,
   Space,
   Tag,
@@ -14,6 +13,7 @@ import {
 } from 'antd';
 import PageHeader from '../components/PageHeader.tsx';
 import SeasonEpisodeTable from '../components/SeasonEpisodeTable';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeries } from '../hooks/useSeries';
 import { useEpisodes, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import type { Episode } from '../types/content';
@@ -43,8 +43,7 @@ function statusColor(status: string): string {
 }
 
 export function EpisodesList() {
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawSeries = searchParams.get('series');

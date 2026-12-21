@@ -227,6 +227,7 @@ function SeasonTable({
       dataSource={orderedEpisodes}
       pagination={false}
       loading={loading}
+      scroll={{ x: 'max-content' }}
       locale={{ emptyText: 'Sin episodios en esta temporada' }}
       components={
         canDrag

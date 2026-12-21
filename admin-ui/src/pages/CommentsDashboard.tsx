@@ -118,7 +118,11 @@ export function CommentsDashboard() {
       />
 
       <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
-        <div role="group" aria-label="Filtrar por estado">
+        <div
+          role="group"
+          aria-label="Filtrar por estado"
+          style={{ maxWidth: '100%', overflowX: 'auto' }}
+        >
           <Space wrap size="small" align="center">
             <Text strong>Estado</Text>
             <Radio.Group

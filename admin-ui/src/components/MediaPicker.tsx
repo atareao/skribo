@@ -1,8 +1,9 @@
-import { Alert, Button, Empty, List, Modal, Pagination, Space, Spin, Typography, Upload, message } from 'antd';
+import { Alert, Button, Drawer, Empty, List, Modal, Pagination, Space, Spin, Typography, Upload, message } from 'antd';
 import type { UploadProps } from 'antd';
 import { FileOutlined, InboxOutlined } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { listMedia, uploadMedia } from '../api/client';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { copyText } from '../utils/clipboard';
 import type { MediaFile } from '../types/content';
 
@@ -125,6 +126,7 @@ export default function MediaPicker({
   pageSize = 8,
   title = 'Seleccionar medio',
 }: MediaPickerProps) {
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<MediaFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,6 +187,64 @@ export default function MediaPicker({
     [],
   );
 
+  const content = (
+    <Space orientation="vertical" style={{ width: '100%' }} size="middle">
+      <Upload.Dragger
+        multiple
+        customRequest={handleUpload}
+        showUploadList={{ showRemoveIcon: false }}
+      >
+        <p className="ant-upload-drag-icon">
+          <InboxOutlined />
+        </p>
+        <p className="ant-upload-text">Arrastra un fichero aquí o haz clic para subirlo</p>
+      </Upload.Dragger>
+
+      {error ? <Alert type="error" title={error} showIcon /> : null}
+
+      {loading ? (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem 0' }}>
+          <Spin aria-label="Cargando medios" />
+        </div>
+      ) : (
+        <List<MediaFile>
+          grid={{ gutter: 12, xs: 1, sm: 2, md: 3, lg: 4 }}
+          dataSource={items}
+          locale={{ emptyText: <Empty description="No hay ficheros en la biblioteca" /> }}
+          renderItem={(item) => (
+            <List.Item>
+              <PickerCard item={item} onSelect={onSelect} />
+            </List.Item>
+          )}
+        />
+      )}
+
+      <Pagination
+        current={page}
+        pageSize={pageSize}
+        total={total}
+        onChange={(p) => setPage(p)}
+        size="small"
+        showSizeChanger={false}
+      />
+    </Space>
+  );
+
+  if (isMobile) {
+    return (
+      <Drawer
+        title={title}
+        open={open}
+        onClose={onCancel}
+        placement="right"
+        width="100%"
+        styles={{ body: { display: 'flex', flexDirection: 'column' } }}
+      >
+        {content}
+      </Drawer>
+    );
+  }
+
   return (
     <Modal
       title={title}
@@ -194,46 +254,7 @@ export default function MediaPicker({
       width={900}
       destroyOnHidden
     >
-      <Space orientation="vertical" style={{ width: '100%' }} size="middle">
-        <Upload.Dragger
-          multiple
-          customRequest={handleUpload}
-          showUploadList={{ showRemoveIcon: false }}
-        >
-          <p className="ant-upload-drag-icon">
-            <InboxOutlined />
-          </p>
-          <p className="ant-upload-text">Arrastra un fichero aquí o haz clic para subirlo</p>
-        </Upload.Dragger>
-
-        {error ? <Alert type="error" title={error} showIcon /> : null}
-
-        {loading ? (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem 0' }}>
-            <Spin aria-label="Cargando medios" />
-          </div>
-        ) : (
-          <List<MediaFile>
-            grid={{ gutter: 12, xs: 1, sm: 2, md: 3, lg: 4 }}
-            dataSource={items}
-            locale={{ emptyText: <Empty description="No hay ficheros en la biblioteca" /> }}
-            renderItem={(item) => (
-              <List.Item>
-                <PickerCard item={item} onSelect={onSelect} />
-              </List.Item>
-            )}
-          />
-        )}
-
-        <Pagination
-          current={page}
-          pageSize={pageSize}
-          total={total}
-          onChange={(p) => setPage(p)}
-          size="small"
-          showSizeChanger={false}
-        />
-      </Space>
+      {content}
     </Modal>
   );
 }

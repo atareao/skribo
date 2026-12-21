@@ -213,6 +213,8 @@ export default function MarkdownEditor({ value, onChange, placeholder }: Markdow
               borderRadius: 8,
               padding: '0.75rem 1rem',
               background: '#fafafa',
+              minWidth: 0,
+              overflowWrap: 'anywhere',
             }}
           >
             <MarkdownPreview markdown={value} />

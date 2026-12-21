@@ -5,7 +5,6 @@ import {
   Button,
   Drawer,
   Form,
-  Grid,
   Input,
   Modal,
   Popconfirm,
@@ -21,6 +20,7 @@ import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader.tsx';
 import SeriesTypeSelector from '../components/SeriesTypeSelector';
 import type { SeriesKind } from '../components/SeriesTypeSelector';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeries, useCreateSeries, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
 import type { NewSeriesPayload, Series, SeriesStatus, SeriesType } from '../types/content';
 
@@ -79,8 +79,7 @@ function toPayload(values: SeriesFormValues): NewSeriesPayload {
 
 export function SeriesList() {
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -322,10 +321,10 @@ export function SeriesList() {
         />
       ) : null}
 
-      <Space wrap style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
         <Select
           aria-label="Filtrar por tipo"
-          style={{ width: 200 }}
+          style={{ width: isMobile ? '100%' : 200 }}
           value={typeFilter}
           options={TYPE_FILTER_OPTIONS}
           onChange={(v: string) => {
@@ -335,7 +334,7 @@ export function SeriesList() {
         />
         <Select
           aria-label="Filtrar por estado"
-          style={{ width: 200 }}
+          style={{ width: isMobile ? '100%' : 200 }}
           value={statusFilter}
           options={STATUS_FILTER_OPTIONS}
           onChange={(v: string) => {
@@ -343,23 +342,33 @@ export function SeriesList() {
             setPage(1);
           }}
         />
-      </Space>
+      </div>
 
-      <Table<Series>
-        rowKey="id"
-        loading={isLoading}
-        dataSource={items}
-        columns={columns}
-        pagination={false}
-        locale={{ emptyText: isLoading ? ' ' : 'No hay series que mostrar' }}
-      />
+      <div style={{ width: '100%', overflowX: isMobile ? 'auto' : undefined }}>
+        <Table<Series>
+          rowKey="id"
+          loading={isLoading}
+          dataSource={items}
+          columns={columns}
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          locale={{ emptyText: isLoading ? ' ' : 'No hay series que mostrar' }}
+        />
+      </div>
 
-      <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
+      <div
+        style={{
+          marginTop: 16,
+          display: 'flex',
+          justifyContent: isMobile ? 'center' : 'flex-end',
+        }}
+      >
         <Pagination
           current={page}
           pageSize={pageSize}
           total={total}
-          showSizeChanger
+          showSizeChanger={!isMobile}
+          size={isMobile ? 'small' : undefined}
           onChange={(p: number, ps: number) => {
             setPage(p);
             setPageSize(ps);

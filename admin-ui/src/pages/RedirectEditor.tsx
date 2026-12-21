@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Empty,
-  Grid,
   Input,
   Modal,
   Result,
@@ -16,6 +15,7 @@ import {
 } from 'antd';
 import PageHeader from '../components/PageHeader.tsx';
 import RedirectPatternBuilder from '../components/RedirectPatternBuilder.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
   useCreateRedirect,
   useDeleteRedirect,
@@ -162,8 +162,7 @@ function Field({
 export default function RedirectEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const isCreate = !id;
 

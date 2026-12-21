@@ -97,7 +97,11 @@ export default function RedirectPatternBuilder({
   }, [value, preview.resolved, matchPrefix]);
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
+    <Space
+      direction="vertical"
+      size="middle"
+      style={{ display: 'flex', width: '100%', minWidth: 0, overflowWrap: 'anywhere' }}
+    >
       <div>
         <Text strong style={{ display: 'block', marginBottom: 8 }}>
           Tokens disponibles

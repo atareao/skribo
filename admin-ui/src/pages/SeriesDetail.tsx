@@ -7,7 +7,6 @@ import {
   Drawer,
   Empty,
   Form,
-  Grid,
   Input,
   InputNumber,
   Modal,
@@ -25,6 +24,7 @@ import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import CommentThread from '../components/CommentThread';
 import type { CommentAction } from '../components/CommentThread';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
@@ -88,8 +88,7 @@ function toSeriesPayload(
 
 export function SeriesDetail() {
   const { id } = useParams<{ id: string }>();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const { data: series, isLoading, error } = useSeriesDetail(id);
   const updateSeries = useUpdateSeries();
@@ -310,12 +309,12 @@ export function SeriesDetail() {
       <Form.Item label="Slug" name="slug">
         <Input placeholder="slug-del-episodio (opcional)" />
       </Form.Item>
-      <Space style={{ display: 'flex' }} align="start">
+      <Space style={{ display: 'flex', width: '100%' }} align="start" wrap>
         <Form.Item label="Temporada" name="season">
-          <InputNumber min={1} style={{ width: 140 }} />
+          <InputNumber min={1} style={{ width: isMobile ? '100%' : 140 }} />
         </Form.Item>
         <Form.Item label="Número" name="number">
-          <InputNumber min={1} style={{ width: 140 }} />
+          <InputNumber min={1} style={{ width: isMobile ? '100%' : 140 }} />
         </Form.Item>
       </Space>
       <Form.Item label="Estado" name="status" initialValue="draft">
@@ -368,7 +367,7 @@ export function SeriesDetail() {
             />
           </Form.Item>
           <Form.Item label="Orden (sort_order)" name="sort_order" extra="Valor informativo; el reordenado global se gestiona desde el listado de series.">
-            <InputNumber min={0} style={{ width: 200 }} />
+            <InputNumber min={0} style={{ width: isMobile ? '100%' : 200 }} />
           </Form.Item>
           <Button type="primary" onClick={() => void handleSaveGeneral()} loading={updateSeries.isPending}>
             Guardar cambios
@@ -557,7 +556,12 @@ export function SeriesDetail() {
         description={`Serie (${series.type}) · ${series.status === 'active' ? 'Activa' : 'Archivada'}`}
       />
 
-      <Tabs defaultActiveKey="general" items={tabItems} />
+      <Tabs
+        defaultActiveKey="general"
+        items={tabItems}
+        tabBarGutter={isMobile ? 12 : 24}
+        tabBarStyle={{ whiteSpace: 'nowrap' }}
+      />
 
       {isMobile ? (
         <Drawer

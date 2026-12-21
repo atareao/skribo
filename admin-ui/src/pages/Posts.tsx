@@ -3,6 +3,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { apiGet, deletePost } from '../api/client';
 import type { ListPostsResponse, Post, PostStatus, PostType } from '../types/content';
 
@@ -62,6 +63,7 @@ export interface PostsProps {
 export default function Posts(props: PostsProps) {
   const { token } = theme.useToken();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const propPostType = props.postType;
@@ -253,7 +255,7 @@ export default function Posts(props: PostsProps) {
             placeholder="Buscar posts..."
             defaultValue={currentQ}
             onChange={handleSearchChange}
-            style={{ width: 300 }}
+            style={{ width: isMobile ? '100%' : 300 }}
           />
         </form>
         <Flex
@@ -264,14 +266,14 @@ export default function Posts(props: PostsProps) {
         >
           <Select
             aria-label="Filtrar por tipo"
-            style={{ width: 120 }}
+            style={{ width: isMobile ? '100%' : 120 }}
             value={currentPostType || ''}
             options={POST_TYPE_OPTIONS}
             onChange={(v: string) => handlePostTypeChange(v as PostType | '')}
           />
           <Select
             aria-label="Filtrar por estado"
-            style={{ width: 120 }}
+            style={{ width: isMobile ? '100%' : 120 }}
             value={currentStatus || ''}
             options={POST_STATUS_OPTIONS}
             onChange={(v: string) => handleStatusChange(v as PostStatus | '')}
@@ -281,26 +283,30 @@ export default function Posts(props: PostsProps) {
 
       {error && <Alert type="error" title={error} showIcon style={{ marginBottom: token.margin }} />}
 
-      <Table<Post>
-        rowKey="id"
-        loading={loading}
-        dataSource={posts}
-        columns={columns}
-        pagination={false}
-        locale={{
-          emptyText: loading ? null : (
-            <Empty description="No hay posts que mostrar" />
-          ),
-        }}
-      />
+      <div style={{ width: '100%', overflowX: isMobile ? 'auto' : undefined }}>
+        <Table<Post>
+          rowKey="id"
+          loading={loading}
+          dataSource={posts}
+          columns={columns}
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          locale={{
+            emptyText: loading ? null : (
+              <Empty description="No hay posts que mostrar" />
+            ),
+          }}
+        />
+      </div>
 
       <Pagination
         current={currentPage}
         pageSize={pagination.limit}
         total={total}
         onChange={handlePageChange}
-        showQuickJumper
-        showSizeChanger
+        showQuickJumper={!isMobile}
+        showSizeChanger={!isMobile}
+        size={isMobile ? 'small' : undefined}
         style={{ marginTop: token.marginLG }}
       />
     </div>

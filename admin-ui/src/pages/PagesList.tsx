@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Button,
-  Grid,
   Pagination,
   Popconfirm,
   Select,
@@ -15,6 +14,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePages, useDeletePage } from '../hooks/usePages';
 import type { Page, PageStatus } from '../types/content';
 
@@ -35,8 +35,7 @@ const STATUS_META: Record<PageStatus, { color: string; label: string }> = {
 
 export function PagesList() {
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [page, setPage] = useState(1);
@@ -190,17 +189,25 @@ export function PagesList() {
           dataSource={items}
           columns={columns}
           pagination={false}
+          scroll={{ x: 'max-content' }}
           locale={{ emptyText: isLoading ? ' ' : 'No hay páginas que mostrar' }}
         />
       </div>
 
       {total > 0 ? (
-        <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            marginTop: 16,
+            display: 'flex',
+            justifyContent: isMobile ? 'center' : 'flex-end',
+          }}
+        >
           <Pagination
             current={page}
             pageSize={pageSize}
             total={total}
             showSizeChanger={!isMobile}
+            size={isMobile ? 'small' : undefined}
             onChange={(p: number, ps: number) => {
               setPage(p);
               setPageSize(ps);

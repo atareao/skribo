@@ -85,7 +85,7 @@ function AudioMetaFields({
 }) {
   const audio: AudioMetaValue = value ?? { url: '' };
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+    <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
       <div>
         <Text strong>
           URL de audio <Text type="danger">*</Text>
@@ -158,7 +158,7 @@ function VideoMetaFields({
 }) {
   const video: VideoMetaValue = value ?? { url: '', platform: 'youtube' };
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+    <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
       <div>
         <Text strong>
           URL de vídeo <Text type="danger">*</Text>
@@ -218,7 +218,7 @@ function SoftwareMetaFields({
 }) {
   const software: SoftwareMetaValue = value ?? {};
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+    <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
       <div>
         <Text strong>URL del repositorio</Text>
         <Input
@@ -426,7 +426,7 @@ export default function EpisodeMetaForm({ seriesType, value, onChange }: Episode
         <Text strong style={{ display: 'block', marginBottom: 8, fontSize: 15 }}>
           Metadatos generales
         </Text>
-        <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+        <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
           <div>
             <Text strong>ID de Gist</Text>
             <Input

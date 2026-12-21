@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Empty,
-  Grid,
   Input,
   Modal,
   Result,
@@ -17,6 +16,7 @@ import {
 } from 'antd';
 import PageHeader from '../components/PageHeader.tsx';
 import MarkdownEditor from '../components/MarkdownEditor.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useCreatePage, useDeletePage, usePage, useUpdatePage } from '../hooks/usePages';
 import type { NewPagePayload, PageStatus } from '../types/content';
 
@@ -120,8 +120,7 @@ function validateSlug(slug: string): string | null {
 export default function PageEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const isCreate = !id;
 

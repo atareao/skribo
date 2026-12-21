@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Empty,
-  Grid,
   Pagination,
   Popconfirm,
   Space,
@@ -15,6 +14,7 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useRedirects, useDeleteRedirect } from '../hooks/useRedirects';
 import type { Redirect } from '../types/redirects';
 
@@ -29,8 +29,7 @@ const CODE_COLORS: Record<number, string> = {
 
 export function RedirectsList() {
   const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.md;
+  const isMobile = useIsMobile();
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -175,6 +174,7 @@ export function RedirectsList() {
           dataSource={items}
           columns={columns}
           pagination={false}
+          scroll={{ x: 'max-content' }}
           locale={{
             emptyText: isLoading ? null : <Empty description="No hay redirecciones que mostrar" />,
           }}
@@ -182,12 +182,19 @@ export function RedirectsList() {
       </div>
 
       {total > 0 ? (
-        <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            marginTop: 16,
+            display: 'flex',
+            justifyContent: isMobile ? 'center' : 'flex-end',
+          }}
+        >
           <Pagination
             current={page}
             pageSize={pageSize}
             total={total}
             showSizeChanger={!isMobile}
+            size={isMobile ? 'small' : undefined}
             onChange={(p: number, ps: number) => {
               setPage(p);
               setPageSize(ps);
