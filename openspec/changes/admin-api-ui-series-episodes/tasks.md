@@ -28,7 +28,7 @@
 - [ ] **T8.6** `EpisodesList` (SeasonEpisodeTable, drag-drop reorder, inline status)
 - [x] **T8.7** `EpisodeEditor` (Tabs: Contenido, Metadatos, SEO, Publicación)
 - [x] **T8.8** `PagesList` + `PageEditor`
-- [ ] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
+- [x] **T8.9** `CommentsDashboard` (global filters, bulk actions, thread modal)
 - [ ] **T8.10** `RedirectsList` + Editor (RedirectPatternBuilder)
 - [ ] **T8.11** `SettingsForm` (sections, masked secrets)
 
