@@ -99,3 +99,40 @@ export async function reorderEpisodes(payload: { episode_orders: { id: number; s
 
   return resp.json() as Promise<{ ok: boolean }>;
 }
+
+export async function updateEpisode(id: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: any }): Promise<Episode> {
+  const resp = await fetch(`/api/admin/episodes/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('Sesión expirada o no autorizada');
+  }
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(text || 'Error al actualizar episodio');
+  }
+
+  return resp.json() as Promise<Episode>;
+}
+
+export async function deleteEpisode(id: number): Promise<{ ok: boolean }> {
+  const resp = await fetch(`/api/admin/episodes/${id}`, {
+    method: 'DELETE',
+    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+    credentials: 'include',
+  });
+
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('Sesión expirada o no autorizada');
+  }
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(text || 'Error al eliminar episodio');
+  }
+
+  return resp.json() as Promise<{ ok: boolean }>;
+}

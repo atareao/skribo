@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { listEpisodesBySeries, getEpisode, createEpisode, publishEpisode, reorderEpisodes } from '../api/episodes';
+import { listEpisodesBySeries, getEpisode, createEpisode, publishEpisode, reorderEpisodes, updateEpisode, deleteEpisode } from '../api/episodes';
 import type { NewEpisodePayload, ListEpisodesResponse, Episode } from '../types/content';
 
 export function useEpisodes(seriesId: number | undefined, params: { limit?: number; offset?: number; status?: string } = {}) {
@@ -46,6 +46,30 @@ export function useReorderEpisodes() {
     mutationFn: (payload: { episode_orders: { id: number; sort_order: number }[] }) => reorderEpisodes(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['episodes'] });
+    },
+  });
+}
+
+export function useUpdateEpisode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number, payload: NewEpisodePayload }) => updateEpisode(id, payload),
+    onSuccess: (_data, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: ['episode', id] });
+      void queryClient.invalidateQueries({ queryKey: ['episodes'] });
+      void queryClient.invalidateQueries({ queryKey: ['series'] });
+    },
+  });
+}
+
+export function useDeleteEpisode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => deleteEpisode(id),
+    onSuccess: (_data, id) => {
+      void queryClient.invalidateQueries({ queryKey: ['episode', id] });
+      void queryClient.invalidateQueries({ queryKey: ['episodes'] });
+      void queryClient.invalidateQueries({ queryKey: ['series'] });
     },
   });
 }
