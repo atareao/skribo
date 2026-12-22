@@ -56,7 +56,10 @@ export function EpisodesList() {
     error: seriesError,
   } = useSeries({ limit: 200, offset: 0 });
 
-  const seriesItems = seriesData?.items ?? [];
+// react-query (useSeries) devuelve `data` reference-stable entre renders, así
+// que el memo evita recrear el array `[]` en cada render y estabiliza las
+// dependencias de abajo (#97).
+  const seriesItems = useMemo(() => seriesData?.items ?? [], [seriesData]);
 
   const selectedSeries = useMemo(
     () => seriesItems.find((s) => s.id === seriesId),
