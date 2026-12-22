@@ -1,8 +1,10 @@
-import { Table, Input, Select, Pagination, Alert, Button } from 'antd';
+import { Table, Input, Select, Pagination, Alert, Button, Empty, Flex, Popconfirm, Space, theme, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiGet } from '../api/client';
+import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
+import { apiGet, deletePost } from '../api/client';
 import type { ListPostsResponse, Post, PostStatus, PostType } from '../types/content';
 
 const POST_TYPES: PostType[] = ['post', 'page', 'tutorial', 'chapter', 'podcast', 'software', 'note'];
@@ -22,6 +24,24 @@ function isPostType(v: string | null): v is PostType {
 function isPostStatus(v: string | null): v is PostStatus {
   return v !== null && (POST_STATUSES as readonly string[]).includes(v);
 }
+const PUBLIC_PREFIX = {
+  post: '/post',
+  page: '/page',
+  tutorial: '/tutorial',
+  podcast: '/podcast',
+  software: '/software',
+  note: '/note',
+} as const;
+
+/** URL pública de un post según su tipo; los capítulos no tienen URL propia en el listado. */
+function publicPostUrl(post: Pick<Post, 'post_type' | 'slug'>): string | null {
+  if (post.post_type === 'chapter' || !post.slug) return null;
+  const path = `${PUBLIC_PREFIX[post.post_type]}/${post.slug}/`;
+  // En dev Vite sirve /admin/ en 5173 y el path relativo caería en Vite (404/base);
+  // apuntar al backend. En prod mismo origen, relativo.
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
+}
+
 function errorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : fallback;
   if (!raw) return fallback;
@@ -41,7 +61,9 @@ export interface PostsProps {
 }
 
 export default function Posts(props: PostsProps) {
+  const { token } = theme.useToken();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const propPostType = props.postType;
@@ -62,6 +84,8 @@ export default function Posts(props: PostsProps) {
   const [error, setError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({ limit: 10, offset: 0 });
   const [total, setTotal] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,7 +132,7 @@ export default function Posts(props: PostsProps) {
       cancelled = true;
       controller.abort();
     };
-  }, [currentPostType, currentStatus, currentQ, pagination.limit, pagination.offset]);
+  }, [currentPostType, currentStatus, currentQ, pagination.limit, pagination.offset, reloadKey]);
 
   useEffect(() => () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -149,6 +173,31 @@ export default function Posts(props: PostsProps) {
 
   const currentPage = pagination.limit > 0 ? Math.floor(pagination.offset / pagination.limit) + 1 : 1;
 
+  const handleDelete = useCallback(
+    async (post: Post) => {
+      setDeletingId(post.id);
+      try {
+        await deletePost(post.id);
+        void message.success('Post borrado');
+        // Patrón Media: si era el último elemento de una página >1, retroceder
+        // de página ya recarga la lista; en el resto, bump de reloadKey.
+        if (posts.length === 1 && pagination.offset > 0) {
+          setPagination((prev) => ({
+            limit: prev.limit,
+            offset: Math.max(0, prev.offset - prev.limit),
+          }));
+        } else {
+          setReloadKey((k) => k + 1);
+        }
+      } catch (err) {
+        void message.error(errorMessage(err, 'Error al borrar el post'));
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [posts.length, pagination.offset],
+  );
+
   const columns: ColumnsType<Post> = useMemo(() => [
     { title: 'Título', dataIndex: 'title', key: 'title' },
     { title: 'Tipo', dataIndex: 'post_type', key: 'post_type' },
@@ -157,62 +206,108 @@ export default function Posts(props: PostsProps) {
     {
       title: 'Acciones',
       key: 'actions',
-      render: (_v: unknown, record: Post) => (
-        <Button aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
-      ),
+      render: (_v: unknown, record: Post) => {
+        const url = publicPostUrl(record);
+        return (
+          <Space size="small">
+            <Button aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/posts/${record.id}`)}>Editar</Button>
+            {record.status === "published" && record.visibility === "public" && record.slug && url !== null ? (
+              <Button
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Mostrar ${record.title}`}
+              >
+                Mostrar
+              </Button>
+            ) : null}
+            <Popconfirm
+              title="¿Borrar este post?"
+              description="Esta acción no se puede deshacer."
+              okText="Borrar"
+              cancelText="Cancelar"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <Button danger aria-label={`Borrar ${record.title}`} loading={deletingId === record.id}>
+                Borrar
+              </Button>
+            </Popconfirm>
+          </Space>
+        );
+      },
     },
-  ], [navigate]);
+  ], [navigate, handleDelete, deletingId]);
 
   return (
-    <div style={{ padding: '2rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h2>Posts</h2>
-        <div style={{ marginBottom: '1rem' }}>
-          <Button type="primary" onClick={() => navigate('/admin/posts/new')}>Nuevo</Button>
-        </div>
+    <div>
+      <div data-testid="posts-header" style={{ marginBottom: token.marginLG }}>
+        <PageHeader
+          title="Posts"
+          extra={
+            <Button type="primary" onClick={() => navigate('/admin/posts/new')}>
+              Nuevo
+            </Button>
+          }
+        />
         <form onSubmit={(e) => e.preventDefault()}>
           <Input.Search
             placeholder="Buscar posts..."
             defaultValue={currentQ}
             onChange={handleSearchChange}
-            style={{ width: '300px' }}
+            style={{ width: isMobile ? '100%' : 300 }}
           />
         </form>
-        <div style={{ marginBottom: '1rem' }}>
+        <Flex
+          data-testid="posts-filters"
+          gap={token.marginXS}
+          wrap="wrap"
+          style={{ marginTop: token.marginXS, marginBottom: token.margin }}
+        >
           <Select
             aria-label="Filtrar por tipo"
-            style={{ width: 120 }}
+            style={{ width: isMobile ? '100%' : 120 }}
             value={currentPostType || ''}
             options={POST_TYPE_OPTIONS}
             onChange={(v: string) => handlePostTypeChange(v as PostType | '')}
           />
           <Select
             aria-label="Filtrar por estado"
-            style={{ width: 120, marginLeft: '0.5rem' }}
+            style={{ width: isMobile ? '100%' : 120 }}
             value={currentStatus || ''}
             options={POST_STATUS_OPTIONS}
             onChange={(v: string) => handleStatusChange(v as PostStatus | '')}
           />
-        </div>
+        </Flex>
       </div>
 
-      {error && <Alert type="error" title={error} showIcon style={{ marginBottom: '1rem' }} />}
+      {error && <Alert type="error" title={error} showIcon style={{ marginBottom: token.margin }} />}
 
-      <Table<Post>
-        rowKey="id"
-        loading={loading}
-        dataSource={posts}
-        columns={columns}
-        pagination={false}
-      />
+      <div style={{ width: '100%', overflowX: isMobile ? 'auto' : undefined }}>
+        <Table<Post>
+          rowKey="id"
+          loading={loading}
+          dataSource={posts}
+          columns={columns}
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          locale={{
+            emptyText: loading ? null : (
+              <Empty description="No hay posts que mostrar" />
+            ),
+          }}
+        />
+      </div>
 
       <Pagination
         current={currentPage}
         pageSize={pagination.limit}
         total={total}
         onChange={handlePageChange}
-        showQuickJumper
-        showSizeChanger
+        showQuickJumper={!isMobile}
+        showSizeChanger={!isMobile}
+        size={isMobile ? 'small' : undefined}
+        style={{ marginTop: token.marginLG }}
       />
     </div>
   );

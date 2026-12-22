@@ -1,0 +1,78 @@
+import { render, screen } from '@testing-library/react';
+import { setupUser } from '../test-utils/user';
+import { ConfigProvider } from 'antd';
+import { describe, expect, it, vi } from 'vitest';
+import PageHeader from './PageHeader.tsx';
+
+describe('PageHeader', () => {
+  it('renderiza heading semántico sr-only, descripción y acciones', async () => {
+    const user = setupUser();
+    const onAction = vi.fn();
+    render(
+      <PageHeader
+        title="Posts"
+        description="Gestiona las entradas"
+        extra={
+          <button type="button" onClick={onAction}>
+            Nuevo
+          </button>
+        }
+      />,
+    );
+
+    const heading = screen.getByRole('heading', { name: 'Posts' });
+    expect(heading).toBeInTheDocument();
+    expect(heading.tagName).toBe('H2');
+    // Visualmente oculto (sr-only), no título prominente visible.
+    expect(heading).toHaveStyle({ position: 'absolute', width: '1px', height: '1px' });
+
+    expect(screen.getByText('Gestiona las entradas')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /nuevo/i }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('deriva los espaciados de los tokens del tema', () => {
+    const { container } = render(
+      <ConfigProvider
+        theme={{ token: { marginLG: 23, marginSM: 11, margin: 17, marginXXS: 3, marginXS: 5 } }}
+      >
+        <PageHeader
+          title="Posts"
+          description="Gestiona las entradas"
+          extra={<button type="button">Nuevo</button>}
+        />
+      </ConfigProvider>,
+    );
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.style.marginBottom).toBe('23px');
+    expect(root.style.rowGap).toBe('11px');
+    expect(root.style.columnGap).toBe('17px');
+
+    const actions = screen.getByRole('button', { name: /nuevo/i }).parentElement as HTMLElement;
+    expect(actions.style.gap).toBe('5px');
+  });
+
+  it('usa los valores por defecto de antd sin ConfigProvider', () => {
+    const { container } = render(
+      <PageHeader
+        title="Posts"
+        description="Gestiona las entradas"
+        extra={<button type="button">Nuevo</button>}
+      />,
+    );
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.style.marginBottom).toBe('24px');
+    expect(root.style.rowGap).toBe('12px');
+    expect(root.style.columnGap).toBe('16px');
+
+    const actions = screen.getByRole('button', { name: /nuevo/i }).parentElement as HTMLElement;
+    expect(actions.style.gap).toBe('8px');
+  });
+
+  it('no renderiza nada cuando no hay título, descripción ni acciones', () => {
+    const { container } = render(<PageHeader />);
+    expect(container.firstChild).toBeNull();
+  });
+});

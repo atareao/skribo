@@ -34,6 +34,18 @@ export interface Post {
   chapter_order: number;
   featured_media_id?: string | null;
   featured_image_url?: string | null;
+  // Campos SEO (override opcional; si no se definen, se derivan en render).
+  // `robots_noindex` lo serializa el backend como i64 (0/1), no boolean.
+  meta_title?: string | null;
+  meta_description?: string | null;
+  canonical_url?: string | null;
+  og_title?: string | null;
+  og_description?: string | null;
+  og_image_id?: string | null;
+  robots_noindex?: number;
+  focus_keyword?: string | null;
+  // Plantilla pública opcional; null/ausente = automática por tipo.
+  template_name?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -73,6 +85,17 @@ export interface NewPost {
   chapter_order?: number;
   password_hash?: string;
   featured_media_id?: string | null;
+  // Campos SEO (override opcional). `robots_noindex` va como i64 0/1.
+  meta_title?: string | null;
+  meta_description?: string | null;
+  canonical_url?: string | null;
+  og_title?: string | null;
+  og_description?: string | null;
+  og_image_id?: string | null;
+  robots_noindex?: 0 | 1;
+  focus_keyword?: string | null;
+  // Plantilla pública opcional; null = automática por tipo.
+  template_name?: string | null;
   podcast?: PodcastMeta | null;
   software?: SoftwareMeta | null;
   term_slugs?: string[];
@@ -140,3 +163,175 @@ export interface MediaListResponse {
   offset: number;
 }
 
+
+// --- Series / Episodes / Pages / Comments (admin API series-episodes model) ---
+
+export type SeriesType = 'post' | 'podcast' | 'show' | 'lesson' | 'newsletter';
+export type SeriesStatus = 'active' | 'archived';
+
+export interface Series {
+  id: number;
+  slug: string;
+  type: SeriesType;
+  title: string;
+  description?: string | null;
+  description_html?: string | null;
+  cover_image?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  intro_content_md?: string | null;
+  intro_content_html?: string | null;
+  allow_comments_on_intro: boolean;
+  default_season: number;
+  status: SeriesStatus;
+  sort_order?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NewSeriesPayload {
+  slug: string;
+  type: string;
+  title: string;
+  description?: string | null;
+  description_html?: string | null;
+  cover_image?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  intro_content_md?: string | null;
+  intro_content_html?: string | null;
+  allow_comments_on_intro?: boolean;
+  default_season?: number;
+  status: string;
+}
+
+export interface ListSeriesResponse {
+  items: Series[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ReorderSeriesPayload {
+  series_orders: { id: number; sort_order: number }[];
+}
+
+export type EpisodeStatus = 'draft' | 'published' | 'archived' | 'scheduled';
+
+export interface Episode {
+  id: number;
+  series_id: number;
+  number: number;
+  season: number;
+  slug: string;
+  title: string;
+  content_md: string;
+  content_html?: string | null;
+  excerpt?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  status: EpisodeStatus;
+  published_at?: string | null;
+  scheduled_at?: string | null;
+  meta?: Record<string, unknown> | null;
+  sort_order?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NewEpisodePayload {
+  number?: number | null;
+  season?: number | null;
+  slug?: string | null;
+  title: string;
+  content_md: string;
+  content_html?: string | null;
+  excerpt?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  status?: string | null;
+  published_at?: string | null;
+  series_id?: number | null;
+  scheduled_at?: string | null;
+  meta?: Record<string, unknown> | null;
+}
+
+export interface ListEpisodesResponse {
+  items: Episode[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ReorderEpisodesPayload {
+  episode_orders: { id: number; sort_order: number }[];
+}
+
+export type PageStatus = 'draft' | 'published' | 'archived';
+
+export interface Page {
+  id: string;
+  slug: string;
+  title: string;
+  content_md: string;
+  content_html?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  status: PageStatus;
+  template: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface NewPagePayload {
+  slug: string;
+  title: string;
+  content_md: string;
+  content_html?: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_json_ld?: string | null;
+  status: string;
+  template: string;
+}
+
+export interface ListPagesResponse {
+  items: Page[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type CommentStatus = 'pending' | 'approved' | 'spam';
+
+export interface Comment {
+  id: number;
+  episode_id?: number | null;
+  page_id?: number | null;
+  parent_id?: number | null;
+  author_name: string;
+  author_email?: string | null;
+  author_url?: string | null;
+  content_md: string;
+  content_html?: string | null;
+  status: CommentStatus;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ListCommentsResponse {
+  items: Comment[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
+export interface ReplyPayload {
+  content_md: string;
+  author_name?: string | null;
+}

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Form, Input, Typography, message } from 'antd';
 import type { FormProps } from 'antd';
+import Brand from '../components/Brand.tsx';
+import { BRAND_COLOR } from '../theme/tokens.ts';
 
 const { Title, Paragraph } = Typography;
 
@@ -80,7 +82,16 @@ export default function SetupWizard() {
         boxSizing: 'border-box',
       }}
     >
-      <Card style={{ width: '100%', maxWidth: 560 }}>
+      <Card
+        style={{
+          width: '100%',
+          maxWidth: 560,
+          borderTop: `4px solid ${BRAND_COLOR}`,
+        }}
+      >
+        <div style={{ marginBottom: '0.5rem' }}>
+          <Brand size={22} />
+        </div>
         <Title level={2}>Configuración inicial</Title>
         <Paragraph>
           Completa los datos del sitio y del proveedor de identidad (OIDC)

@@ -23,3 +23,11 @@ Cargo.lock.orig
 .idea/
 .vscode/*.local
 *.swp
+
+# Handoff de sesión (nunca se comitea)
+HANDOFF.md
+
+# Node (raíz del repo, fuera de admin-ui)
+/node_modules
+# Certificados locales de desarrollo
+/admin-ui/.certs

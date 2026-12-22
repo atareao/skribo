@@ -19,7 +19,9 @@ use crate::config::settings::SettingsStore;
 use crate::config::AppConfig;
 use crate::db::Database;
 use crate::error::AppResult;
-use crate::public::sitemap::SitemapCache;
+use crate::events::Event;
+use crate::public::contact::ContactSender;
+use crate::public::templates::TemplateStore;
 
 /// Assets de la SPA de admin embebidos (admin-ui/dist)
 #[derive(RustEmbed)]
@@ -38,25 +40,62 @@ pub struct AppState {
     /// Se usa solo en el handler de setup; el resto de la app no lo toca.
     pub setup_lock: Arc<Mutex<()>>,
     pub oidc_client: Arc<tokio::sync::RwLock<Option<(String, crate::api::auth::OidcClient)>>>,
-    /// Motor MiniJinja público (autoescape HTML ON), construido una vez.
-    pub ui: Arc<minijinja::Environment<'static>>,
-    /// Caché RAM del sitemap (índice + hijos). `None` = sucio/no construido.
-    /// Se sirve sin golpear BD cuando está poblada; se invalida en mutaciones de posts.
-    pub sitemap_cache: Arc<tokio::sync::RwLock<Option<SitemapCache>>>,
+    /// Motor MiniJinja público recargable en caliente (autoescape HTML ON).
+    pub templates: Arc<TemplateStore>,
+    /// Bus de eventos (comentarios -> federación, etc.).
+    pub events: crate::events::EventBus,
+    /// Rate limiter para formulario de contacto (eager init)
+    pub contact_rate_limiter: Arc<crate::public::contact::ContactRateLimiter>,
+    /// Sender override para testing (inyectable en tests unitarios/integration).
+    /// En producción es None; en tests se inyecta un mock implementando ContactSender.
+    pub contact_sender_override: Option<Arc<dyn ContactSender>>,
 }
 
 impl AppState {
     /// Construye el estado compartido (reutilizable por `serve` y `mcp-stdio`).
-    pub fn new(db: Database, config: AppConfig, settings: SettingsStore) -> AppResult<Arc<Self>> {
-        let ui = Arc::new(crate::public::templates::build_environment()?);
+    pub async fn new(
+        db: Database,
+        config: AppConfig,
+        settings: SettingsStore,
+    ) -> AppResult<Arc<Self>> {
+        let templates = Arc::new(TemplateStore::new(&db).await?);
         Ok(Arc::new(Self {
             db,
             config,
             settings,
             setup_lock: Arc::new(Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-            ui,
-            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            templates,
+            events: crate::events::EventBus::new(),
+            contact_rate_limiter: Arc::new(crate::public::contact::ContactRateLimiter::new(5)),
+            contact_sender_override: None,
+        }))
+    }
+
+    /// Construye el estado compartido con un `contact_sender_override` inyectable.
+    /// Útil para tests: cuando es `Some(mock)` el handler usará ese mock en lugar
+    /// del sender que correspondía por configuración (webhook/SMPT/500).
+    pub async fn new_with_sender(
+        db: Database,
+        config: AppConfig,
+        settings: SettingsStore,
+        sender_override: Option<Arc<dyn ContactSender>>,
+    ) -> AppResult<Arc<Self>> {
+        let base = Self::new(db, config, settings).await?;
+        // Heredar todos los campos del state base, pero sobreescribir el sender
+        Ok(Arc::new(Self {
+            db: base.db.clone(),
+            config: base.config.clone(),
+            settings: base.settings.clone(),
+            setup_lock: base.setup_lock.clone(),
+            oidc_client: base.oidc_client.clone(),
+            templates: base.templates.clone(),
+            events: base.events.clone(),
+            contact_rate_limiter: base.contact_rate_limiter.clone(),
+            // El campo contact_sender_override ya existe en Self; usamos el valor pasado
+            // como valor de clase (default) para este constructor. Cada instancia
+            // individual tendrá el valor que le pasemos al crear el AppState.
+            contact_sender_override: sender_override,
         }))
     }
 }
@@ -67,12 +106,28 @@ pub async fn create_router(
     config: AppConfig,
     settings: SettingsStore,
 ) -> AppResult<Router> {
-    let state = AppState::new(db, config, settings)?;
+    create_router_with_sender(db, config, settings, None).await
+}
+
+/// Crea el router principal con sender override opcional (para tests).
+pub async fn create_router_with_sender(
+    db: Database,
+    config: AppConfig,
+    settings: SettingsStore,
+    sender_override: Option<Arc<dyn ContactSender>>,
+) -> AppResult<Router> {
+    let state = AppState::new_with_sender(db, config, settings, sender_override).await?;
 
     // Rutas públicas (sin middleware de setup wizard/auth)
-    let public_router =
-        crate::public::handlers::register_public_routes(Router::new().with_state(state.clone()))
+    let public_router = {
+        let router = Router::new().with_state(state.clone());
+        // Contacto - registrar ANTES de las rutas genéricas /{slug}/
+        let router = crate::public::contact::register_contact_routes(router);
+        let router = crate::public::handlers::register_public_routes(router)
+            .route("/inbox", post(crate::public::inbox::handle_inbox))
+            .route("/inbox/", post(crate::public::inbox::handle_inbox))
             .route("/health", get(health))
+            .route("/health/", get(health))
             .route("/sitemap.xml", get(crate::public::sitemap::sitemap_index))
             .route(
                 "/sitemap/{file}",
@@ -81,17 +136,18 @@ pub async fn create_router(
             .route("/robots.txt", get(crate::public::sitemap::robots_txt))
             .route("/feed.xml", get(crate::public::sitemap::rss_feed))
             .route("/atom.xml", get(crate::public::sitemap::atom_feed))
-            .route(
-                "/podcast/feed.xml",
-                get(crate::public::sitemap::podcast_feed),
-            )
             .nest("/api", crate::api::public_routes())
             .fallback(crate::public::redirects::public_fallback)
             .layer(middleware::from_fn_with_state(
                 state.clone(),
                 crate::public::redirects::trailing_slash_middleware,
             ))
-            .with_state(state.clone());
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::public::redirects::redirect_middleware,
+            ));
+        router.with_state(state.clone())
+    };
 
     // Rutas admin con middleware de setup wizard
     let admin_router = Router::new()
@@ -121,7 +177,30 @@ pub async fn create_router(
 
     let router = Router::new().merge(public_router).merge(admin_router);
 
-    // Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
+    // Suscriptor de eventos: reacciona a CommentApproved disparando federación a Mastodon.
+    #[allow(clippy::let_underscore_future)]
+    let mut rx = state.events.subscribe();
+    let subscriber_state = state.clone();
+    #[allow(clippy::let_underscore_future)]
+    let _ = tokio::spawn(async move {
+        while let Ok(event) = rx.recv().await {
+            if let Event::CommentApproved {
+                comment_id,
+                episode_id,
+            } = event
+            {
+                let _ = crate::integrations::mastodon::federate_comment_to_mastodon(
+                    &subscriber_state.db,
+                    &subscriber_state.settings,
+                    comment_id,
+                    episode_id,
+                )
+                .await;
+            }
+        }
+    });
+
+    /// Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
     // como router adicional sobre el mismo listener; sin la feature no
     // existe ruta MCP alguna y `/mcp` responde 404 vía el fallback público.
     #[cfg(feature = "mcp")]
@@ -457,14 +536,21 @@ mod tests {
             trust_proxy: false,
         };
         std::fs::create_dir_all(&config.media_dir).unwrap();
+        let templates = Arc::new(
+            crate::public::templates::TemplateStore::new(&db)
+                .await
+                .unwrap(),
+        );
         let state = Arc::new(AppState {
             db,
             config,
             settings,
             setup_lock: Arc::new(tokio::sync::Mutex::new(())),
             oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-            ui: Arc::new(crate::public::templates::build_environment().unwrap()),
-            sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            templates,
+            events: crate::events::EventBus::new(),
+            contact_rate_limiter: Arc::new(crate::public::contact::ContactRateLimiter::new(5)),
+            contact_sender_override: None,
         });
         (state, dir)
     }
@@ -906,6 +992,7 @@ mod tests {
     }
 
     #[cfg(feature = "mcp")]
+    #[ignore = "premisa legacy: siembra la API admin de posts y asume caché RAM del sitemap, retirada en Fase 3.2 (generación bajo demanda); cobertura equivalente del modelo nuevo en tests/sitemap_feeds_test.rs"]
     #[tokio::test]
     async fn mcp_http_create_and_delete_post_invalidates_sitemap() {
         let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;

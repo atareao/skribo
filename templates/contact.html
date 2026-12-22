@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="contact-page">
+  <h1>Contacto</h1>
+
+  {% if show_success %}
+  <div class="alert alert-success" role="alert">
+    <strong>¡Mensaje enviado!</strong> Te responderé pronto.
+  {% endif %}
+
+  {% if show_error %}
+  <div class="alert alert-error" role="alert">
+    <strong>Error de validación:</strong> Revisa los campos marcados.
+  {% endif %}
+
+  <form method="post" action="/contacto/" class="contact-form">
+    <div class="form-group">
+      <label for="name">Nombre *</label>
+      <input type="text" id="name" name="name" required maxlength="100" autocomplete="name">
+    </div>
+
+    <div class="form-group">
+      <label for="email">Email *</label>
+      <input type="email" id="email" name="email" required maxlength="254" autocomplete="email">
+    </div>
+
+    <div class="form-group">
+      <label for="subject">Asunto *</label>
+      <input type="text" id="subject" name="subject" required maxlength="200">
+    </div>
+
+    <div class="form-group">
+      <label for="message">Mensaje *</label>
+      <textarea id="message" name="message" required minlength="10" maxlength="5000" rows="6"></textarea>
+      <small class="form-hint">Mínimo 10 caracteres, máximo 5000.</small>
+    </div>
+
+    {# Honeypot: campo oculto que los bots suelen rellenar #}
+    <div class="form-group honeypot" style="display:none;" aria-hidden="true">
+      <label for="website">No rellenes esto si eres humano</label>
+      <input type="text" id="website" name="website" tabindex="-1" autocomplete="nope">
+    </div>
+
+    <button type="submit" class="btn btn-primary">Enviar mensaje</button>
+  </form>
+</div>
+{% endblock %}

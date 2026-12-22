@@ -8,11 +8,12 @@ import {
   Modal,
   Pagination,
   Popconfirm,
+  Skeleton,
   Space,
-  Spin,
   Typography,
   Upload,
   message,
+  theme,
 } from 'antd';
 import type { UploadProps } from 'antd';
 import {
@@ -23,6 +24,9 @@ import {
   InboxOutlined,
 } from '@ant-design/icons';
 import { memo, useCallback, useEffect, useState } from 'react';
+import PageHeader from '../components/PageHeader.tsx';
+import { useIsMobile } from '../hooks/useIsMobile.ts';
+import FormField from '../components/FormField.tsx';
 import { deleteMedia, listMedia, updateMedia, uploadMedia } from '../api/client';
 import { copyText } from '../utils/clipboard';
 import type { MediaFile } from '../types/content';
@@ -77,6 +81,7 @@ export interface MediaCardProps {
 }
 
 const MediaCard = memo(function MediaCard({ item, onEdit, onDelete, onCopy }: MediaCardProps) {
+  const { token } = theme.useToken();
   const isImage = item.mime_type.startsWith('image/');
   const dimensions =
     item.width !== null && item.height !== null ? `${item.width}×${item.height}` : null;
@@ -96,7 +101,7 @@ const MediaCard = memo(function MediaCard({ item, onEdit, onDelete, onCopy }: Me
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: '0.5rem',
+        gap: token.marginXS,
         background: '#fafafa',
         color: 'rgba(0, 0, 0, 0.45)',
       }}
@@ -176,6 +181,8 @@ const MediaCard = memo(function MediaCard({ item, onEdit, onDelete, onCopy }: Me
 });
 
 export default function Media(props: MediaProps) {
+  const { token } = theme.useToken();
+  const isMobile = useIsMobile();
   const pageSize = props.pageSize ?? 12;
   const [items, setItems] = useState<MediaFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -324,13 +331,13 @@ export default function Media(props: MediaProps) {
   }, [altText, caption, editing, refresh]);
 
   return (
-    <div style={{ padding: '2rem' }}>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <h2>Medios</h2>
-        <p>Sube, consulta y gestiona los ficheros de la biblioteca.</p>
-      </div>
+    <div>
+      <PageHeader
+        title="Medios"
+        description="Sube, consulta y gestiona los ficheros de la biblioteca."
+      />
 
-      <div style={{ marginBottom: '1.5rem' }}>
+      <div style={{ marginBottom: token.marginLG }}>
         <Upload.Dragger
           multiple
           customRequest={handleUpload}
@@ -347,12 +354,12 @@ export default function Media(props: MediaProps) {
       </div>
 
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginBottom: '1rem' }} />
+        <Alert type="error" title={error} showIcon style={{ marginBottom: token.margin }} />
       ) : null}
 
       {loading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem 0' }}>
-          <Spin size="large" aria-label="Cargando medios" />
+        <div role="status" aria-label="Cargando medios" style={{ padding: `${token.margin}px 0` }}>
+          <Skeleton active paragraph={{ rows: 6 }} />
         </div>
       ) : (
         <List<MediaFile>
@@ -372,9 +379,10 @@ export default function Media(props: MediaProps) {
         pageSize={pagination.limit}
         total={total}
         onChange={handlePageChange}
-        showQuickJumper
-        showSizeChanger
-        style={{ marginTop: '1.5rem' }}
+        showQuickJumper={!isMobile}
+        showSizeChanger={!isMobile}
+        size={isMobile ? 'small' : undefined}
+        style={{ marginTop: token.marginLG }}
       />
 
       <Modal
@@ -388,24 +396,26 @@ export default function Media(props: MediaProps) {
         destroyOnHidden
       >
         {editError ? (
-          <Alert type="error" title={editError} showIcon style={{ marginBottom: '1rem' }} />
+          <Alert type="error" title={editError} showIcon style={{ marginBottom: token.margin }} />
         ) : null}
-        <Space orientation="vertical" style={{ width: '100%' }}>
-          <label htmlFor="media-alt">Texto alternativo</label>
-          <Input
-            id="media-alt"
-            aria-label="Texto alternativo"
-            value={altText}
-            onChange={(e) => setAltText(e.target.value)}
-          />
-          <label htmlFor="media-caption">Pie de foto</label>
-          <Input
-            id="media-caption"
-            aria-label="Pie de foto"
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-          />
-        </Space>
+        <div>
+          <FormField label="Texto alternativo" htmlFor="media-alt">
+            <Input
+              id="media-alt"
+              aria-label="Texto alternativo"
+              value={altText}
+              onChange={(e) => setAltText(e.target.value)}
+            />
+          </FormField>
+          <FormField label="Pie de foto" htmlFor="media-caption">
+            <Input
+              id="media-caption"
+              aria-label="Pie de foto"
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+            />
+          </FormField>
+        </div>
       </Modal>
     </div>
   );

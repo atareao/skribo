@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockedFunction } from 'vitest';
 import SetupWizard from './SetupWizard.tsx';
@@ -51,7 +51,7 @@ describe('SetupWizard', () => {
   });
 
   it('no llama a fetch al enviar con campos vacíos', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(
       () =>
         Promise.resolve({
@@ -75,7 +75,7 @@ describe('SetupWizard', () => {
   });
 
   it('llama a fetch con redirect: manual y navega en éxito (302/opaqueredirect)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(
       () =>
         Promise.resolve({
@@ -123,7 +123,7 @@ describe('SetupWizard', () => {
   });
 
   it('muestra error cuando el backend responde 400 con { error }', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(
       () =>
         Promise.resolve({
@@ -156,5 +156,13 @@ describe('SetupWizard', () => {
 
     expect(await screen.findByText('Configuración inválida')).toBeInTheDocument();
     expect(messageErrorMock).toHaveBeenCalledWith('Configuración inválida');
+  });
+
+  it('muestra la identidad de marca Skribo en teal', () => {
+    render(<SetupWizard />);
+    expect(screen.getByTestId('skribo-brand')).toBeInTheDocument();
+    expect(screen.getByTestId('skribo-brand-mark')).toHaveStyle({
+      backgroundColor: 'rgb(13, 148, 136)',
+    });
   });
 });

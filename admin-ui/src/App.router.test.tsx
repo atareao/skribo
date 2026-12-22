@@ -1,24 +1,20 @@
-import { render, screen, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { screen, act } from '@testing-library/react';
 import App from './App.tsx';
-import userEvent from '@testing-library/user-event';
+import { createMemoryAppRouter } from './router.tsx';
+import { setupUser } from './test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
-import type { ReactNode } from 'react';
+import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
   vi.spyOn(Grid, 'useBreakpoint').mockReturnValue(breakpoints as never);
 }
 
-function renderWithRouter(ui: ReactNode) {
-  return render(
-    <MemoryRouter initialEntries={['/admin']}>
-      {ui}
-    </MemoryRouter>,
-  );
+function renderApp() {
+  return renderWithProviders(<App router={createMemoryAppRouter(['/admin'])} />);
 }
 
-const user = userEvent.setup();
+const user = setupUser();
 
 describe('App router (sesión y navegación)', () => {
   afterEach(() => {
@@ -28,24 +24,36 @@ describe('App router (sesión y navegación)', () => {
 
   it('navegación SPA: con sesión (/api/admin/me → 200) renderiza el shell y navega a Posts sin recarga', async () => {
     mockBreakpoint({ md: true });
-    const fetchMock = vi.fn(() =>
-      Promise.resolve({
+    const fetchMock = vi.fn((input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes('/api/admin/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
+        } as Response);
+      }
+      // Posts listing (y cualquier otro GET admin) devuelve lista vacía.
+      return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
-      } as Response),
-    );
+        json: () => Promise.resolve({ items: [], total: 0, limit: 10, offset: 0 }),
+      } as Response);
+    });
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
-    // Shell rendered con email y logout
+    // Shell rendered con email y control de usuario (logout dentro del dropdown).
     await screen.findByText('admin@ejemplo.com');
-    expect(screen.getByRole('button', { name: /cerrar sesión/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /admin@ejemplo.com/i })).toBeInTheDocument();
 
     // Navegar a Posts sin recarga - el Sider usa Menu antd con role="menuitem"
     await user.click(screen.getByRole('menuitem', { name: /posts/i }));
-    await screen.findByRole('heading', { name: 'Posts' });
+    // Heading sr-only de Posts (semántico, no visible) + acción principal.
+    expect(await screen.findByRole('heading', { name: 'Posts' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: /nuevo/i });
+    expect(screen.getByPlaceholderText('Buscar posts...')).toBeInTheDocument();
   });
 
   it('sin sesión (/api/admin/me → 401) muestra Login y NO el shell', async () => {
@@ -59,15 +67,15 @@ describe('App router (sesión y navegación)', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
     // Muestra Login, no el layout admin
     await screen.findByRole('button', {
       name: /iniciar sesión con pocket id/i,
     });
     expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
-    // Sin sesión → NO aparece el botón Cerrar sesión
-    expect(screen.queryByRole('button', { name: /cerrar sesión/i })).not.toBeInTheDocument();
+    // Sin sesión → NO aparece el control de usuario ni Cerrar sesión
+    expect(screen.queryByRole('button', { name: /admin@ejemplo.com/i })).not.toBeInTheDocument();
   });
 
   it('401 durante uso vuelve a Login', async () => {
@@ -88,7 +96,7 @@ describe('App router (sesión y navegación)', () => {
       );
     vi.stubGlobal('fetch', fetchMock);
 
-    renderWithRouter(<App />);
+    renderApp();
 
     // Esperar a que cargue con sesión
     await screen.findByText('admin@ejemplo.com');

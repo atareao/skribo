@@ -1,6 +1,8 @@
 import { Button, Card, Typography } from 'antd';
+import Brand from '../components/Brand.tsx';
+import { BRAND_COLOR } from '../theme/tokens.ts';
 
-const { Title, Paragraph } = Typography;
+const { Paragraph } = Typography;
 
 export default function Login() {
   const handleLogin = (): void => {
@@ -18,8 +20,17 @@ export default function Login() {
         boxSizing: 'border-box',
       }}
     >
-      <Card style={{ width: '100%', maxWidth: 420, textAlign: 'center' }}>
-        <Title level={2}>Skribo</Title>
+      <Card
+        style={{
+          width: '100%',
+          maxWidth: 420,
+          textAlign: 'center',
+          borderTop: `4px solid ${BRAND_COLOR}`,
+        }}
+      >
+        <h1 style={{ margin: '0 0 0.75rem' }}>
+          <Brand size={26} />
+        </h1>
         <Paragraph>Accede al panel de administración.</Paragraph>
         <Button type="primary" size="large" block onClick={handleLogin}>
           Iniciar sesión con Pocket ID

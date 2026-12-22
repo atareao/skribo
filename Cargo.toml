@@ -19,7 +19,7 @@ repository = "https://github.com/atareao/skribo"
 mcp = ["dep:rmcp", "dep:schemars"]
 
 [dependencies]
-axum = { version = "0.8", features = ["ws", "multipart"] }
+axum = { version = "0.8", features = ["ws", "multipart", "form"] }
 tokio = { version = "1.42", features = ["full", "macros", "rt-multi-thread", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] } # ReaderStream para servir media en streaming
 tower = "0.5"
@@ -74,6 +74,10 @@ quick-xml = "0.36"
 # proyecto MIT/Apache-2.0) y `fast_html2md` (0.0.x, API menos estable).
 # La más mantenida/descargada (15M+ descargas, releases vigentes 2026).
 htmd = "0.7"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "smtp-transport"] }
+validator = { version = "0.21", features = ["derive"] }
+async-trait = "0.1.92"
+hex = "0.4.3"
 
 [dev-dependencies]
 bytes = "1"
@@ -92,3 +96,4 @@ strip = true
 
 [profile.dev]
 debug = true
+

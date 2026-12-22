@@ -40,6 +40,14 @@ watch:
 run:
 	{{CARGO}} run -- serve
 
+# Dev server de la UI con HMR (Vite). Proxy al backend debug en :8080
+ui-dev:
+	cd admin-ui && npm run dev
+
+# Instalar dependencias de la UI
+ui-install:
+	cd admin-ui && npm ci
+
 # =============================================================================
 # Testing & Quality
 # =============================================================================

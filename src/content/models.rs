@@ -154,6 +154,28 @@ pub struct Post {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
     pub chapter_order: i64,
+
+    // ── Campos SEO (override opcional; si no se definen, se derivan en render) ──
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub og_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub og_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub og_image_id: Option<String>,
+    #[serde(default)]
+    pub robots_noindex: i64,
+    /// Reservado para futuras integraciones (p. ej. SEO scoring, análisis semántico).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_keyword: Option<String>,
+    /// Nombre de plantilla pública (allowlist). NULL = por defecto del tipo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_name: Option<String>,
 }
 
 /// Payload de creación/actualización (sin id ni content_html: se deriva).
@@ -181,6 +203,28 @@ pub struct NewPost {
     /// Identificador externo (p. ej. `wp:<post_id>`). No lo expone la API admin.
     #[serde(default)]
     pub external_id: Option<String>,
+
+    // ── Campos SEO (override opcional; si no se definen, se derivan en render) ──
+    #[serde(default)]
+    pub meta_title: Option<String>,
+    #[serde(default)]
+    pub meta_description: Option<String>,
+    #[serde(default)]
+    pub canonical_url: Option<String>,
+    #[serde(default)]
+    pub og_title: Option<String>,
+    #[serde(default)]
+    pub og_description: Option<String>,
+    #[serde(default)]
+    pub og_image_id: Option<String>,
+    #[serde(default)]
+    pub robots_noindex: i64,
+    /// Reservado para futuras integraciones (p. ej. SEO scoring, análisis semántico).
+    #[serde(default)]
+    pub focus_keyword: Option<String>,
+    /// Nombre de plantilla pública (allowlist). NULL/vacío = por defecto del tipo.
+    #[serde(default)]
+    pub template_name: Option<String>,
 
     // ── Metadatos 1:1 (opcionales en este alcance; se persisten si vienen) ──
     #[serde(default)]
@@ -264,3 +308,9 @@ pub struct SearchHit {
     pub post: Post,
     pub rank: f64,
 }
+
+/// Re-exports from canonical models for compatibility
+#[allow(unused_imports)]
+pub use crate::models::meta::EpisodeMeta;
+#[allow(unused_imports)]
+pub use crate::models::series::SeriesType;

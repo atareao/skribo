@@ -59,7 +59,7 @@ pub async fn list_posts(
     })))
 }
 
-/// Valida que `featured_media_id` (si viene) exista en `media_files`.
+/// Valida que `featured_media_id` y `og_image_id` (si vienen) existan en `media_files`.
 async fn validate_featured_media(state: &AppState, payload: &NewPost) -> AppResult<()> {
     if let Some(media_id) = &payload.featured_media_id {
         let row = sqlx::query("SELECT 1 as one FROM media_files WHERE id = ?")
@@ -72,6 +72,46 @@ async fn validate_featured_media(state: &AppState, payload: &NewPost) -> AppResu
             )));
         }
     }
+    if let Some(media_id) = &payload.og_image_id {
+        let row = sqlx::query("SELECT 1 as one FROM media_files WHERE id = ?")
+            .bind(media_id)
+            .fetch_optional(&state.db.read_pool)
+            .await?;
+        if row.is_none() {
+            return Err(AppError::Validation(format!(
+                "og_image_id no existe: {media_id}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Valida `template_name` (si viene no vacío): debe ser una plantilla de
+/// detalle embebida seleccionable o una ad-hoc existente en BD, y el
+/// `post_type` debe admitir override por post (post/page/note).
+/// Vacío o solo espacios = sin override (se normaliza a NULL al persistir).
+async fn validate_template_name(state: &AppState, payload: &NewPost) -> AppResult<()> {
+    let Some(name) = payload.template_name.as_deref() else {
+        return Ok(());
+    };
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    if !state.templates.is_selectable(name).await? {
+        return Err(AppError::Validation(format!(
+            "template_name no es una plantilla de detalle seleccionable: {name}"
+        )));
+    }
+    if !matches!(
+        payload.post_type,
+        PostType::Post | PostType::Page | PostType::Note
+    ) {
+        return Err(AppError::Validation(format!(
+            "template_name solo se admite en posts de tipo post/page/note \
+             (post_type actual: {})",
+            payload.post_type.as_str()
+        )));
+    }
     Ok(())
 }
 
@@ -79,6 +119,7 @@ pub async fn create_post(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
+    validate_template_name(&state, &payload).await?;
     validate_featured_media(&state, &payload).await?;
     let post = content::create_post(&state.db.write_pool, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;
@@ -99,6 +140,7 @@ pub async fn update_post(
     Path(id): Path<String>,
     Json(payload): Json<NewPost>,
 ) -> AppResult<impl IntoResponse> {
+    validate_template_name(&state, &payload).await?;
     validate_featured_media(&state, &payload).await?;
     let post = content::update_post(&state.db.write_pool, &id, &payload).await?;
     crate::public::sitemap::invalidate(&state).await;

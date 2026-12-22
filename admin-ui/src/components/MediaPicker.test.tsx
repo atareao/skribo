@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import MediaPicker from './MediaPicker';
 import type { MediaFile } from '../types/content';
 
@@ -57,7 +57,7 @@ describe('MediaPicker', () => {
   });
 
   it('lista medios y selecciona uno llamando a onSelect', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onSelect = vi.fn();
     const onCancel = vi.fn();
 
@@ -98,7 +98,7 @@ describe('MediaPicker', () => {
   });
 
   it('muestra el error cuando falla la subida y no recarga como éxito', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mocks.uploadMedia.mockRejectedValue(
       new Error(JSON.stringify({ error: 'Fichero demasiado grande' })),
     );
@@ -119,7 +119,7 @@ describe('MediaPicker', () => {
   });
 
   it('copia la URL de un medio desde el selector', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

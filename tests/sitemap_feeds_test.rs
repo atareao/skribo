@@ -1,12 +1,19 @@
-//! Tests de integración para sitemap-feeds (sitemap index cacheado + RSS/Atom/podcast).
-//! Un test por escenario BDD de la spec `sitemap-feeds`.
+//! Tests de integración para sitemap-feeds (modelo nuevo: series/episodes/pages).
+//! Fase 3.2 — T3.12.
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
 use skribo::config::AppConfig;
-use skribo::content::db::create_post;
-use skribo::content::models::{NewPost, PostStatus, PostType, Visibility};
+use skribo::content::episode_repo::{
+    create as create_episode, publish as publish_episode, NewEpisode,
+};
+use skribo::content::page_repo::{create as create_page, publish as publish_page, NewPage};
+use skribo::content::series_repo::{create as create_series, NewSeries};
 use skribo::db::Database;
+use skribo::models::episode::EpisodeStatus;
+use skribo::models::meta::{AudioMeta, EpisodeMeta};
+use skribo::models::page::PageStatus;
+use skribo::models::series::{SeriesStatus, SeriesType};
 use skribo::web::create_router;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -60,28 +67,88 @@ async fn create_test_server() -> (TestServer, Arc<TempDir>, Database) {
     (server, dir, db)
 }
 
-fn mk_post(slug: &str, post_type: PostType, title: &str) -> NewPost {
-    NewPost {
-        featured_media_id: None,
-        external_id: None,
-        slug: slug.to_string(),
-        post_type,
-        title: title.to_string(),
-        summary: Some(format!("Resumen {slug}")),
-        content_md: format!("# {title}"),
-        status: PostStatus::Published,
-        visibility: Visibility::Public,
-        tutorial_id: None,
-        chapter_order: 0,
-        password_hash: None,
-        podcast: None,
-        software: None,
-        term_slugs: Vec::new(),
-    }
+async fn seed_series(
+    db: &Database,
+    slug: &str,
+    r#type: SeriesType,
+    title: &str,
+) -> skribo::models::series::Series {
+    create_series(
+        &db.write_pool,
+        &NewSeries {
+            slug: slug.to_string(),
+            r#type,
+            title: title.to_string(),
+            description: Some(format!("Desc {slug}")),
+            status: SeriesStatus::Published,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
 }
 
-async fn seed(db: &Database, input: NewPost) -> skribo::content::Post {
-    create_post(&db.write_pool, &input).await.unwrap()
+async fn seed_episode(
+    db: &Database,
+    series_id: i64,
+    number: i32,
+    slug: &str,
+    title: &str,
+    published_at: &str,
+    meta: EpisodeMeta,
+) -> skribo::models::episode::Episode {
+    let ep = create_episode(
+        &db.write_pool,
+        &NewEpisode {
+            series_id,
+            number,
+            season: 1,
+            slug: slug.to_string(),
+            title: title.to_string(),
+            content_md: format!("# {title}"),
+            content_html: format!("<p>{title}</p>"),
+            excerpt: Some(format!("Resumen {slug}")),
+            status: EpisodeStatus::Draft,
+            meta,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ep = publish_episode(&db.write_pool, &ep.id.to_string())
+        .await
+        .unwrap();
+    // Fijar published_at/updated_at determinista.
+    sqlx::query("UPDATE episodes SET published_at = ?, updated_at = ? WHERE id = ?")
+        .bind(published_at)
+        .bind(published_at)
+        .bind(ep.id)
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    ep
+}
+
+async fn seed_page(db: &Database, slug: &str, title: &str) -> skribo::models::page::Page {
+    let page = create_page(
+        &db.write_pool,
+        &NewPage {
+            slug: slug.to_string(),
+            title: title.to_string(),
+            content_md: format!("# {title}"),
+            content_html: format!("<p>{title}</p>"),
+            seo_title: None,
+            seo_description: None,
+            seo_json_ld: None,
+            status: PageStatus::Draft,
+            template: "page.html.j2".to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    publish_page(&db.write_pool, &page.id.to_string())
+        .await
+        .unwrap()
 }
 
 fn assert_valid_xml(body: &str, ctx: &str) {
@@ -97,7 +164,6 @@ fn assert_valid_xml(body: &str, ctx: &str) {
 }
 
 fn extract_locs(xml: &str) -> Vec<String> {
-    // extracción simple de <loc>...</loc> suficiente para aserciones de test
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = rest.find("<loc>") {
@@ -112,82 +178,178 @@ fn extract_locs(xml: &str) -> Vec<String> {
     out
 }
 
-// ── Escenario: Sitemap inclusion ────────────────────────────────────────────
-
 #[tokio::test]
-async fn sitemap_index_includes_only_published_public_posts() {
+async fn sitemap_index_includes_series_and_pages() {
     let (server, _dir, db) = create_test_server().await;
-    seed(&db, mk_post("pub-ok", PostType::Post, "Publicado")).await;
-    let mut draft = mk_post("draft-no", PostType::Post, "Borrador");
-    draft.status = PostStatus::Draft;
-    seed(&db, draft).await;
-    let mut private = mk_post("priv-no", PostType::Post, "Privado");
-    private.visibility = Visibility::Private;
-    seed(&db, private).await;
+    let series = seed_series(&db, "mi-blog", SeriesType::Post, "Mi Blog").await;
+    seed_episode(
+        &db,
+        series.id,
+        1,
+        "hola",
+        "Hola",
+        "2026-01-01 00:00:00",
+        EpisodeMeta::default(),
+    )
+    .await;
+    seed_page(&db, "about", "Acerca de").await;
 
     let res = server.get("/sitemap.xml").await;
     assert_eq!(res.status_code(), StatusCode::OK, "body: {}", res.text());
+    assert_eq!(
+        res.headers().get("content-type").unwrap().to_str().unwrap(),
+        "application/xml; charset=utf-8"
+    );
     let body = res.text();
     assert_valid_xml(&body, "sitemap index");
     assert!(
         body.contains("sitemapindex"),
-        "debe ser un sitemap index: {body}"
+        "debe ser sitemap index: {body}"
     );
-
-    // seguir el/los hijos
     let locs = extract_locs(&body);
     assert!(
-        !locs.is_empty(),
-        "index debe referenciar sitemaps hijos: {body}"
-    );
-    let mut all_urls = String::new();
-    for loc in &locs {
-        // loc es absoluta; convertir a path para el test server
-        let path = loc
-            .strip_prefix("https://skribo.example")
-            .unwrap_or(loc.as_str());
-        let child = server.get(path).await;
-        assert_eq!(
-            child.status_code(),
-            StatusCode::OK,
-            "child {path}: {}",
-            child.text()
-        );
-        let child_body = child.text();
-        assert_valid_xml(&child_body, &format!("sitemap child {path}"));
-        assert!(
-            child_body.contains("<urlset"),
-            "hijo debe ser urlset: {child_body}"
-        );
-        all_urls.push_str(&child_body);
-    }
-
-    assert!(
-        all_urls.contains("https://skribo.example/post/pub-ok/"),
-        "debe incluir post publicado público: {all_urls}"
+        locs.iter()
+            .any(|l| l == "https://skribo.example/sitemap/mi-blog.xml"),
+        "index debe incluir serie: {body}"
     );
     assert!(
-        !all_urls.contains("draft-no"),
-        "no debe incluir draft: {all_urls}"
-    );
-    assert!(
-        !all_urls.contains("priv-no"),
-        "no debe incluir privado: {all_urls}"
+        locs.iter()
+            .any(|l| l == "https://skribo.example/sitemap/pages.xml"),
+        "index debe incluir pages: {body}"
     );
 }
 
-// ── Escenario: Feed listing ─────────────────────────────────────────────────
+#[tokio::test]
+async fn sitemap_series_child_lists_published_episodes() {
+    let (server, _dir, db) = create_test_server().await;
+    let series = seed_series(&db, "mi-blog", SeriesType::Post, "Mi Blog").await;
+    seed_episode(
+        &db,
+        series.id,
+        1,
+        "hola",
+        "Hola",
+        "2026-01-01 00:00:00",
+        EpisodeMeta::default(),
+    )
+    .await;
+    // Draft no debe aparecer.
+    let _draft = create_episode(
+        &db.write_pool,
+        &NewEpisode {
+            series_id: series.id,
+            number: 2,
+            season: 1,
+            slug: "borrador".to_string(),
+            title: "Borrador".to_string(),
+            content_md: "md".to_string(),
+            content_html: "<p>md</p>".to_string(),
+            excerpt: None,
+            status: EpisodeStatus::Draft,
+            meta: EpisodeMeta::default(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let res = server.get("/sitemap/mi-blog.xml").await;
+    assert_eq!(res.status_code(), StatusCode::OK, "body: {}", res.text());
+    let body = res.text();
+    assert_valid_xml(&body, "sitemap series");
+    assert!(body.contains("<urlset"), "debe ser urlset: {body}");
+    assert!(
+        body.contains("https://skribo.example/mi-blog/hola/"),
+        "debe incluir episodio publicado: {body}"
+    );
+    assert!(body.contains("<lastmod>"), "debe incluir lastmod: {body}");
+    assert!(!body.contains("borrador"), "no debe incluir draft: {body}");
+
+    // Serie inexistente -> 404
+    let res = server.get("/sitemap/no-existe.xml").await;
+    assert_eq!(res.status_code(), StatusCode::NOT_FOUND);
+}
 
 #[tokio::test]
-async fn rss_and_atom_feeds_list_latest_posts_with_dates() {
+async fn sitemap_pages_child_lists_published_pages() {
     let (server, _dir, db) = create_test_server().await;
-    seed(&db, mk_post("feed-a", PostType::Post, "Feed A")).await;
-    seed(&db, mk_post("feed-b", PostType::Post, "Feed B")).await;
-    let mut draft = mk_post("feed-draft", PostType::Post, "Feed Draft");
-    draft.status = PostStatus::Draft;
-    seed(&db, draft).await;
+    seed_page(&db, "about", "Acerca de").await;
+    // Draft no debe aparecer.
+    let _draft = create_page(
+        &db.write_pool,
+        &NewPage {
+            slug: "borrador".to_string(),
+            title: "Borrador".to_string(),
+            content_md: "md".to_string(),
+            content_html: "<p>md</p>".to_string(),
+            seo_title: None,
+            seo_description: None,
+            seo_json_ld: None,
+            status: PageStatus::Draft,
+            template: "page.html.j2".to_string(),
+        },
+    )
+    .await
+    .unwrap();
 
-    // RSS
+    let res = server.get("/sitemap/pages.xml").await;
+    assert_eq!(res.status_code(), StatusCode::OK, "body: {}", res.text());
+    let body = res.text();
+    assert_valid_xml(&body, "sitemap pages");
+    assert!(
+        body.contains("https://skribo.example/about/"),
+        "debe incluir página publicada: {body}"
+    );
+    assert!(
+        !body.contains("/borrador/"),
+        "no debe incluir draft: {body}"
+    );
+}
+
+#[tokio::test]
+async fn rss_and_atom_feeds_list_latest_episodes_with_dates() {
+    let (server, _dir, db) = create_test_server().await;
+    let series = seed_series(&db, "mi-blog", SeriesType::Post, "Mi Blog").await;
+    seed_episode(
+        &db,
+        series.id,
+        1,
+        "ep-a",
+        "Feed A",
+        "2026-01-01 00:00:00",
+        EpisodeMeta::default(),
+    )
+    .await;
+    seed_episode(
+        &db,
+        series.id,
+        2,
+        "ep-b",
+        "Feed B",
+        "2026-01-02 00:00:00",
+        EpisodeMeta::default(),
+    )
+    .await;
+    // Draft no debe aparecer.
+    let _draft = create_episode(
+        &db.write_pool,
+        &NewEpisode {
+            series_id: series.id,
+            number: 3,
+            season: 1,
+            slug: "ep-draft".to_string(),
+            title: "Feed Draft".to_string(),
+            content_md: "md".to_string(),
+            content_html: "<p>md</p>".to_string(),
+            excerpt: None,
+            status: EpisodeStatus::Draft,
+            meta: EpisodeMeta::default(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
     let res = server.get("/feed.xml").await;
     assert_eq!(
         res.status_code(),
@@ -195,22 +357,22 @@ async fn rss_and_atom_feeds_list_latest_posts_with_dates() {
         "rss body: {}",
         res.text()
     );
+    assert_eq!(
+        res.headers().get("content-type").unwrap().to_str().unwrap(),
+        "application/xml; charset=utf-8"
+    );
     let rss = res.text();
     assert_valid_xml(&rss, "rss feed");
     assert!(rss.contains("<rss"), "debe ser RSS: {rss}");
-    assert!(rss.contains("Feed A"), "rss incluye post: {rss}");
-    assert!(rss.contains("Feed B"), "rss incluye post: {rss}");
-    assert!(!rss.contains("Feed Draft"), "rss excluye draft: {rss}");
+    assert!(rss.contains("Feed A"));
+    assert!(rss.contains("Feed B"));
+    assert!(!rss.contains("Feed Draft"));
+    assert!(rss.contains("<pubDate>") || rss.contains("<pubdate>"));
     assert!(
-        rss.contains("<pubDate>") || rss.contains("<pubdate>"),
-        "rss debe tener pubDate: {rss}"
-    );
-    assert!(
-        rss.contains("https://skribo.example/post/feed-a/"),
-        "rss URL absoluta: {rss}"
+        rss.contains("https://skribo.example/mi-blog/ep-a/"),
+        "rss URL absoluta episodio: {rss}"
     );
 
-    // Atom
     let res = server.get("/atom.xml").await;
     assert_eq!(
         res.status_code(),
@@ -220,34 +382,38 @@ async fn rss_and_atom_feeds_list_latest_posts_with_dates() {
     );
     let atom = res.text();
     assert_valid_xml(&atom, "atom feed");
-    assert!(atom.contains("<feed"), "debe ser Atom: {atom}");
-    assert!(atom.contains("Feed A"), "atom incluye post: {atom}");
-    assert!(!atom.contains("Feed Draft"), "atom excluye draft: {atom}");
-    assert!(
-        atom.contains("<updated>"),
-        "atom debe tener updated: {atom}"
-    );
+    assert!(atom.contains("<feed"));
+    assert!(atom.contains("Feed A"));
+    assert!(!atom.contains("Feed Draft"));
+    assert!(atom.contains("<updated>"));
 }
 
-// ── Escenario: Podcast feed structure ───────────────────────────────────────
-
 #[tokio::test]
-async fn podcast_feed_uses_enclosure_and_guid() {
+async fn podcast_feed_per_series_uses_enclosure_and_itunes() {
     let (server, _dir, db) = create_test_server().await;
-    let mut p = mk_post("ep-1", PostType::Podcast, "Episodio 1");
-    p.podcast = Some(skribo::content::models::PodcastMeta {
-        audio_url: "https://cdn.example/ep1.mp3".to_string(),
-        audio_type: "audio/mpeg".to_string(),
-        duration_seconds: 3600,
-        episode_number: Some(1),
-        season_number: Some(1),
-        episode_type: Some("full".to_string()),
-        explicit: false,
-        guid: Some("guid-ep-1".to_string()),
-    });
-    seed(&db, p).await;
+    let series = seed_series(&db, "mi-podcast", SeriesType::Podcast, "Mi Podcast").await;
+    let meta = EpisodeMeta {
+        audio: Some(AudioMeta {
+            url: "https://cdn.example/ep1.mp3".to_string(),
+            duration: Some(3600),
+            guid: Some("guid-ep-1".to_string()),
+            size_bytes: Some(12345),
+            mime: Some("audio/mpeg".to_string()),
+        }),
+        ..Default::default()
+    };
+    seed_episode(
+        &db,
+        series.id,
+        1,
+        "ep-1",
+        "Episodio 1",
+        "2026-01-01 00:00:00",
+        meta,
+    )
+    .await;
 
-    let res = server.get("/podcast/feed.xml").await;
+    let res = server.get("/mi-podcast.xml").await;
     assert_eq!(
         res.status_code(),
         StatusCode::OK,
@@ -257,71 +423,87 @@ async fn podcast_feed_uses_enclosure_and_guid() {
     let body = res.text();
     assert_valid_xml(&body, "podcast feed");
     assert!(body.contains("<rss"), "podcast feed es RSS: {body}");
-    assert!(body.contains("enclosure"), "debe tener enclosure: {body}");
+    assert!(body.contains("xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\""));
     assert!(
-        body.contains("https://cdn.example/ep1.mp3"),
-        "enclosure apunta al audio: {body}"
+        body.contains("<itunes:author>"),
+        "debe tener itunes:author: {body}"
     );
+    assert!(body.contains("enclosure"), "debe tener enclosure: {body}");
+    assert!(body.contains("https://cdn.example/ep1.mp3"));
+    assert!(body.contains("length=\"12345\""));
+    assert!(body.contains("type=\"audio/mpeg\""));
     assert!(body.contains("<guid"), "debe tener guid: {body}");
-    assert!(body.contains("guid-ep-1"), "guid valor: {body}");
+    assert!(body.contains("guid-ep-1"));
+    assert!(
+        body.contains("<itunes:duration>3600</itunes:duration>"),
+        "debe tener itunes:duration: {body}"
+    );
+    assert!(body.contains("<itunes:episode>1</itunes:episode>"));
+    assert!(body.contains("<itunes:season>1</itunes:season>"));
+    assert!(body.contains("rel=\"self\""));
+    assert!(body.contains("/mi-podcast.xml"));
+
+    // Ruta legacy retirada.
+    let res = server.get("/podcast/feed.xml").await;
+    assert_eq!(
+        res.status_code(),
+        StatusCode::NOT_FOUND,
+        "legacy /podcast/feed.xml debe retirarse"
+    );
 }
 
-// ── Escenario: Cache serving ────────────────────────────────────────────────
+#[tokio::test]
+async fn nonexistent_series_feed_returns_404() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res = server.get("/no-existe.xml").await;
+    assert_eq!(res.status_code(), StatusCode::NOT_FOUND);
+}
 
 #[tokio::test]
-async fn sitemap_served_from_ram_cache_without_hitting_db() {
+async fn sitemap_series_reflects_episode_delete() {
     let (server, _dir, db) = create_test_server().await;
-    seed(&db, mk_post("cache-uno", PostType::Post, "Cache Uno")).await;
-
-    // Primera petición: construye y cachea.
-    let first = server.get("/sitemap.xml").await;
-    assert_eq!(first.status_code(), StatusCode::OK);
-    let first_body = first.text();
-    assert_valid_xml(&first_body, "sitemap first");
-
-    // Resolver hijo para confirmar contenido cacheado de extremo a extremo.
-    let locs = extract_locs(&first_body);
-    assert!(!locs.is_empty());
-    let child_path = locs[0]
-        .strip_prefix("https://skribo.example")
-        .unwrap_or(&locs[0]);
-    let child_first = server.get(child_path).await.text();
-    assert!(child_first.contains("cache-uno"));
-
-    // Mutamos la BD POR DEBAJO (sin pasar por handlers/API, por tanto sin invalidar caché).
-    let extra = mk_post("cache-dos-sorpresa", PostType::Post, "Sorpresa");
-    // insertamos directo en SQL para saltarnos cualquier hook de invalidación
-    let id = uuid::Uuid::now_v7().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, published_at, created_at, updated_at, chapter_order) VALUES (?, ?, 'post', ?, ?, '# x', '<p>x</p>', 'published', 'public', ?, ?, ?, 0)",
+    let series = seed_series(&db, "mi-blog", SeriesType::Post, "Mi Blog").await;
+    let ep = seed_episode(
+        &db,
+        series.id,
+        1,
+        "hola",
+        "Hola",
+        "2026-01-01 00:00:00",
+        EpisodeMeta::default(),
     )
-    .bind(&id)
-    .bind("cache-dos-sorpresa")
-    .bind("Sorpresa")
-    .bind("s")
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .execute(&db.write_pool)
-    .await
-    .unwrap();
-    let _ = extra; // silencio warning
+    .await;
 
-    // Segunda petición: debe servir EXACTAMENTE lo mismo desde RAM (sin ver la mutación).
-    let second = server.get("/sitemap.xml").await;
-    let second_body = second.text();
+    // Fuente única de URL: misma forma que episode_public_url(series_slug, slug, number).
+    let loc = format!("https://skribo.example/{}/{}/", series.slug, ep.slug);
+
+    let before = server.get("/sitemap/mi-blog.xml").await;
     assert_eq!(
-        first_body, second_body,
-        "la segunda respuesta debe ser idéntica (servida desde caché RAM, sin golpear BD)"
+        before.status_code(),
+        StatusCode::OK,
+        "body: {}",
+        before.text()
     );
-    let child_second = server.get(child_path).await.text();
-    assert_eq!(
-        child_first, child_second,
-        "el sitemap hijo también debe venir de caché RAM"
-    );
+    let before_body = before.text();
     assert!(
-        !child_second.contains("cache-dos-sorpresa"),
-        "la mutación directa en BD no debe aparecer: la caché no se invalidó"
+        before_body.contains(&loc),
+        "sitemap inicial incluye el episodio: {before_body}"
+    );
+
+    skribo::content::episode_repo::delete(&db.write_pool, &ep.id.to_string())
+        .await
+        .unwrap();
+
+    let after = server.get("/sitemap/mi-blog.xml").await;
+    assert_eq!(
+        after.status_code(),
+        StatusCode::OK,
+        "body: {}",
+        after.text()
+    );
+    let after_body = after.text();
+    assert!(
+        !after_body.contains(&loc),
+        "tras borrar, el sitemap ya no incluye el episodio: {after_body}"
     );
 }

@@ -5,7 +5,7 @@ use axum::{
     extract::{rejection::JsonRejection, State},
     http::{header, StatusCode},
     response::{IntoResponse, Json, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use serde::{Deserialize, Serialize};
@@ -20,8 +20,296 @@ use crate::error::AppResult;
 use crate::web::AppState;
 
 pub mod auth;
+pub mod comments;
+pub mod episodes;
 pub mod media;
+pub mod pages;
 pub mod posts;
+pub mod redirects;
+pub mod series;
+pub mod templates;
+
+pub mod css_handlers {
+    use super::*;
+    use crate::api::auth::AdminEmail;
+    use crate::error::AppError;
+    use axum::extract::{Path, Query, State};
+    use axum::http::header;
+    use axum::Extension;
+    use serde::Deserialize;
+
+    const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
+    const NO_CACHE: &str = "no-cache";
+
+    #[derive(Debug, Deserialize, Default)]
+    pub struct ListParams {
+        pub limit: Option<i64>,
+        pub offset: Option<i64>,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    pub struct CssQuery {
+        pub v: Option<String>,
+        // `n` (nombre) viene en la URL versionada para cache-busting;
+        // no se lee (el tema se resuelve por BD), pero debe deserializar.
+        #[allow(dead_code)]
+        pub n: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct CreateCssPayload {
+        pub name: String,
+        pub css_content: String,
+        pub note: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct UpdateCssPayload {
+        pub css_content: String,
+        pub note: Option<String>,
+    }
+
+    /// Respuesta CSS (200/304) para un tema concreto.
+    ///
+    /// ETag: `"css-{name}-v{version}"`. `Last-Modified` se formatea como
+    /// IMF-fixdate desde `updated_at` (SQLite UTC); si el valor no parsea,
+    /// se omite la cabecera en vez de emitir una fecha inválida.
+    /// Cache-Control: `immutable` solo si la request trae `?v=` (cache-busted);
+    /// sin versionado en query → `no-cache` para evitar servir stale tras activar otro tema.
+    fn css_response(
+        css: crate::css::CssThemeDetail,
+        headers: &axum::http::HeaderMap,
+        has_version_query: bool,
+    ) -> Response {
+        let etag = format!("\"css-{}-v{}\"", css.name, css.version.unwrap_or(0));
+        let last_modified = css
+            .updated_at
+            .as_ref()
+            .and_then(|s| crate::css::http_date_from_sqlite(s));
+        let cache_control = if has_version_query {
+            IMMUTABLE_CACHE
+        } else {
+            NO_CACHE
+        };
+
+        let if_none_match = headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok());
+        if matches!(if_none_match, Some(inm) if inm.trim() == etag) {
+            let mut builder = Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, cache_control);
+            if let Some(lm) = &last_modified {
+                builder = builder.header(header::LAST_MODIFIED, lm);
+            }
+            return builder
+                .body(Body::empty())
+                .unwrap_or_else(|_| Response::new(Body::empty()));
+        }
+
+        let mut builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+            .header(header::CACHE_CONTROL, cache_control)
+            .header(header::ETAG, &etag);
+        if let Some(lm) = &last_modified {
+            builder = builder.header(header::LAST_MODIFIED, lm);
+        }
+        builder
+            .body(Body::from(css.css_content))
+            .unwrap_or_else(|_| Response::new(Body::empty()))
+    }
+
+    /// GET /api/css/active - Sirve el CSS activo.
+    /// Cache-Control: immutable solo si la request trae `?v=`; sin query → no-cache.
+    pub async fn get_active_css(
+        State(state): State<Arc<AppState>>,
+        Query(query): Query<CssQuery>,
+        headers: axum::http::HeaderMap,
+    ) -> AppResult<Response> {
+        let has_version_query = query.v.is_some();
+        match crate::css::get_active_theme(&state.db.read_pool).await? {
+            Some(css) => Ok(css_response(css, &headers, has_version_query)),
+            None => {
+                // Fallback embebido con caché corto (300s)
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+                    .header(header::CACHE_CONTROL, "public, max-age=300")
+                    .body(Body::from(crate::css::FALLBACK_CSS))
+                    .unwrap_or_else(|_| Response::new(Body::empty())))
+            }
+        }
+    }
+
+    /// GET /api/css/{name} - Sirve el CSS por nombre.
+    pub async fn get_css_by_name(
+        State(state): State<Arc<AppState>>,
+        Query(query): Query<CssQuery>,
+        headers: axum::http::HeaderMap,
+        Path(name): Path<String>,
+    ) -> AppResult<Response> {
+        // 'active' debe resolverse antes que el parámetro (ya registrado como ruta estática)
+        let has_version_query = query.v.is_some();
+        let Some(css) = crate::css::get_theme_by_name(&state.db.read_pool, &name).await? else {
+            return Err(AppError::NotFound(format!(
+                "tema CSS no encontrado: {name}"
+            )));
+        };
+        Ok(css_response(css, &headers, has_version_query))
+    }
+
+    /// GET /api/admin/css - Lista temas CSS paginados (espejo de templates).
+    pub async fn list_css(
+        State(state): State<Arc<AppState>>,
+        Query(params): Query<ListParams>,
+    ) -> AppResult<impl IntoResponse> {
+        // Paginación efectiva: default 20 si falta/<=0 y cota MAX_LIST_LIMIT;
+        // la respuesta ecoa el valor efectivo (lo servido), no el solicitado.
+        let limit = crate::css::clamp_list_limit(params.limit.unwrap_or(0));
+        let offset = params.offset.unwrap_or(0).max(0);
+        let (items, total) = crate::css::list_themes(&state.db.read_pool, limit, offset).await?;
+        Ok(Json(serde_json::json!({
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        })))
+    }
+
+    /// POST /api/admin/css - Crea un tema ad-hoc nuevo (v1).
+    pub async fn create_css(
+        State(state): State<Arc<AppState>>,
+        email: Option<Extension<AdminEmail>>,
+        Json(payload): Json<CreateCssPayload>,
+    ) -> AppResult<impl IntoResponse> {
+        // Validar CSS antes de persistir.
+        crate::css::validate_css(&payload.css_content)
+            .map_err(|e| AppError::Validation(format!("CSS inválido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::create_custom_theme(
+            &state.db.write_pool,
+            &payload.name,
+            &payload.css_content,
+            payload.note.as_deref(),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok((StatusCode::CREATED, Json(version)))
+    }
+
+    /// GET /api/admin/css/{name} - Detalle de un tema.
+    pub async fn get_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        let detail = crate::css::get_theme_detail(&state.db.read_pool, &name).await?;
+        Ok(Json(detail))
+    }
+
+    /// PUT /api/admin/css/{name} - Publica nueva versión del tema.
+    pub async fn put_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+        email: Option<Extension<AdminEmail>>,
+        Json(payload): Json<UpdateCssPayload>,
+    ) -> AppResult<impl IntoResponse> {
+        // Validar CSS.
+        crate::css::validate_css(&payload.css_content)
+            .map_err(|e| AppError::Validation(format!("CSS inválido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &payload.css_content,
+            payload.note.as_deref(),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// DELETE /api/admin/css/{name} - Borra tema ad-hoc (400 si embebido).
+    pub async fn delete_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        crate::css::delete_custom_theme(&state.db.write_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "ok": true })))
+    }
+
+    /// GET /api/admin/css/{name}/versions - Historial de versiones.
+    pub async fn list_css_versions(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        let items = crate::css::list_versions(&state.db.read_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "items": items })))
+    }
+
+    /// POST /api/admin/css/{name}/versions/{version}/restore - Publica versión histórica.
+    pub async fn restore_css_version(
+        State(state): State<Arc<AppState>>,
+        Path((name, version_num)): Path<(String, i64)>,
+        email: Option<Extension<AdminEmail>>,
+    ) -> AppResult<impl IntoResponse> {
+        // Leer source histórico y validarlo.
+        let source = crate::css::version_source(&state.db.read_pool, &name, version_num).await?;
+        crate::css::validate_css(&source).map_err(|e| {
+            AppError::Validation(format!("CSS histórico no válido al restaurar: {e}"))
+        })?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &source,
+            Some(&format!("restaurada desde v{version_num}")),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// POST /api/admin/css/{name}/reset - Publica original embebido (solo embebidos).
+    pub async fn reset_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+        email: Option<Extension<AdminEmail>>,
+    ) -> AppResult<impl IntoResponse> {
+        if !crate::css::is_embedded_theme_name(&name) {
+            return Err(AppError::Validation(format!(
+                "el tema ad-hoc no tiene original embebido: {name}"
+            )));
+        }
+        let source = crate::css::embedded_theme_source(&name).unwrap_or_default();
+        crate::css::validate_css(&source)
+            .map_err(|e| AppError::Validation(format!("CSS original no válido: {e}")))?;
+
+        let created_by = email.map(|Extension(e)| e.0);
+        let version = crate::css::publish_version(
+            &state.db.write_pool,
+            &name,
+            &source,
+            Some("reset al original"),
+            created_by.as_deref(),
+        )
+        .await?;
+        Ok(Json(version))
+    }
+
+    /// POST /api/admin/css/{name}/activate - Activa tema (is_active=1, resto 0).
+    pub async fn activate_css(
+        State(state): State<Arc<AppState>>,
+        Path(name): Path<String>,
+    ) -> AppResult<impl IntoResponse> {
+        crate::css::activate_theme(&state.db.write_pool, &name).await?;
+        Ok(Json(serde_json::json!({ "ok": true, "name": name })))
+    }
+}
 
 /// Respuesta agrupada por categoría para GET /api/admin/settings
 #[derive(Clone, Serialize, Deserialize)]
@@ -114,6 +402,84 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             Err(format!("'{}' no es un email válido", v))
         }
     };
+    let validate_robots_txt = |v: &str| -> Result<(), String> {
+        const MAX_BYTES: usize = 16 * 1024;
+        if v.len() > MAX_BYTES {
+            Err(format!(
+                "robots.txt demasiado grande ({} bytes, máximo {})",
+                v.len(),
+                MAX_BYTES
+            ))
+        } else {
+            Ok(())
+        }
+    };
+
+    // Validador para string no vacío (sin validación de email).
+    let validate_non_empty = |v: &str| -> Result<(), String> {
+        if v.trim().is_empty() {
+            Err("el valor no puede estar vacío".to_string())
+        } else {
+            Ok(())
+        }
+    };
+
+    /// Validador estricto para contact_webhook_url: solo HTTPS, host público.
+    /// Rechaza: http://, file://, localhost, 127.0.0.1, ::1, 10.x, 172.16-31.x, 192.168.x, 169.254.x, 0.0.0.0.
+    fn validate_webhook_url(v: &str) -> Result<(), String> {
+        let url = Url::parse(v).map_err(|_| format!("'{}' no es una URL válida", v))?;
+
+        // Solo esquema HTTPS
+        if url.scheme() != "https" {
+            return Err("contact_webhook_url debe usar esquema HTTPS".to_string());
+        }
+
+        // Validar host
+        if let Some(raw_host) = url.host_str() {
+            // host_str() puede devolver IPv6 entre corchetes ("[::1]"): normalizar.
+            let host = raw_host.trim_start_matches('[').trim_end_matches(']');
+            // Si es IP literal, rechazar privadas/loopback/link-local
+            if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+                match ip {
+                    std::net::IpAddr::V4(ipv4) => {
+                        if ipv4.is_loopback()
+                            || ipv4.is_private()
+                            || ipv4.is_link_local()
+                            || ipv4.is_unspecified()
+                            || ipv4.is_broadcast()
+                        {
+                            return Err(
+                                "contact_webhook_url: host IP no puede ser loopback, privada, link-local o no especificada"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    std::net::IpAddr::V6(ipv6) => {
+                        let o = ipv6.octets();
+                        // fe80::/10 link-local y fc00::/7 ULA
+                        let is_link_local_v6 = o[0] == 0xfe && o[1] & 0xc0 == 0x80;
+                        let is_ula_v6 = o[0] & 0xfe == 0xfc;
+                        if ipv6.is_loopback()
+                            || is_link_local_v6
+                            || is_ula_v6
+                            || ipv6.is_unspecified()
+                        {
+                            return Err(
+                                "contact_webhook_url: host IP no puede ser loopback, link-local o no especificada"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            } else if host.eq_ignore_ascii_case("localhost") {
+                return Err("contact_webhook_url: host no puede ser localhost".to_string());
+            }
+        } else {
+            return Err("contact_webhook_url: host requerido".to_string());
+        }
+
+        Ok(())
+    }
 
     vec![
         // General
@@ -365,6 +731,31 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             is_secret: false,
             validator: None,
         },
+        // SEO global
+        SettingMeta {
+            key: "seo.robots_txt",
+            category: "seo",
+            is_secret: false,
+            validator: Some(validate_robots_txt),
+        },
+        SettingMeta {
+            key: "seo.google_site_verification",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "seo.bing_site_verification",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "seo.title_template",
+            category: "seo",
+            is_secret: false,
+            validator: None,
+        },
         // Correo vía API apimail
         SettingMeta {
             key: "mail.enabled",
@@ -395,6 +786,49 @@ fn all_settings_meta() -> Vec<SettingMeta> {
             category: "mail",
             is_secret: false,
             validator: None,
+        },
+        // Contacto
+        SettingMeta {
+            key: "contact_webhook_url",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_webhook_url),
+        },
+        SettingMeta {
+            key: "contact_email_to",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_email),
+        },
+        SettingMeta {
+            key: "smtp_host",
+            category: "contact",
+            is_secret: false,
+            validator: None,
+        },
+        SettingMeta {
+            key: "smtp_port",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_positive_u32),
+        },
+        SettingMeta {
+            key: "smtp_user",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_non_empty),
+        },
+        SettingMeta {
+            key: "smtp_pass",
+            category: "contact",
+            is_secret: true,
+            validator: None,
+        },
+        SettingMeta {
+            key: "smtp_from",
+            category: "contact",
+            is_secret: false,
+            validator: Some(validate_email),
         },
     ]
 }
@@ -510,12 +944,31 @@ fn extract_config_value(
         "umami.script_url" => config.umami.script_url.clone(),
         "umami.website_id" => config.umami.website_id.clone(),
 
+        // SEO global
+        "seo.robots_txt" => config.seo.robots_txt.clone(),
+        "seo.google_site_verification" => config.seo.google_site_verification.clone(),
+        "seo.bing_site_verification" => config.seo.bing_site_verification.clone(),
+        "seo.title_template" => config.seo.title_template.clone(),
+
         // Correo vía API apimail
         "mail.enabled" => config.mail.enabled.to_string(),
         "mail.api_url" => config.mail.api_url.clone(),
         "mail.api_key" => config.mail.api_key.clone(),
         "mail.from_email" => config.mail.from_email.clone(),
         "mail.from_name" => config.mail.from_name.clone(),
+
+        // Contacto
+        "contact_webhook_url" => config.contact.webhook_url.clone().unwrap_or_default(),
+        "contact_email_to" => config.contact.email_to.clone().unwrap_or_default(),
+        "smtp_host" => config.contact.smtp_host.clone().unwrap_or_default(),
+        "smtp_port" => config
+            .contact
+            .smtp_port
+            .map(|p| p.to_string())
+            .unwrap_or_default(),
+        "smtp_user" => config.contact.smtp_user.clone().unwrap_or_default(),
+        "smtp_pass" => config.contact.smtp_pass.clone().unwrap_or_default(),
+        "smtp_from" => config.contact.smtp_from.clone().unwrap_or_default(),
 
         _ => String::new(),
     };
@@ -532,6 +985,12 @@ async fn put_settings(
     let mut settings_to_update = Vec::new();
 
     for (key, value) in payload.0 {
+        // Alias: aceptar "contact.smtp_pass" como "smtp_pass" (compat con tests/spec)
+        let key = if key == "contact.smtp_pass" {
+            "smtp_pass".to_string()
+        } else {
+            key
+        };
         let meta = find_meta(&key).ok_or_else(|| {
             (
                 StatusCode::BAD_REQUEST,
@@ -665,6 +1124,7 @@ fn resolve_secret(
         "mastodon.access_token" => config.mastodon.access_token.clone(),
         "opengist.api_token" => config.opengist.api_token.clone(),
         "mail.api_key" => config.mail.api_key.clone(),
+        "smtp_pass" => config.contact.smtp_pass.clone().unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -1210,6 +1670,16 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
                 .delete(crate::api::posts::delete_post),
         )
         .route(
+            "/redirects",
+            get(crate::api::redirects::list_redirects).post(crate::api::redirects::create_redirect),
+        )
+        .route(
+            "/redirects/{id}",
+            get(crate::api::redirects::get_redirect)
+                .put(crate::api::redirects::update_redirect)
+                .delete(crate::api::redirects::delete_redirect),
+        )
+        .route(
             "/media",
             // El 2 MiB por defecto de axum bloquearía subidas válidas según
             // media.max_size_mb; se desactiva SOLO aquí y el handler aplica
@@ -1219,15 +1689,119 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
                 .layer(axum::extract::DefaultBodyLimit::disable()),
         )
         .route(
+            "/templates",
+            get(crate::api::templates::list_templates).post(crate::api::templates::create_template),
+        )
+        .route(
+            "/templates/{name}",
+            get(crate::api::templates::get_template)
+                .put(crate::api::templates::put_template)
+                .delete(crate::api::templates::delete_template),
+        )
+        .route(
+            "/templates/{name}/preview",
+            post(crate::api::templates::preview_template),
+        )
+        .route(
+            "/templates/{name}/versions",
+            get(crate::api::templates::list_versions),
+        )
+        .route(
+            "/templates/{name}/versions/{version}/restore",
+            post(crate::api::templates::restore_version),
+        )
+        .route(
+            "/templates/{name}/reset",
+            post(crate::api::templates::reset_template),
+        )
+        .route(
             "/media/{id}",
             get(crate::api::media::get_media)
                 .patch(crate::api::media::update_media)
                 .delete(crate::api::media::delete_media),
         )
+        .route(
+            "/comments",
+            get(crate::api::comments::list_comments_handler),
+        )
+        .route(
+            "/comments/{id}/approve",
+            put(crate::api::comments::approve_comment_handler),
+        )
+        .route(
+            "/comments/{id}/spam",
+            put(crate::api::comments::spam_comment_handler),
+        )
+        .route(
+            "/comments/{id}/reply",
+            post(crate::api::comments::reply_comment_handler),
+        )
+        .route(
+            "/comments/{id}",
+            delete(crate::api::comments::delete_comment_handler),
+        )
+        .route(
+            "/series",
+            get(crate::api::series::list_series).post(crate::api::series::create_series),
+        )
+        .route("/series/reorder", post(crate::api::series::reorder_series))
+        .route(
+            "/series/{series_id}/episodes",
+            get(crate::api::episodes::list_episodes).post(crate::api::episodes::create_episode),
+        )
+        .route(
+            "/series/{id}",
+            get(crate::api::series::get_series)
+                .put(crate::api::series::update_series)
+                .delete(crate::api::series::delete_series),
+        )
+        .route(
+            "/episodes/reorder",
+            post(crate::api::episodes::reorder_episodes),
+        )
+        .route(
+            "/episodes/{id}/publish",
+            post(crate::api::episodes::publish_episode),
+        )
+        .route(
+            "/episodes/{id}",
+            get(crate::api::episodes::get_episode)
+                .put(crate::api::episodes::update_episode)
+                .delete(crate::api::episodes::delete_episode),
+        )
+        .route(
+            "/pages",
+            get(crate::api::pages::list_pages).post(crate::api::pages::create_page),
+        )
+        .route(
+            "/pages/{id}",
+            get(crate::api::pages::get_page)
+                .put(crate::api::pages::update_page)
+                .delete(crate::api::pages::delete_page),
+        )
+        .route(
+            "/css",
+            get(css_handlers::list_css).post(css_handlers::create_css),
+        )
+        .route(
+            "/css/{name}",
+            get(css_handlers::get_css)
+                .put(css_handlers::put_css)
+                .delete(css_handlers::delete_css),
+        )
+        .route("/css/{name}/versions", get(css_handlers::list_css_versions))
+        .route(
+            "/css/{name}/versions/{version}/restore",
+            post(css_handlers::restore_css_version),
+        )
+        .route("/css/{name}/reset", post(css_handlers::reset_css))
+        .route("/css/{name}/activate", post(css_handlers::activate_css))
 }
 
 pub fn public_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/css/active", get(css_handlers::get_active_css))
+        .route("/css/{name}", get(css_handlers::get_css_by_name))
 }
 
 #[cfg(test)]

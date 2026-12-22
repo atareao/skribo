@@ -116,3 +116,7 @@ export async function updateMedia(
 export async function deleteMedia(id: string): Promise<void> {
   await apiRequest<void>(`/api/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+export async function deletePost(id: string): Promise<void> {
+  await apiRequest<void>(`/api/admin/posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}

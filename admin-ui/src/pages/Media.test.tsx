@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import Media from './Media';
 import type { MediaFile } from '../types/content';
 
@@ -105,7 +105,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('sube un fichero con Upload y refresca la rejilla al terminar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mocks.listMedia
       .mockResolvedValueOnce(listResponse([]))
       .mockResolvedValue(listResponse([makeMedia({ id: 'id-2', original_name: 'foto-subida.png' })]));
@@ -130,7 +130,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('edita alt_text y caption desde el modal y refresca la lista', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Media />);
 
     await user.click(await screen.findByRole('button', { name: /Editar foto\.png/ }));
@@ -160,7 +160,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('borra un fichero tras confirmar en el Popconfirm', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mocks.listMedia
       .mockResolvedValueOnce(listResponse([makeMedia()]))
       .mockResolvedValue(listResponse([]));
@@ -178,7 +178,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('copia la URL del original al portapapeles', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -206,7 +206,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('muestra el error de una subida rechazada con 400 y no refresca como éxito', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mocks.uploadMedia.mockRejectedValue(
       new Error(JSON.stringify({ error: 'Tipo de fichero no soportado' })),
     );
@@ -228,7 +228,7 @@ describe('Media: biblioteca de medios', () => {
   });
 
   it('muestra el error de una subida rechazada con 413 y no refresca como éxito', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mocks.uploadMedia.mockRejectedValue(
       new Error(JSON.stringify({ error: 'Fichero demasiado grande' })),
     );
@@ -247,5 +247,11 @@ describe('Media: biblioteca de medios', () => {
     expect(await screen.findByText('Fichero demasiado grande')).toBeInTheDocument();
     expect(screen.queryByText(/Fichero subido correctamente/)).not.toBeInTheDocument();
     expect(mocks.listMedia.mock.calls.length).toBe(callsAfterLoad);
+  });
+
+  it('muestra un skeleton accesible mientras carga', () => {
+    mocks.listMedia.mockReturnValue(new Promise(() => {}));
+    render(<Media />);
+    expect(screen.getByRole('status', { name: /cargando medios/i })).toBeInTheDocument();
   });
 });

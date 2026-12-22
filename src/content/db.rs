@@ -85,11 +85,22 @@ fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> Post {
         featured_media_id: row.try_get("featured_media_id").ok().flatten(),
         external_id: row.try_get("external_id").ok().flatten(),
         chapter_order: row.try_get("chapter_order").unwrap_or(0),
+
+        // SEO fields
+        meta_title: row.try_get("meta_title").ok().flatten(),
+        meta_description: row.try_get("meta_description").ok().flatten(),
+        canonical_url: row.try_get("canonical_url").ok().flatten(),
+        og_title: row.try_get("og_title").ok().flatten(),
+        og_description: row.try_get("og_description").ok().flatten(),
+        og_image_id: row.try_get("og_image_id").ok().flatten(),
+        robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
+        focus_keyword: row.try_get("focus_keyword").ok().flatten(),
+        template_name: row.try_get("template_name").ok().flatten(),
     }
 }
 
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id";
-const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id";
+const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name";
+const POST_COLUMNS_P: &str = "p.id, p.slug, p.post_type, p.title, p.summary, p.content_md, p.content_html, p.status, p.visibility, p.password_hash, p.published_at, p.created_at, p.updated_at, p.tutorial_id, p.featured_media_id, p.chapter_order, p.external_id, p.meta_title, p.meta_description, p.canonical_url, p.og_title, p.og_description, p.og_image_id, p.robots_noindex, p.focus_keyword, p.template_name";
 
 /// Valida las reglas de negocio previas a persistir (slug ya normalizado).
 fn validate_new_post_fields(input: &NewPost, normalized_slug: &str) -> AppResult<()> {
@@ -132,6 +143,14 @@ fn map_db_error(e: sqlx::Error) -> AppError {
     AppError::Database(e)
 }
 
+/// Normaliza `template_name`: vacío/solo espacios = sin override (NULL).
+fn normalized_template_name(value: &Option<String>) -> Option<&str> {
+    match value.as_deref() {
+        Some(name) if !name.trim().is_empty() => Some(name),
+        _ => None,
+    }
+}
+
 /// Crea un post: UUID v7, content_html precompilado, timestamps.
 pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> {
     let slug = normalize_and_validate_slug(&input.slug)?;
@@ -147,8 +166,8 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     };
 
     let result = sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&slug)
@@ -167,6 +186,15 @@ pub async fn create_post(pool: &SqlitePool, input: &NewPost) -> AppResult<Post> 
     .bind(&input.featured_media_id)
     .bind(input.chapter_order)
     .bind(&input.external_id)
+    .bind(&input.meta_title)
+    .bind(&input.meta_description)
+    .bind(&input.canonical_url)
+    .bind(&input.og_title)
+    .bind(&input.og_description)
+    .bind(&input.og_image_id)
+    .bind(input.robots_noindex)
+    .bind(&input.focus_keyword)
+    .bind(normalized_template_name(&input.template_name))
     .execute(pool)
     .await;
 
@@ -322,7 +350,7 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     };
 
     let result = sqlx::query(
-        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, featured_media_id = ?, chapter_order = ? WHERE id = ?",
+        "UPDATE posts SET slug = ?, post_type = ?, title = ?, summary = ?, content_md = ?, content_html = ?, status = ?, visibility = ?, password_hash = ?, published_at = ?, updated_at = ?, tutorial_id = ?, featured_media_id = ?, chapter_order = ?, meta_title = ?, meta_description = ?, canonical_url = ?, og_title = ?, og_description = ?, og_image_id = ?, robots_noindex = ?, focus_keyword = ?, template_name = ? WHERE id = ?",
     )
     .bind(&slug)
     .bind(input.post_type.as_str())
@@ -338,6 +366,15 @@ pub async fn update_post(pool: &SqlitePool, id: &str, input: &NewPost) -> AppRes
     .bind(&input.tutorial_id)
     .bind(&input.featured_media_id)
     .bind(input.chapter_order)
+    .bind(&input.meta_title)
+    .bind(&input.meta_description)
+    .bind(&input.canonical_url)
+    .bind(&input.og_title)
+    .bind(&input.og_description)
+    .bind(&input.og_image_id)
+    .bind(input.robots_noindex)
+    .bind(&input.focus_keyword)
+    .bind(normalized_template_name(&input.template_name))
     .bind(id)
     .execute(pool)
     .await;
@@ -669,11 +706,238 @@ pub async fn get_admin_post(pool: &SqlitePool, id: &str) -> AppResult<AdminPostR
         term_slugs,
     })
 }
-
 #[cfg(test)]
 mod tests {
-    use super::fts_match_query;
+    use super::*;
+    use crate::content::models::{NewPost, PostStatus, PostType, Visibility};
+    use sqlx::SqlitePool;
+    use tempfile::TempDir;
 
+    async fn test_pool() -> (SqlitePool, TempDir) {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("test.db");
+        // Use SqliteConnectOptions like Database::new does
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true)
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        // Run migrations
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        (pool, dir)
+    }
+
+    fn base_new_post(slug: &str) -> NewPost {
+        NewPost {
+            slug: slug.to_string(),
+            post_type: PostType::Post,
+            title: "Test Post".to_string(),
+            summary: Some("Test summary".to_string()),
+            content_md: "# Test\n\nContent".to_string(),
+            status: PostStatus::Published,
+            visibility: Visibility::Public,
+            tutorial_id: None,
+            chapter_order: 0,
+            password_hash: None,
+            featured_media_id: None,
+            external_id: None,
+            // SEO fields
+            meta_title: None,
+            meta_description: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            og_image_id: None,
+            robots_noindex: 0,
+            focus_keyword: None,
+            template_name: None,
+            podcast: None,
+            software: None,
+            term_slugs: Vec::new(),
+        }
+    }
+
+    // ── SEO fields: row ↔ struct mapping ──
+
+    #[tokio::test]
+    async fn row_to_post_maps_seo_fields_when_null() {
+        let (pool, _dir) = test_pool().await;
+        let input = base_new_post("seo-null-test");
+        let created = create_post(&pool, &input).await.unwrap();
+
+        // Verify all SEO fields are None/0 by default
+        assert!(created.meta_title.is_none());
+        assert!(created.meta_description.is_none());
+        assert!(created.canonical_url.is_none());
+        assert!(created.og_title.is_none());
+        assert!(created.og_description.is_none());
+        assert!(created.og_image_id.is_none());
+        assert_eq!(created.robots_noindex, 0);
+        assert!(created.focus_keyword.is_none());
+    }
+
+    #[tokio::test]
+    async fn row_to_post_maps_seo_fields_when_present() {
+        let (pool, _dir) = test_pool().await;
+
+        // Insert directly with SEO fields to test row_to_post
+        let id = uuid::Uuid::now_v7().to_string();
+        let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        sqlx::query(
+            "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, published_at, created_at, updated_at, chapter_order, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(&id)
+        .bind("seo-present-test")
+        .bind("post")
+        .bind("SEO Test")
+        .bind(Some("Summary"))
+        .bind("# Content")
+        .bind("<p>Content</p>")
+        .bind("published")
+        .bind("public")
+        .bind(Some(now.clone()))
+        .bind(&now)
+        .bind(&now)
+        .bind(0)
+        .bind(Some("Custom Meta Title"))
+        .bind(Some("Custom meta description"))
+        .bind(Some("https://custom.canonical/url/"))
+        .bind(Some("Custom OG Title"))
+        .bind(Some("Custom OG description"))
+        .bind(None::<String>) // og_image_id
+        .bind(1) // robots_noindex
+        .bind(Some("focus keyword"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let post = get_post_by_id(&pool, &id).await.unwrap();
+        assert_eq!(post.meta_title, Some("Custom Meta Title".to_string()));
+        assert_eq!(
+            post.meta_description,
+            Some("Custom meta description".to_string())
+        );
+        assert_eq!(
+            post.canonical_url,
+            Some("https://custom.canonical/url/".to_string())
+        );
+        assert_eq!(post.og_title, Some("Custom OG Title".to_string()));
+        assert_eq!(
+            post.og_description,
+            Some("Custom OG description".to_string())
+        );
+        assert_eq!(post.og_image_id, None);
+        assert_eq!(post.robots_noindex, 1);
+        assert_eq!(post.focus_keyword, Some("focus keyword".to_string()));
+    }
+
+    // ── SEO fields: persistence round-trip ──
+
+    #[tokio::test]
+    async fn create_and_get_post_persists_seo_fields() {
+        let (pool, _dir) = test_pool().await;
+        let mut input = base_new_post("seo-roundtrip-create");
+        input.meta_title = Some("Override Title".to_string());
+        input.meta_description = Some("Override description".to_string());
+        input.canonical_url = Some("https://custom.canonical/url/".to_string());
+        input.og_title = Some("Custom OG Title".to_string());
+        input.og_description = Some("Custom OG description".to_string());
+        input.robots_noindex = 1;
+        input.focus_keyword = Some("focus keyword".to_string());
+        let created = create_post(&pool, &input).await.unwrap();
+
+        assert_eq!(created.meta_title, Some("Override Title".to_string()));
+        assert_eq!(
+            created.meta_description,
+            Some("Override description".to_string())
+        );
+        assert_eq!(
+            created.canonical_url,
+            Some("https://custom.canonical/url/".to_string())
+        );
+        assert_eq!(created.og_title, Some("Custom OG Title".to_string()));
+        assert_eq!(
+            created.og_description,
+            Some("Custom OG description".to_string())
+        );
+        assert_eq!(created.robots_noindex, 1);
+        assert_eq!(created.focus_keyword, Some("focus keyword".to_string()));
+    }
+
+    #[tokio::test]
+    async fn update_post_persists_seo_fields() {
+        let (pool, _dir) = test_pool().await;
+        let input = base_new_post("seo-roundtrip-update");
+        let created = create_post(&pool, &input).await.unwrap();
+
+        let mut update_input = base_new_post("seo-roundtrip-update");
+        update_input.meta_title = Some("Updated Title".to_string());
+        update_input.meta_description = Some("Updated description".to_string());
+        update_input.canonical_url = Some("https://updated.canonical/url/".to_string());
+        update_input.og_title = Some("Updated OG Title".to_string());
+        update_input.og_description = Some("Updated OG description".to_string());
+        update_input.robots_noindex = 1;
+        update_input.focus_keyword = Some("updated focus".to_string());
+        let updated = update_post(&pool, &created.id, &update_input)
+            .await
+            .unwrap();
+
+        assert_eq!(updated.meta_title, Some("Updated Title".to_string()));
+        assert_eq!(
+            updated.meta_description,
+            Some("Updated description".to_string())
+        );
+        assert_eq!(
+            updated.canonical_url,
+            Some("https://updated.canonical/url/".to_string())
+        );
+        assert_eq!(updated.og_title, Some("Updated OG Title".to_string()));
+        assert_eq!(
+            updated.og_description,
+            Some("Updated OG description".to_string())
+        );
+        assert_eq!(updated.robots_noindex, 1);
+        assert_eq!(updated.focus_keyword, Some("updated focus".to_string()));
+    }
+
+    // ── POST_COLUMNS coverage ──
+
+    #[test]
+    fn post_columns_includes_seo_fields() {
+        // This test will verify that POST_COLUMNS constant includes all SEO columns
+        // After migration, it should contain: meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword
+        assert!(POST_COLUMNS.contains("meta_title"));
+        assert!(POST_COLUMNS.contains("meta_description"));
+        assert!(POST_COLUMNS.contains("canonical_url"));
+        assert!(POST_COLUMNS.contains("og_title"));
+        assert!(POST_COLUMNS.contains("og_description"));
+        assert!(POST_COLUMNS.contains("og_image_id"));
+        assert!(POST_COLUMNS.contains("robots_noindex"));
+        assert!(POST_COLUMNS.contains("focus_keyword"));
+        assert!(POST_COLUMNS.contains("template_name"));
+    }
+
+    #[test]
+    fn post_columns_p_includes_seo_fields() {
+        assert!(POST_COLUMNS_P.contains("meta_title"));
+        assert!(POST_COLUMNS_P.contains("meta_description"));
+        assert!(POST_COLUMNS_P.contains("canonical_url"));
+        assert!(POST_COLUMNS_P.contains("og_title"));
+        assert!(POST_COLUMNS_P.contains("og_description"));
+        assert!(POST_COLUMNS_P.contains("og_image_id"));
+        assert!(POST_COLUMNS_P.contains("robots_noindex"));
+        assert!(POST_COLUMNS_P.contains("focus_keyword"));
+        assert!(POST_COLUMNS_P.contains("template_name"));
+    }
+
+    // Original FTS tests
     #[test]
     fn fts_match_quotea_cada_termino() {
         assert_eq!(

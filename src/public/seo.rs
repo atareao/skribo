@@ -2,6 +2,7 @@
 //! Los valores de sitio/autor se fundamentan en `settings.general.*`.
 
 use serde_json::{json, Value};
+use sqlx::Row;
 
 use crate::content::models::Post;
 
@@ -97,6 +98,60 @@ pub fn canonical_for(site_url: &str, path: &str) -> String {
         url.push('/');
     }
     url
+}
+
+/// Plantilla de título por defecto: `{page_title} - {site_name}`.
+pub const DEFAULT_TITLE_TEMPLATE: &str = "{page_title} - {site_name}";
+
+/// Compone el `<title>` final aplicando la plantilla configurable.
+///
+/// - `page_title` vacío o solo espacios → solo `site_name` (home sin duplicado).
+/// - Plantilla inválida (vacía tras trim, sin `{page_title}` o sin `{site_name}`,
+///   o con CR/LF) → se usa [`DEFAULT_TITLE_TEMPLATE`].
+/// - La plantilla se trimmea antes de sustituir los placeholders.
+pub fn compose_title(template: &str, page_title: &str, site_name: &str) -> String {
+    if page_title.trim().is_empty() {
+        return site_name.to_string();
+    }
+    let trimmed = template.trim();
+    let effective = if trimmed.is_empty()
+        || !trimmed.contains("{page_title}")
+        || !trimmed.contains("{site_name}")
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+    {
+        DEFAULT_TITLE_TEMPLATE
+    } else {
+        trimmed
+    };
+    effective
+        .replace("{page_title}", page_title)
+        .replace("{site_name}", site_name)
+}
+
+/// Validador conservador de tokens de verificación (Google/Bing).
+/// Rechaza vacíos y cualquier espacio/control o `` <>"' `` que pudiera
+/// romper el atributo HTML donde se emite.
+pub fn is_valid_verification_token(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '<' | '>' | '"' | '\''))
+}
+
+/// Validador de URL del script de Umami: debe ser URL http/https parseable.
+pub fn is_valid_umami_script_url(url: &str) -> bool {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\''))
+    {
+        return false;
+    }
+    match url::Url::parse(url) {
+        Ok(parsed) => matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some(),
+        Err(_) => false,
+    }
 }
 
 fn author_value(author_name: &str) -> Value {
@@ -304,11 +359,292 @@ pub fn post_og_type(post_type: &str) -> &'static str {
     }
 }
 
+/// SEO resuelto para plantillas: override > derivado.
+#[derive(Debug, Clone)]
+pub struct ResolvedSeo {
+    pub page_title: String,       // <title>
+    pub meta_description: String, // <meta name="description">
+    pub canonical: String,        // <link rel="canonical">
+    pub og_title: String,         // og:title / twitter:title
+    pub og_description: String,   // og:description / twitter:description
+    pub og_image: Option<String>, // og:image / twitter:image (URL absoluta)
+    pub og_type: &'static str,    // og:type
+    pub robots_noindex: bool,     // <meta name="robots" content="noindex, nofollow">
+    pub json_ld: String,          // JSON-LD (ya generado por funciones existentes)
+    /// Reservado para futuras integraciones (p. ej. SEO scoring, análisis semántico).
+    #[allow(dead_code)]
+    pub focus_keyword: Option<String>,
+}
+
+/// Configuración de sitio para derivar valores por defecto.
+#[derive(Debug, Clone)]
+pub struct SiteSeoConfig {
+    pub site_url: String,
+    #[allow(dead_code)]
+    pub site_title: String,
+    pub site_description: String,
+}
+
+/// Resuelve los valores SEO aplicando precedencia: override (campos del post) > derivado (config sitio + post).
+pub fn resolve_seo(
+    post: &Post,
+    path: &str,
+    config: &SiteSeoConfig,
+    featured_media_url: Option<String>,
+    og_image_from_media: Option<String>,
+    json_ld: String,
+) -> ResolvedSeo {
+    // page_title: override meta_title > post.title (la plantilla añade " - site_name")
+    let page_title = post
+        .meta_title
+        .clone()
+        .unwrap_or_else(|| post.title.clone());
+
+    // meta_description: override meta_description > post.summary > site_description
+    let meta_description = post
+        .meta_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| post.summary.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| config.site_description.clone());
+
+    // canonical: override canonical_url > canonical_for(site_url, path)
+    let canonical = post
+        .canonical_url
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| canonical_for(&config.site_url, path));
+
+    // og_title: override og_title > post.title
+    let og_title = post
+        .og_title
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| post.title.clone());
+
+    // og_description: override og_description > meta_description (ya resuelto)
+    let og_description = post
+        .og_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| meta_description.clone());
+
+    // og_image: override og_image_id (resuelto a URL) > featured_media_url
+    let og_image = og_image_from_media.or(featured_media_url);
+
+    // og_type: según post_type
+    let og_type = post_og_type(&post.post_type);
+
+    // robots_noindex: solo true si robots_noindex == 1
+    let robots_noindex = post.robots_noindex != 0;
+
+    // focus_keyword: se pasa tal cual (reservado, no se usa en render)
+    let focus_keyword = post.focus_keyword.clone();
+
+    ResolvedSeo {
+        page_title,
+        meta_description,
+        canonical,
+        og_title,
+        og_description,
+        og_image,
+        og_type,
+        robots_noindex,
+        json_ld,
+        focus_keyword,
+    }
+}
+
+/// Obtiene la URL absoluta de la imagen OG desde og_image_id o featured_media_id.
+pub async fn fetch_og_image_url(
+    pool: &sqlx::SqlitePool,
+    site_url: &str,
+    og_image_id: Option<&str>,
+    featured_media_id: Option<&str>,
+) -> Option<String> {
+    // Prioridad: og_image_id > featured_media_id
+    let media_id = og_image_id.or(featured_media_id);
+    if let Some(id) = media_id {
+        let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .ok()?;
+        row.and_then(|r| r.try_get::<String, _>("filename").ok())
+            .map(|filename| absolute_url(site_url, &format!("/media/{filename}")))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::content::models::Post;
 
+    fn sample_post_with_seo() -> Post {
+        Post {
+            id: "01TEST".into(),
+            slug: "hola".into(),
+            post_type: "post".into(),
+            title: "Hola Mundo".into(),
+            summary: Some("Resumen del post".into()),
+            content_md: "md".into(),
+            content_html: "<p>md</p>".into(),
+            status: "published".into(),
+            visibility: "public".into(),
+            password_hash: None,
+            published_at: Some("2026-01-02 03:04:05".into()),
+            created_at: "2026-01-01 00:00:00".into(),
+            updated_at: "2026-01-01 00:00:00".into(),
+            tutorial_id: None,
+            featured_media_id: Some("media-123".into()),
+            external_id: None,
+            chapter_order: 0,
+            // SEO fields
+            meta_title: None,
+            meta_description: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            og_image_id: None,
+            robots_noindex: 0,
+            focus_keyword: None,
+            template_name: None,
+        }
+    }
+
+    fn site_config() -> SiteSeoConfig {
+        SiteSeoConfig {
+            site_url: "https://example.com".into(),
+            site_title: "Mi Sitio".into(),
+            site_description: "Descripción del sitio".into(),
+        }
+    }
+
+    #[test]
+    fn resolve_seo_uses_derived_when_no_overrides() {
+        let post = sample_post_with_seo();
+        let config = site_config();
+        let json_ld = "{}".to_string();
+
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, json_ld);
+
+        // page_title: solo title (la plantilla añade " - site_name")
+        assert_eq!(resolved.page_title, "Hola Mundo");
+        // meta_description: summary > site_description
+        assert_eq!(resolved.meta_description, "Resumen del post");
+        // canonical: derived
+        assert_eq!(resolved.canonical, "https://example.com/post/hola/");
+        // og_title: post.title
+        assert_eq!(resolved.og_title, "Hola Mundo");
+        // og_description: meta_description
+        assert_eq!(resolved.og_description, "Resumen del post");
+        // og_image: None (no featured_media_url passed)
+        assert_eq!(resolved.og_image, None);
+        // robots_noindex: false
+        assert!(!resolved.robots_noindex);
+    }
+
+    #[test]
+    fn resolve_seo_uses_overrides_when_present() {
+        let mut post = sample_post_with_seo();
+        post.meta_title = Some("Custom Title".into());
+        post.meta_description = Some("Custom description".into());
+        post.canonical_url = Some("https://custom.com/canonical/".into());
+        post.og_title = Some("Custom OG Title".into());
+        post.og_description = Some("Custom OG desc".into());
+        post.robots_noindex = 1;
+
+        let config = site_config();
+        let json_ld = "{}".to_string();
+
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, json_ld);
+
+        assert_eq!(resolved.page_title, "Custom Title");
+        assert_eq!(resolved.meta_description, "Custom description");
+        assert_eq!(resolved.canonical, "https://custom.com/canonical/");
+        assert_eq!(resolved.og_title, "Custom OG Title");
+        assert_eq!(resolved.og_description, "Custom OG desc");
+        assert!(resolved.robots_noindex);
+    }
+
+    #[test]
+    fn resolve_seo_fallback_chain_for_meta_description() {
+        // 1. meta_description override
+        let mut post = sample_post_with_seo();
+        post.meta_description = Some("Override desc".into());
+        let config = site_config();
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert_eq!(resolved.meta_description, "Override desc");
+
+        // 2. summary (no meta_description)
+        post.meta_description = None;
+        post.summary = Some("Post summary".into());
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert_eq!(resolved.meta_description, "Post summary");
+
+        // 3. site_description (no meta_description, no summary)
+        post.summary = None;
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert_eq!(resolved.meta_description, "Descripción del sitio");
+    }
+
+    #[test]
+    fn resolve_seo_og_image_priority_og_image_id_over_featured() {
+        // This is tested via fetch_og_image_url in integration tests
+        // Here we just verify the priority logic in resolve_seo
+        let post = sample_post_with_seo();
+        let config = site_config();
+
+        // og_image_from_media (from og_image_id) takes priority over featured_media_url
+        let resolved = resolve_seo(
+            &post,
+            "/post/hola/",
+            &config,
+            Some("https://example.com/media/featured.jpg".into()),
+            Some("https://example.com/media/og.jpg".into()),
+            "{}".into(),
+        );
+        assert_eq!(
+            resolved.og_image,
+            Some("https://example.com/media/og.jpg".into())
+        );
+
+        // Only featured_media_url
+        let resolved = resolve_seo(
+            &post,
+            "/post/hola/",
+            &config,
+            Some("https://example.com/media/featured.jpg".into()),
+            None,
+            "{}".into(),
+        );
+        assert_eq!(
+            resolved.og_image,
+            Some("https://example.com/media/featured.jpg".into())
+        );
+
+        // Neither
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert_eq!(resolved.og_image, None);
+    }
+
+    #[test]
+    fn resolve_seo_robots_noindex_only_when_set() {
+        let mut post = sample_post_with_seo();
+        let config = site_config();
+
+        post.robots_noindex = 0;
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert!(!resolved.robots_noindex);
+
+        post.robots_noindex = 1;
+        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert!(resolved.robots_noindex);
+    }
+
+    // Original JSON-LD tests
     fn sample_post(post_type: &str) -> Post {
         Post {
             id: "01TEST".into(),
@@ -328,6 +664,16 @@ mod tests {
             featured_media_id: None,
             external_id: None,
             chapter_order: 0,
+            // SEO fields
+            meta_title: None,
+            meta_description: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            og_image_id: None,
+            robots_noindex: 0,
+            focus_keyword: None,
+            template_name: None,
         }
     }
 
@@ -450,5 +796,83 @@ mod tests {
         let graph = v["@graph"].as_array().expect("graph");
         assert!(graph.iter().any(|n| n["@type"] == "HowTo"));
         assert!(graph.iter().any(|n| n["@type"] == "Chapter"));
+    }
+
+    #[test]
+    fn compose_title_default_template() {
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "Hola", "Sitio"),
+            "Hola - Sitio"
+        );
+    }
+
+    #[test]
+    fn compose_title_empty_page_title_returns_site_name_only() {
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "", "Sitio"),
+            "Sitio"
+        );
+        assert_eq!(
+            compose_title("{page_title} - {site_name}", "   ", "Sitio"),
+            "Sitio"
+        );
+    }
+
+    #[test]
+    fn compose_title_custom_template() {
+        assert_eq!(
+            compose_title("{site_name} | {page_title}", "Hola", "Sitio"),
+            "Sitio | Hola"
+        );
+    }
+
+    #[test]
+    fn compose_title_invalid_template_falls_back_to_default() {
+        for tpl in [
+            "",
+            "   ",
+            "Solo titulo",
+            "{page_title} sin sitio",
+            "{site_name} sin pagina",
+            "{page_title} - {site_name}\ninyectado",
+            "{page_title} - {site_name}\rinyeccion",
+        ] {
+            assert_eq!(
+                compose_title(tpl, "Hola", "Sitio"),
+                "Hola - Sitio",
+                "plantilla inválida: {tpl:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn compose_title_trims_template_spaces() {
+        assert_eq!(
+            compose_title("  {page_title} - {site_name}  ", "Hola", "Sitio"),
+            "Hola - Sitio"
+        );
+    }
+
+    #[test]
+    fn verification_token_validation_is_conservative() {
+        assert!(is_valid_verification_token("abc-123_XYZ"));
+        assert!(!is_valid_verification_token(""));
+        assert!(!is_valid_verification_token("con espacios"));
+        assert!(!is_valid_verification_token("<script>"));
+        assert!(!is_valid_verification_token("a\"b"));
+        assert!(!is_valid_verification_token("a'b"));
+        assert!(!is_valid_verification_token("a\tb"));
+        assert!(!is_valid_verification_token("a\nb"));
+    }
+
+    #[test]
+    fn umami_script_url_validation_requires_http_https() {
+        assert!(is_valid_umami_script_url("https://umami.example/script.js"));
+        assert!(is_valid_umami_script_url("http://localhost:3000/script.js"));
+        assert!(!is_valid_umami_script_url(""));
+        assert!(!is_valid_umami_script_url("javascript:alert(1)"));
+        assert!(!is_valid_umami_script_url("ftp://example.com/script.js"));
+        assert!(!is_valid_umami_script_url("no-es-url"));
+        assert!(!is_valid_umami_script_url("https://exa mple.com/script.js"));
     }
 }

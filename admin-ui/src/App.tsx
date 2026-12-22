@@ -1,38 +1,17 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext.tsx';
-import SetupWizard from './pages/SetupWizard.tsx';
-import AdminGate from './components/AdminGate.tsx';
-import Dashboard from './pages/Dashboard.tsx';
-import Posts from './pages/Posts.tsx';
-import PostNew from './pages/PostNew.tsx';
-import PostEdit from './pages/PostEdit.tsx';
-import Settings from './pages/Settings.tsx';
-import Media from './pages/Media.tsx';
+import { useState } from 'react';
+import { RouterProvider } from 'react-router-dom';
+import { createAppRouter } from './router.tsx';
 
-function AdminNotFound() {
-  return <Navigate to="/admin" replace />;
+export interface AppProps {
+  /**
+   * Router a montar. Por defecto se crea el router de navegador una sola
+   * vez por montaje; los tests pasan un router en memoria
+   * (`createMemoryAppRouter` de `./router.tsx`).
+   */
+  router?: ReturnType<typeof createAppRouter>;
 }
 
-export default function App() {
-  return (
-    <Routes>
-      <Route path="/admin/setup" element={<SetupWizard />} />
-      <Route
-        path="/admin"
-        element={
-          <AuthProvider>
-            <AdminGate />
-          </AuthProvider>
-        }
-      >
-        <Route index element={<Dashboard />} />
-        <Route path="posts" element={<Posts />} />
-        <Route path="posts/new" element={<PostNew />} />
-        <Route path="posts/:id" element={<PostEdit />} />
-        <Route path="settings" element={<Settings />} />
-        <Route path="media" element={<Media />} />
-      </Route>
-      <Route path="*" element={<AdminNotFound />} />
-    </Routes>
-  );
+export default function App({ router: routerProp }: AppProps) {
+  const [router] = useState(() => routerProp ?? createAppRouter());
+  return <RouterProvider router={router} />;
 }

@@ -58,3 +58,4 @@ Sustituye una instalación WordPress preservando URLs y SEO (requisito duro).
 - Aplican las reglas globales de `~/.config/opencode/AGENTS.md` (OpenSpec + TDD,
   gitflow con gitmoji, issue por feature, `plans/PLAN-NNN.md`, `docs/<feature>.md`).
 - Panel admin Mobile-First: `Drawer` en < 768px, `Sider` en escritorio.
+- Dev local: lanzar SIEMPRE el backend con el set completo SKRIBO_* (incl. SKRIBO_DB_PATH/SKRIBO_MEDIA_DIR a una BD sembrada fuera de /tmp); OIDC vive en la tabla settings (Setup Wizard), no en env; settings vacía = 'oidc_issuer vacío'.

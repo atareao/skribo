@@ -222,6 +222,11 @@ mod enabled {
         pub chapter_order: i64,
         #[serde(default)]
         pub password_hash: Option<String>,
+        /// Plantilla de detalle seleccionable (detail/podcast/software/
+        /// tutorial/chapter.html o una ad-hoc existente). Solo se admite en post/page/note.
+        /// Vacío o ausente = sin override (NULL).
+        #[serde(default)]
+        pub template_name: Option<String>,
         #[serde(default)]
         pub podcast: Option<PodcastMetaInput>,
         #[serde(default)]
@@ -231,7 +236,7 @@ mod enabled {
     }
 
     impl NewPostInput {
-        fn into_new_post(self) -> Result<NewPost, String> {
+        async fn into_new_post(self, state: &AppState) -> Result<NewPost, String> {
             let post_type = self
                 .post_type
                 .parse::<PostType>()
@@ -243,6 +248,32 @@ mod enabled {
                 None => PostStatus::default(),
             };
             let visibility = parse_visibility(self.visibility)?;
+
+            // Misma validación que la API admin: detalle embebido o ad-hoc
+            // existente en BD, y tipos admitidos (post/page/note). Se rechaza
+            // ANTES de delegar a content para no abrir bypass por transporte MCP.
+            if let Some(name) = self.template_name.as_deref() {
+                if !name.trim().is_empty() {
+                    let selectable = state
+                        .templates
+                        .is_selectable(name)
+                        .await
+                        .map_err(|e| tool_error(&e))?;
+                    if !selectable {
+                        return Err(invalid_input(&format!(
+                            "template_name no es una plantilla de detalle seleccionable: {name}"
+                        )));
+                    }
+                    if !matches!(post_type, PostType::Post | PostType::Page | PostType::Note) {
+                        return Err(invalid_input(&format!(
+                            "template_name solo se admite en posts de tipo post/page/note \
+                             (post_type actual: {})",
+                            post_type.as_str()
+                        )));
+                    }
+                }
+            }
+
             Ok(NewPost {
                 featured_media_id: None,
                 slug: self.slug,
@@ -256,6 +287,15 @@ mod enabled {
                 chapter_order: self.chapter_order,
                 password_hash: self.password_hash,
                 external_id: None,
+                meta_title: None,
+                meta_description: None,
+                canonical_url: None,
+                og_title: None,
+                og_description: None,
+                og_image_id: None,
+                robots_noindex: 0,
+                focus_keyword: None,
+                template_name: self.template_name,
                 podcast: self.podcast.map(Into::into),
                 software: self.software.map(Into::into),
                 term_slugs: self.term_slugs,
@@ -373,7 +413,7 @@ mod enabled {
             &self,
             Parameters(input): Parameters<NewPostInput>,
         ) -> Result<Json<serde_json::Value>, String> {
-            let new_post = input.into_new_post()?;
+            let new_post = input.into_new_post(&self.state).await?;
             let post = content::create_post(&self.state.db.write_pool, &new_post)
                 .await
                 .map_err(|e| tool_error(&e))?;
@@ -391,7 +431,7 @@ mod enabled {
             &self,
             Parameters(input): Parameters<UpdatePostInput>,
         ) -> Result<Json<serde_json::Value>, String> {
-            let new_post = input.post.into_new_post()?;
+            let new_post = input.post.into_new_post(&self.state).await?;
             let post = content::update_post(&self.state.db.write_pool, &input.id, &new_post)
                 .await
                 .map_err(|e| tool_error(&e))?;
@@ -550,14 +590,18 @@ mod enabled {
                 trust_proxy: false,
             };
             std::fs::create_dir_all(&config.media_dir).unwrap();
+            let templates = Arc::new(
+                crate::public::templates::TemplateStore::new(&db)
+                    .await
+                    .unwrap(),
+            );
             let state = Arc::new(AppState {
                 db,
                 config,
                 settings,
                 setup_lock: Arc::new(tokio::sync::Mutex::new(())),
                 oidc_client: Arc::new(tokio::sync::RwLock::new(None)),
-                ui: Arc::new(crate::public::templates::build_environment().unwrap()),
-                sitemap_cache: Arc::new(tokio::sync::RwLock::new(None)),
+                templates,
             });
             (state, dir)
         }
@@ -574,6 +618,7 @@ mod enabled {
                 tutorial_id: None,
                 chapter_order: 0,
                 password_hash: None,
+                template_name: None,
                 podcast: None,
                 software: None,
                 term_slugs: vec![],
@@ -673,6 +718,119 @@ mod enabled {
                 .unwrap();
             assert!(err.starts_with("validation:"), "{err}");
             assert!(err.contains("post_type inválido"), "{err}");
+        }
+
+        #[tokio::test]
+        async fn create_post_rejects_non_selectable_template_name() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state);
+            let mut input = sample_post("tpl-no-seleccionable");
+            input.template_name = Some("home.html".to_string()); // allowlisted pero no seleccionable
+            let err = mcp.create_post(Parameters(input)).await.err().unwrap();
+            assert!(err.starts_with("validation:"), "{err}");
+            assert!(
+                err.contains("no es una plantilla de detalle seleccionable"),
+                "{err}"
+            );
+        }
+
+        #[tokio::test]
+        async fn create_post_rejects_template_name_for_unsupported_post_type() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state);
+            let mut input = sample_post("tpl-tipo-malo");
+            input.post_type = "tutorial".to_string();
+            input.template_name = Some("detail.html".to_string());
+            let err = mcp.create_post(Parameters(input)).await.err().unwrap();
+            assert!(err.starts_with("validation:"), "{err}");
+            assert!(
+                err.contains("solo se admite en posts de tipo post/page/note"),
+                "{err}"
+            );
+        }
+
+        #[tokio::test]
+        async fn create_post_normalizes_empty_template_name_to_null() {
+            let (state, _dir) = test_state().await;
+            let mcp = SkriboMcp::new(state.clone());
+            let mut input = sample_post("tpl-vacio");
+            input.template_name = Some("   ".to_string());
+            let out = mcp.create_post(Parameters(input)).await.unwrap();
+            let id = out.0["id"].as_str().unwrap().to_string();
+            let got = content::get_admin_post(&state.db.read_pool, &id)
+                .await
+                .unwrap();
+            assert!(
+                got.post.template_name.is_none(),
+                "espacios deben normalizarse a NULL: {:?}",
+                got.post.template_name
+            );
+        }
+
+        #[tokio::test]
+        async fn create_post_accepts_existing_custom_template_name() {
+            let (state, _dir) = test_state().await;
+            // Inserta una ad-hoc directamente en BD (como si la hubiera
+            // creado el panel): v1 + fila en templates.
+            let version_id = sqlx::query(
+                "INSERT INTO template_versions (template_name, version, source) \
+                 VALUES ('landing-mcp.html', 1, 'LANDING {{ post.title }}')",
+            )
+            .execute(&state.db.write_pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+            sqlx::query(
+                "INSERT INTO templates (name, current_version_id) VALUES ('landing-mcp.html', ?)",
+            )
+            .bind(version_id)
+            .execute(&state.db.write_pool)
+            .await
+            .unwrap();
+
+            let mcp = SkriboMcp::new(state.clone());
+            let mut input = sample_post("con-adhoc-mcp");
+            input.template_name = Some("landing-mcp.html".to_string());
+            let out = mcp
+                .create_post(Parameters(input))
+                .await
+                .unwrap_or_else(|e| panic!("la ad-hoc existente debe aceptarse: {e}"));
+            let id = out.0["id"].as_str().unwrap().to_string();
+            let got = content::get_admin_post(&state.db.read_pool, &id)
+                .await
+                .unwrap();
+            assert_eq!(got.post.template_name.as_deref(), Some("landing-mcp.html"));
+        }
+
+        #[tokio::test]
+        async fn create_post_rejects_custom_template_name_for_unsupported_post_type() {
+            let (state, _dir) = test_state().await;
+            let version_id = sqlx::query(
+                "INSERT INTO template_versions (template_name, version, source) \
+                 VALUES ('landing-mcp.html', 1, 'LANDING {{ post.title }}')",
+            )
+            .execute(&state.db.write_pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+            sqlx::query(
+                "INSERT INTO templates (name, current_version_id) VALUES ('landing-mcp.html', ?)",
+            )
+            .bind(version_id)
+            .execute(&state.db.write_pool)
+            .await
+            .unwrap();
+
+            let mcp = SkriboMcp::new(state);
+            let mut input = sample_post("con-adhoc-tipo-malo");
+            input.post_type = "tutorial".to_string();
+            input.template_name = Some("landing-mcp.html".to_string());
+            let err = mcp.create_post(Parameters(input)).await.err().unwrap();
+            assert!(err.starts_with("validation:"), "{err}");
+            assert!(
+                err.contains("solo se admite en posts de tipo post/page/note"),
+                "{err}"
+            );
         }
 
         #[tokio::test]

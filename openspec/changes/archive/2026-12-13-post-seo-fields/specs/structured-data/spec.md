@@ -1,0 +1,44 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Canonical URL SHALL
+The canonical meta tag SHALL be present and absolute, derived from `general.site_url`, y SHALL respetar el override `canonical_url` del post cuando esté presente.
+
+#### Scenario: Canonical URL
+- **GIVEN** The site has a defined `general.site_url`
+- **WHEN** A page is rendered
+- **THEN** The canonical meta tag is present and absolute
+
+#### Scenario: Canonical override
+- **GIVEN** un post con `canonical_url` = "https://example.com/otra/"
+- **WHEN** se renderiza su página
+- **THEN** `<link rel="canonical">` usa ese valor
+
+### Requirement: OpenGraph/Twitter Cards SHALL
+OpenGraph and Twitter cards SHALL be generated using el override por post cuando exista y, en su defecto, el `summary`/título derivados. `og:image` SHALL tomarse de `og_image_id` y, en su defecto, de la imagen destacada.
+
+#### Scenario: OpenGraph/Twitter Cards
+- **GIVEN** A post has a `summary`
+- **WHEN** The page is rendered
+- **THEN** OpenGraph and Twitter cards are generated using the `summary` field
+
+#### Scenario: OpenGraph con override
+- **GIVEN** un post con `og_title`, `og_description` y `og_image_id`
+- **WHEN** se renderiza su página
+- **THEN** `og:*` y `twitter:*` usan esos valores y `og:image` apunta a la imagen indicada
+
+## ADDED Requirements
+
+### Requirement: Robots meta
+La página de detalle SHALL emitir `<meta name="robots">` únicamente cuando el post tenga `robots_noindex` activo, con valor `noindex, nofollow`; sin él, no SHALL emitirse la etiqueta.
+
+#### Scenario: Post con noindex
+- **GIVEN** un post con `robots_noindex` = 1
+- **WHEN** se renderiza su página
+- **THEN** el HTML incluye `<meta name="robots" content="noindex, nofollow">`
+
+#### Scenario: Post indexable
+- **GIVEN** un post con `robots_noindex` = 0
+- **WHEN** se renderiza su página
+- **THEN** el HTML no incluye la etiqueta `robots`
