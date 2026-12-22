@@ -9,17 +9,17 @@
 
 ## Fase GREEN — Flakiness
 - [x] Aplicar el fix mínimo: eliminar tiempo real (user-event sin delays y/o animaciones de antd sincronizadas en el setup), `restoreMocks` o reset equivalente, y limpieza del async pendiente entre tests.
-- [ ] Verificar criterio de aceptación: 3× `npx vitest run` en paralelo con 100% verdes y sin uncaught exceptions post-teardown.
+- [x] Verificar criterio de aceptación: 3× `npx vitest run` en paralelo con 100% verdes y sin uncaught exceptions post-teardown.
 - [x] `npx tsc -b` con 0 errores.
 
 ## Fase GREEN — Chunk
 - [x] Convertir los imports eager de páginas en `router.tsx` a lazy (patrón react-router `lazy:` existente).
-- [ ] `npm run build` sin warning de chunk >500 kB; si no basta, `manualChunks` para antd; si se documenta excepción, escribirla en `docs/`.
-- [ ] Smoke de las rutas lazy: navegación correcta y comportamiento Mobile-First intacto.
+- [x] `npm run build` sin warning de chunk >500 kB; si no basta, `manualChunks` para antd; si se documenta excepción, escribirla en `docs/`.
+- [x] Smoke de las rutas lazy: navegación correcta y comportamiento Mobile-First intacto.
 
 ## Fase REFACTOR
-- [ ] Deduplicar setup (p. ej. factory global de user-event si procede) sin cambiar comportamiento.
-- [ ] Lint y suite de tests completos en verde.
+- [x] Deduplicar setup (p. ej. factory global de user-event si procede) sin cambiar comportamiento.
+- [x] Lint y suite de tests completos en verde.
 
 ## Cierre
 - [ ] `docs/admin-ui-flakiness-chunk.md`: qué es, ficheros implicados, mecanismo diagnosticado, decisiones y follow-ups.
