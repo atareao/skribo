@@ -292,3 +292,118 @@ async fn test_redirect_excludes_files_with_extension() {
     let res = server.get("/sitemap.xml").await;
     assert_ne!(res.status_code().as_u16(), 301);
 }
+
+// --- RED tests for issue #90 (redirects-hits-pagination) ---
+
+async fn create_test_server_with_db() -> (TestServer, Arc<TempDir>, Database) {
+    let dir = Arc::new(TempDir::new().unwrap());
+    let db_path = dir.path().join("test.db");
+    let config = AppConfig {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        database_path: db_path.clone(),
+        media_dir: dir.path().join("media"),
+        log_level: "info".to_string(),
+        log_format: "json".to_string(),
+        trust_proxy: false,
+    };
+    std::fs::create_dir_all(&config.media_dir).unwrap();
+
+    let db = Database::new(&db_path).await.unwrap();
+    db.migrate().await.unwrap();
+
+    let settings = skribo::config::settings::SettingsStore::new(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO settings (key, value, is_secret, category) VALUES (?, ?, ?, ?)")
+        .bind("auth.setup_completed")
+        .bind("true")
+        .bind(0)
+        .bind("auth")
+        .execute(&settings.write_pool)
+        .await
+        .unwrap();
+    settings.reload().await.unwrap();
+
+    seed_series_and_episodes(&db).await;
+    seed_redirects(&db).await;
+
+    let router = create_router(db.clone(), config, settings.clone())
+        .await
+        .unwrap();
+    let server = TestServer::new(router);
+    (server, dir, db)
+}
+
+async fn read_hits(pool: &sqlx::SqlitePool, id: &str) -> i64 {
+    sqlx::query_scalar("SELECT hits FROM redirects WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn redirect_middleware_public_resolution_increments_hits_exact() {
+    let (server, _dir, db) = create_test_server_with_db().await;
+
+    // Use an existing global redirect seeded by helper: /viejo-post/ -> /blog/nuevo-post/
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM redirects WHERE from_path = '/viejo-post/'")
+            .fetch_one(&db.read_pool)
+            .await
+            .unwrap();
+    let before = read_hits(&db.read_pool, &id).await;
+    assert_eq!(before, 0);
+
+    let res = server.get("/viejo-post/").await;
+    assert_eq!(res.status_code().as_u16(), 301, "body: {}", res.text());
+    assert_eq!(location(&res), "/blog/nuevo-post/");
+
+    let after = read_hits(&db.read_pool, &id).await;
+    assert_eq!(after, 1, "exact public redirect should increment hits");
+}
+
+#[tokio::test]
+async fn redirect_middleware_public_resolution_increments_hits_pattern() {
+    let (server, _dir, db) = create_test_server_with_db().await;
+
+    // Pattern redirect seeded: series 1, pattern episodio/{number} -> /blog/{slug}/
+    let id: String = sqlx::query_scalar(
+        "SELECT id FROM redirects WHERE pattern = 'episodio/{number}' AND series_id = 1",
+    )
+    .fetch_one(&db.read_pool)
+    .await
+    .unwrap();
+    let before = read_hits(&db.read_pool, &id).await;
+    assert_eq!(before, 0);
+
+    let res = server.get("/podcast/atareao/episodio/42/").await;
+    assert_eq!(res.status_code().as_u16(), 301, "body: {}", res.text());
+    assert_eq!(location(&res), "/blog/episodio-42-docker/");
+
+    let after = read_hits(&db.read_pool, &id).await;
+    assert_eq!(after, 1, "pattern public redirect should increment hits");
+}
+
+#[tokio::test]
+async fn redirect_middleware_admin_reads_do_not_increment_hits() {
+    let (_server, _dir, db) = create_test_server_with_db().await;
+
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM redirects WHERE from_path = '/viejo-post/'")
+            .fetch_one(&db.read_pool)
+            .await
+            .unwrap();
+
+    // Admin reads use the repo read path (no public redirect serving) and must not increment.
+    let _ = skribo::content::redirect_repo::get_by_id(&db.read_pool, &id)
+        .await
+        .unwrap();
+    let _ = skribo::content::redirect_repo::list(&db.read_pool, None)
+        .await
+        .unwrap();
+
+    let after = read_hits(&db.read_pool, &id).await;
+    assert_eq!(after, 0, "admin reads must not increment hits");
+}

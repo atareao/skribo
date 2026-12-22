@@ -18,6 +18,7 @@ pub struct RedirectEntry {
     pub updated_at: String,
     pub series_id: Option<i64>,
     pub pattern: Option<String>,
+    pub hits: i64,
 }
 
 /// Payload for creating/updating a redirect entry.
@@ -46,7 +47,7 @@ pub struct ResolvedRedirect {
 }
 
 const REDIRECT_COLUMNS: &str =
-    "id, from_path, to_path, status_code, created_at, updated_at, series_id, pattern";
+    "id, from_path, to_path, status_code, created_at, updated_at, series_id, pattern, hits";
 
 fn now_utc() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -210,6 +211,7 @@ fn row_to_entry(row: &sqlx::sqlite::SqliteRow) -> RedirectEntry {
         updated_at: row.try_get("updated_at").unwrap_or_default(),
         series_id: row.try_get("series_id").ok().flatten(),
         pattern: row.try_get("pattern").ok().flatten(),
+        hits: row.try_get::<i64, _>("hits").unwrap_or(0),
     }
 }
 
@@ -333,6 +335,42 @@ pub async fn update(
 pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
     let _ = get_by_id(pool, id).await?;
     sqlx::query("DELETE FROM redirects WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(AppError::Database)?;
+    Ok(())
+}
+
+/// Lists redirect entries with SQL pagination.
+/// Returns `(items, total_count)`.
+pub async fn list_paginated(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+) -> AppResult<(Vec<RedirectEntry>, i64)> {
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM redirects")
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let sql = format!(
+        "SELECT {REDIRECT_COLUMNS} FROM redirects ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+    let items = rows.iter().map(row_to_entry).collect();
+    Ok((items, total))
+}
+
+/// Records a public hit for a redirect (increments hits by 1).
+pub async fn record_hit(pool: &SqlitePool, id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE redirects SET hits = hits + 1 WHERE id = ?")
         .bind(id)
         .execute(pool)
         .await
@@ -927,6 +965,7 @@ mod tests {
             updated_at: "2026-01-01 00:00:00".to_string(),
             series_id,
             pattern: pattern.map(str::to_string),
+            hits: 0,
         }
     }
 

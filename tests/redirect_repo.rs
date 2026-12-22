@@ -385,3 +385,118 @@ async fn resolve_redirect_db_aware_rejects_unsafe_resolved_target() {
         "cross-field number->slug must not resolve in pure resolver"
     );
 }
+
+// --- RED tests for issue #90 (redirects-hits-pagination) ---
+
+async fn get_hits(pool: &sqlx::SqlitePool, id: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT hits FROM redirects WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tokio::test]
+async fn redirect_repo_has_hits_column_default_zero() {
+    let (pool, _dir) = test_pool().await;
+
+    let created = create_redirect_entry(&pool, &new_entry("/a/", "/b/", 301))
+        .await
+        .unwrap();
+
+    // Column must exist and default to 0.
+    let hits = get_hits(&pool, &created.id).await;
+    assert_eq!(hits, Some(0), "hits should exist and default to 0");
+}
+
+#[tokio::test]
+async fn redirect_repo_list_paginated_returns_page_and_total() {
+    let (pool, _dir) = test_pool().await;
+
+    for i in 0..5 {
+        create_redirect_entry(
+            &pool,
+            &new_entry(&format!("/from-{i}/"), &format!("/to-{i}/"), 301),
+        )
+        .await
+        .unwrap();
+    }
+
+    let (page, total) = skribo::content::redirect_repo::list_paginated(&pool, 2, 0)
+        .await
+        .unwrap();
+    assert_eq!(total, 5);
+    assert_eq!(page.len(), 2);
+
+    let (page2, total2) = skribo::content::redirect_repo::list_paginated(&pool, 2, 2)
+        .await
+        .unwrap();
+    assert_eq!(total2, 5);
+    assert_eq!(page2.len(), 2);
+
+    let (page3, total3) = skribo::content::redirect_repo::list_paginated(&pool, 2, 4)
+        .await
+        .unwrap();
+    assert_eq!(total3, 5);
+    assert_eq!(page3.len(), 1);
+
+    // offset beyond total -> empty page, total still real
+    let (page4, total4) = skribo::content::redirect_repo::list_paginated(&pool, 2, 10)
+        .await
+        .unwrap();
+    assert_eq!(total4, 5);
+    assert!(page4.is_empty(), "offset>total should return empty page");
+}
+
+#[tokio::test]
+async fn redirect_repo_update_does_not_modify_hits() {
+    let (pool, _dir) = test_pool().await;
+
+    let created = create_redirect_entry(&pool, &new_entry("/old/", "/new/", 301))
+        .await
+        .unwrap();
+
+    // Simulate a hit recorded in DB (direct SQL; column must exist).
+    sqlx::query("UPDATE redirects SET hits = 7 WHERE id = ?")
+        .bind(&created.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let updated = update_redirect_entry(
+        &pool,
+        &created.id,
+        &NewRedirectEntry {
+            from_path: "/old2/".to_string(),
+            to_path: "/new2/".to_string(),
+            status_code: 302,
+            series_id: None,
+            pattern: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.from_path, "/old2/");
+
+    let hits = get_hits(&pool, &updated.id).await;
+    assert_eq!(hits, Some(7), "update must not modify hits");
+}
+
+#[tokio::test]
+async fn redirect_repo_record_hit_increments() {
+    let (pool, _dir) = test_pool().await;
+    let created = create_redirect_entry(&pool, &new_entry("/hit/", "/dest/", 301))
+        .await
+        .unwrap();
+
+    skribo::content::redirect_repo::record_hit(&pool, &created.id)
+        .await
+        .unwrap();
+    skribo::content::redirect_repo::record_hit(&pool, &created.id)
+        .await
+        .unwrap();
+
+    let hits = get_hits(&pool, &created.id).await;
+    assert_eq!(hits, Some(2));
+}
