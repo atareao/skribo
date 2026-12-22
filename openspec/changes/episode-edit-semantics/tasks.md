@@ -4,18 +4,18 @@
 
 ## Phase 0: Spec (gate)
 
-- [ ] **T0.1** Proposal OpenSpec `episode-edit-semantics` aprobada por el usuario (máquina de estados y reglas de fecha)
-- [ ] **T0.2** `openspec validate episode-edit-semantics` limpio
+- [x] **T0.1** Proposal OpenSpec `episode-edit-semantics` aprobada por el usuario (máquina de estados y reglas de fecha)
+- [x] **T0.2** `openspec validate episode-edit-semantics` limpio
 
 ## Phase 1: RED (tests que fallan)
 
-- [ ] **T1.1** Tests PUT respeta `published_at` (RFC3339 válido se persiste; formato inválido → 400)
-- [ ] **T1.2** Tests PUT mueve `series_id` (éxito con persistencia; serie destino inexistente → 404; colisión slug/número → 409; meta revalidada contra tipo de serie destino → 400 si no aplica)
-- [ ] **T1.3** Test despublicar: `PUT status=draft` sobre episodio published → status=draft, `published_at` se conserva
-- [ ] **T1.4** Test programar: `status=scheduled` sin fecha efectiva → 400; con `scheduled_at` → se persiste
-- [ ] **T1.5** Test `PUT status=published` sin published_at (payload ni existente) → fija `now`
-- [ ] **T1.6** Test transiciones inválidas: `archived → published` y `archived → scheduled` → 400; `archived → draft` (restaurar) → 200; mismo estado → 200 no-op
-- [ ] **T1.7** Ejecutar `cargo test` → los nuevos tests FALLAN (RED) y los legacy siguen verdes
+- [x] **T1.1** Tests PUT respeta `published_at` (RFC3339 válido se persiste; formato inválido → 400)
+- [x] **T1.2** Tests PUT mueve `series_id` (éxito con persistencia; serie destino inexistente → 404; colisión slug/número → 409; meta revalidada contra tipo de serie destino → 400 si no aplica)
+- [x] **T1.3** Test despublicar: `PUT status=draft` sobre episodio published → status=draft, `published_at` se conserva
+- [x] **T1.4** Test programar: `status=scheduled` sin fecha efectiva → 400; con `scheduled_at` → se persiste
+- [x] **T1.5** Test `PUT status=published` sin published_at (payload ni existente) → fija `now`
+- [x] **T1.6** Test transiciones inválidas: `archived → published` y `archived → scheduled` → 400; `archived → draft` (restaurar) → 200; mismo estado → 200 no-op
+- [x] **T1.7** Ejecutar `cargo test` → los nuevos tests FALLAN (RED) y los legacy siguen verdes
 
 ## Phase 2: GREEN (implementación mínima)
 
