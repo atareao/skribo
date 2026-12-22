@@ -19,10 +19,10 @@
 
 ## Phase 2: GREEN (implementación mínima)
 
-- [ ] **T2.1** Extender `NewEpisodePayload` en `src/api/episodes.rs`: `series_id: Option<i64>`, `scheduled_at: Option<String>`; activar `published_at` (quitar `#[allow(dead_code)]`)
-- [ ] **T2.2** Validaciones en `update_episode`: fechas RFC3339 (400), serie destino existe (404), meta revalidada contra tipo de serie destino, unicidad slug/número (409 vía `map_db_error`)
-- [ ] **T2.3** Máquina de estados + reglas de fecha (scheduled exige fecha; published asegura fecha; archived solo sale vía draft; transición inválida → 400)
-- [ ] **T2.4** Ejecutar `cargo test` → 100% verde sin regresiones
+- [x] **T2.1** Extender `NewEpisodePayload` en `src/api/episodes.rs`: `series_id: Option<i64>`, `scheduled_at: Option<String>`; activar `published_at` (quitar `#[allow(dead_code)]`)
+- [x] **T2.2** Validaciones en `update_episode`: fechas RFC3339 (400), serie destino existe (404), meta revalidada contra tipo de serie destino, unicidad slug/número (409 vía `map_db_error`)
+- [x] **T2.3** Máquina de estados + reglas de fecha (scheduled exige fecha; published asegura fecha; archived solo sale vía draft; transición inválida → 400)
+- [x] **T2.4** Ejecutar `cargo test` → 100% verde sin regresiones
 
 ## Phase 3: Frontend (admin-ui)
 
