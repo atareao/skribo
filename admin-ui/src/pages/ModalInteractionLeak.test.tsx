@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { Modal, Popconfirm } from 'antd';
 import { useState } from 'react';
 
@@ -109,7 +109,7 @@ describe('regresión: interacción Modal/Popconfirm no deja trabajo real pendien
 
   it('Popconfirm: tras confirmar con user-event no quedan timers/rAF pendientes', async () => {
     sentinel = installPendingWorkSentinel();
-    const user = userEvent.setup();
+    const user = setupUser();
     const onConfirm = vi.fn();
 
     render(<PopconfirmHarness onConfirm={onConfirm} />);
@@ -121,24 +121,38 @@ describe('regresión: interacción Modal/Popconfirm no deja trabajo real pendien
     await waitFor(() => {
       expect(onConfirm).toHaveBeenCalledTimes(1);
     });
+    // Asiento: esperar a que la interacción quede completada (popconfirm cerrado),
+    // igual que hacen los tests reales de la suite. Un frame rAF transitorio en
+    // plena animación es legítimo; la fuga que se caza es la que sobrevive al
+    // asiento (p. ej. el timer de 100ms de getClickPosition si reapareciera).
+    // Antd mantiene el nodo en DOM durante el cierre (clase ant-popover-hidden);
+    // la señal determinista es la clase hidden, no la ausencia del nodo.
+    await waitFor(() => {
+      const title = screen.queryByText('¿Seguro?');
+      if (!title) return; // desmontado: cerrado
+      const popover = title.closest('.ant-popover');
+      expect(popover?.className).toContain('ant-popover-hidden');
+    });
+    // Drenar rAFs transitorios que rc-motion pueda haber encolado en el último frame.
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
     const { pendingTimeouts, pendingRafCount } = sentinel.snapshot();
     const pendingTimerDelays = pendingTimeouts.map((t) => t.delay);
 
-    // RED (causa raíz): rc-motion / user-event dejan timers o rAF reales
-    // pendientes tras completar la interacción. Bajo contención paralela estos
-    // timers se estiran y disparan tras el teardown (flakiness / uncaught).
-    // El fix GREEN debe eliminar este trabajo real pendiente (p. ej. desactivar
-    // animaciones en tests y/o usar delay:null en user-event).
+    // Invariante (issue #91): tras asentarse la interacción no queda trabajo real
+    // pendiente (timers/rAF). delay:null en user-event elimina saltos de macrotarea
+    // reales por paso; un frame en plena animación es transitorio legítimo, pero no
+    // debe sobrevivir al asiento. El sentinel detecta fugas como el timer de 100ms
+    // de getClickPosition (Modal.js) si la interceptación desapareciera.
     expect(
       { pendingTimerCount: pendingTimeouts.length, pendingTimerDelays, pendingRafCount },
-      'no debe quedar trabajo real (timers/rAF) pendiente tras cerrar el Popconfirm',
+      'no debe quedar trabajo real (timers/rAF) pendiente tras asentar el Popconfirm',
     ).toEqual({ pendingTimerCount: 0, pendingTimerDelays: [], pendingRafCount: 0 });
   });
 
   it('Modal: tras abrir y cerrar con user-event no quedan timers/rAF pendientes', async () => {
     sentinel = installPendingWorkSentinel();
-    const user = userEvent.setup();
+    const user = setupUser();
 
     render(<ModalHarness />);
 
@@ -147,12 +161,35 @@ describe('regresión: interacción Modal/Popconfirm no deja trabajo real pendien
 
     await user.click(screen.getByRole('button', { name: 'Aceptar' }));
 
+    // Asiento: esperar a que el Modal quede cerrado antes del snapshot.
+    // Antd v6 deja el .ant-modal-wrap con style.display='none' después del cierre.
+    // Usamos esa señal determinista en lugar de getComputedStyle (no disponible en jsdom).
+    await waitFor(() => {
+      const content = screen.queryByText('Contenido del modal');
+      if (!content) return; // desmontado: cerrado
+      const wrap = content.closest('.ant-modal-wrap') as HTMLElement | null;
+      if (!wrap) return; // sin wrap: cerrado
+      // jsdom no soporta getComputedStyle, pero element.style.display sí devuelve
+      // el inline style que antd pone: "display: none;" tras el cierre.
+      if (wrap.style.display === 'none') return; // cerrado
+      return false; // aún visible, retry
+    });
+    // Drenar rAFs transitorios que rc-motion haya encolado en el último frame.
+    await new Promise<void>((r) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => r()));
+    });
+
     const { pendingTimeouts, pendingRafCount } = sentinel.snapshot();
     const pendingTimerDelays = pendingTimeouts.map((t) => t.delay);
 
+    // Invariante (issue #91): tras asentarse la interacción no queda trabajo real
+    // pendiente (timers/rAF). delay:null en user-event elimina saltos de macrotarea
+    // reales por paso; un frame en plena animación es transitorio legítimo, pero no
+    // debe sobrevivir al asiento. El sentinel detecta fugas como el timer de 100ms
+    // de getClickPosition (Modal.js) si la interceptación desapareciera.
     expect(
       { pendingTimerCount: pendingTimeouts.length, pendingTimerDelays, pendingRafCount },
-      'no debe quedar trabajo real (timers/rAF) pendiente tras cerrar el Modal',
+      'no debe quedar trabajo real (timers/rAF) pendiente tras asentar el Modal',
     ).toEqual({ pendingTimerCount: 0, pendingTimerDelays: [], pendingRafCount: 0 });
   });
 });

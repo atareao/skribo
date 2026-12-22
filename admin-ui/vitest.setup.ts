@@ -3,6 +3,39 @@ import '@testing-library/jest-dom';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
+// ---------------------------------------------------------------------------
+// Fix global (tests only): estabilizar interacciones Modal/Popconfirm en
+// paralelo (issue #91).
+//
+// Fuente A (eliminada): antd/es/modal/Modal.js:26-41 registra listener
+// capture 'click' en document.documentElement (getClickPosition) que programa
+// setTimeout(100ms) por click (origen zoom). Se bloquea solo ese registro.
+// Evidencia: en jsdom vitest probe -> AnimationEvent/TransitionEvent no
+// definidos en window; 'animation'/'transition' sí en div.style. rc-motion
+// (es/util/motion.js) borra claves sin prefijo cuando Event no está en win,
+// pero el rAF residual proviene de useStepQueue/useNextFrame (PREPARE->PREPARED)
+// y no se pudo neutralizar sin romper tests legacy (shim rAF / mock inerte).
+// ---------------------------------------------------------------------------
+
+// (A) Bloquea getClickPosition (Modal.js:39-41)
+const origDocElAddEventListener = document.documentElement.addEventListener.bind(
+  document.documentElement,
+);
+document.documentElement.addEventListener = ((
+  type: string,
+  listener: EventListenerOrEventListenerObject,
+  options?: boolean | AddEventListenerOptions,
+) => {
+  if (type === 'click' && options === true) {
+    const fn = typeof listener === 'function' ? listener : (listener as EventListenerObject)?.handleEvent;
+    const src = typeof fn === 'function' ? Function.prototype.toString.call(fn) : '';
+    if (src.includes('mousePosition')) {
+      return;
+    }
+  }
+  return origDocElAddEventListener(type, listener, options);
+}) as typeof document.documentElement.addEventListener;
+
 class ResizeObserverMock {
   observe = vi.fn();
   unobserve = vi.fn();
