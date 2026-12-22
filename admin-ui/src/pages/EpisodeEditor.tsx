@@ -61,6 +61,7 @@ interface EpisodeFormState {
   seo_json_ld: string;
   status: EpisodeStatus;
   published_at: Dayjs | null;
+  scheduled_at: Dayjs | null;
 }
 
 function buildPayload(form: EpisodeFormState): NewEpisodePayload {
@@ -77,6 +78,12 @@ function buildPayload(form: EpisodeFormState): NewEpisodePayload {
     seo_json_ld: form.seo_json_ld.trim() || null,
     status: form.status,
     published_at: form.published_at ? form.published_at.toISOString() : null,
+    // scheduled_at solo se envía cuando el estado es 'scheduled';
+    // en otro caso se envía null para que el backend respete la transición.
+    scheduled_at:
+      form.status === 'scheduled'
+        ? (form.scheduled_at ? form.scheduled_at.toISOString() : null)
+        : null,
   };
 }
 
@@ -149,6 +156,7 @@ export default function EpisodeEditor() {
     seo_json_ld: '',
     status: 'draft',
     published_at: null,
+    scheduled_at: null,
   });
 
   // Sincroniza el formulario cuando llega/cambia el episodio (p.ej. tras PUT).
@@ -171,6 +179,7 @@ export default function EpisodeEditor() {
       seo_json_ld: episode.seo_json_ld ?? '',
       status: episode.status,
       published_at: parsePublishedAt(episode.published_at),
+      scheduled_at: parsePublishedAt(episode.scheduled_at),
     });
   }, [episode, syncKey]);
 
@@ -511,11 +520,26 @@ export default function EpisodeEditor() {
           onChange={(value) => patchForm({ published_at: value })}
         />
       </Field>
+      <Field
+        label="Fecha programación"
+        htmlFor="episode-scheduled-at"
+        extra="Solo efectivo cuando el estado es 'Programado'. El guardado envía el valor a la API."
+      >
+        <DatePicker
+          id="episode-scheduled-at"
+          aria-label="Fecha de programación"
+          style={{ width: '100%' }}
+          showTime
+          allowClear
+          value={form.scheduled_at}
+          onChange={(value) => patchForm({ scheduled_at: value })}
+        />
+      </Field>
       <Alert
         type="info"
         showIcon
         message="Publicación"
-        description="«Publicar ahora» usa el endpoint dedicado de publicación y fija la fecha actual. Para despublicar se guarda el estado como borrador."
+        description="«Publicar ahora» usa el endpoint dedicado de publicación y fija la fecha actual. Para despublicar se guarda el estado como borrador. El estado Programado requiere fecha efectiva."
       />
     </div>
   );

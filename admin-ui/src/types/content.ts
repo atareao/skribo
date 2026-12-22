@@ -255,6 +255,8 @@ export interface NewEpisodePayload {
   seo_json_ld?: string | null;
   status?: string | null;
   published_at?: string | null;
+  series_id?: number | null;
+  scheduled_at?: string | null;
   meta?: Record<string, unknown> | null;
 }
 
