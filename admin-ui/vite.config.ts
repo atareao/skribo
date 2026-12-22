@@ -28,6 +28,21 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Splitting de vendors (issue #91): antd y react dominaban el
+        // chunk principal >500 kB; aislarlos los deja cacheables por
+        // separado del código de la app.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/antd/') || id.includes('@ant-design') || id.includes('@rc-component/'))
+            return 'vendor-antd';
+          if (id.includes('react-router')) return 'vendor-router';
+          if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/'))
+            return 'vendor-react';
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

@@ -1,14 +1,8 @@
 import type { RouteObject } from 'react-router-dom';
 import { createBrowserRouter, createMemoryRouter, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.tsx';
-import SetupWizard from './pages/SetupWizard.tsx';
 import AdminGate from './components/AdminGate.tsx';
 import Dashboard from './pages/Dashboard.tsx';
-import Posts from './pages/Posts.tsx';
-import PostNew from './pages/PostNew.tsx';
-import PostEdit from './pages/PostEdit.tsx';
-import Settings from './pages/Settings.tsx';
-import Media from './pages/Media.tsx';
 
 /**
  * Rutas del panel admin (data router).
@@ -21,7 +15,13 @@ import Media from './pages/Media.tsx';
  * para mantener el code-splitting anterior (React.lazy + Suspense).
  */
 export const routes: RouteObject[] = [
-  { path: '/admin/setup', element: <SetupWizard /> },
+  {
+    path: '/admin/setup',
+    lazy: async () => {
+      const mod = await import('./pages/SetupWizard.tsx');
+      return { Component: mod.default };
+    },
+  },
   {
     path: '/admin',
     element: (
@@ -30,10 +30,32 @@ export const routes: RouteObject[] = [
       </AuthProvider>
     ),
     children: [
+      // El índice se queda eager: la inicialización del data router espera
+      // a lazy() en la coincidencia inicial y RouterProvider pinta null sin
+      // fallback, lo que rompería el render síncrono del spinner de AdminGate
+      // en la carga inicial de /admin.
       { index: true, element: <Dashboard /> },
-      { path: 'posts', element: <Posts /> },
-      { path: 'posts/new', element: <PostNew /> },
-      { path: 'posts/:id', element: <PostEdit /> },
+      {
+        path: 'posts',
+        lazy: async () => {
+          const mod = await import('./pages/Posts.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'posts/new',
+        lazy: async () => {
+          const mod = await import('./pages/PostNew.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'posts/:id',
+        lazy: async () => {
+          const mod = await import('./pages/PostEdit.tsx');
+          return { Component: mod.default };
+        },
+      },
       {
         path: 'series',
         lazy: async () => {
@@ -90,8 +112,20 @@ export const routes: RouteObject[] = [
           return { Component: mod.CommentsDashboard };
         },
       },
-      { path: 'settings', element: <Settings /> },
-      { path: 'media', element: <Media /> },
+      {
+        path: 'settings',
+        lazy: async () => {
+          const mod = await import('./pages/Settings.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
+        path: 'media',
+        lazy: async () => {
+          const mod = await import('./pages/Media.tsx');
+          return { Component: mod.default };
+        },
+      },
       {
         path: 'redirects',
         lazy: async () => {
