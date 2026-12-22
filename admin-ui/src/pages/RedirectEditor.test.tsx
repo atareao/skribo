@@ -17,6 +17,7 @@ function makeRedirect(overrides: Partial<Redirect> = {}): Redirect {
     updated_at: '2026-01-01 00:00:00',
     series_id: null,
     pattern: null,
+    hits: 0,
     ...overrides,
   };
 }

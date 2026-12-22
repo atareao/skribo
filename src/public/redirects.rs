@@ -222,6 +222,11 @@ pub async fn redirect_middleware(
         Ok(Some(resolved)) => {
             if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
             {
+                let _ = crate::content::redirect_repo::record_hit(
+                    &state.db.write_pool,
+                    &resolved.redirect_id,
+                )
+                .await;
                 let status = status_from_code(resolved.status_code);
                 return Response::builder()
                     .status(status)
@@ -253,6 +258,11 @@ pub async fn redirect_middleware(
         if let Some(resolved) = normalized_lookup {
             if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
             {
+                let _ = crate::content::redirect_repo::record_hit(
+                    &state.db.write_pool,
+                    &resolved.redirect_id,
+                )
+                .await;
                 let status = status_from_code(resolved.status_code);
                 return Response::builder()
                     .status(status)
@@ -392,6 +402,11 @@ pub async fn public_fallback(
         {
             if is_safe_redirect_target(&resolved.to_path) && !is_self_loop(&path, &resolved.to_path)
             {
+                let _ = crate::content::redirect_repo::record_hit(
+                    &state.db.write_pool,
+                    &resolved.redirect_id,
+                )
+                .await;
                 let status = status_from_code(resolved.status_code);
                 return Response::builder()
                     .status(status)

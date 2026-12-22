@@ -41,7 +41,7 @@ pub use crate::content::comment_repo::{
 // Redirect repo functions (new series/episode-aware redirect table)
 pub use crate::content::redirect_repo::{
     create as create_redirect_entry, delete as delete_redirect_entry,
-    get_by_id as get_by_id_redirect_entry, list as list_redirect_entries, resolve_redirect,
-    resolve_redirect_with_db, update as update_redirect_entry, NewRedirectEntry, RedirectEntry,
-    ResolvedRedirect,
+    get_by_id as get_by_id_redirect_entry, list as list_redirect_entries, list_paginated,
+    record_hit, resolve_redirect, resolve_redirect_with_db, update as update_redirect_entry,
+    NewRedirectEntry, RedirectEntry, ResolvedRedirect,
 };

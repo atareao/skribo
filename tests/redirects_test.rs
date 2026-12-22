@@ -877,3 +877,92 @@ async fn test_case_policy_self_loop_case_insensitive_always_rejected() {
     let body: serde_json::Value = res.json();
     assert!(body["error"].as_str().unwrap().contains("Self-loop"));
 }
+
+// --- RED tests for issue #90 (redirects-hits-pagination) ---
+
+#[tokio::test]
+async fn admin_api_redirects_list_returns_hits_in_items() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    // Create a redirect with explicit hits check.
+    let payload = json!({
+        "from_path": "/api-test/",
+        "to_path": "/api-dest/",
+        "status_code": 301,
+    });
+    let res = server.post("/api/admin/redirects").json(&payload).await;
+    assert_eq!(res.status_code(), 201);
+
+    // List and verify response structure (compat legacy intact).
+    let res2 = server.get("/api/admin/redirects").await;
+    assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
+    let body: serde_json::Value = res2.json();
+
+    // Compat legacy: shape must be {items, total, limit, offset}
+    assert!(body["items"].is_array());
+    assert!(body["total"].is_number());
+    assert!(body["limit"].is_number());
+    assert!(body["offset"].is_number());
+
+    // hits should appear in items (default 0)
+    let first_item = &body["items"][0];
+    assert!(
+        first_item.get("hits").is_some(),
+        "hits field must be present in API response: {first_item}"
+    );
+    assert_eq!(
+        first_item["hits"].as_i64(),
+        Some(0),
+        "new redirect should have hits=0"
+    );
+}
+
+#[tokio::test]
+async fn admin_api_redirects_pagination_sql_only_page() {
+    let (mut server, _dir, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings).await;
+
+    // Create 3 redirects.
+    for i in 0..3 {
+        let payload = json!({
+            "from_path": &format!("/from-{i}/"),
+            "to_path": &format!("/to-{i}/"),
+            "status_code": 301,
+        });
+        server.post("/api/admin/redirects").json(&payload).await;
+    }
+
+    // Request page 1 (limit=2, offset=0) -> should return 2 items.
+    let res1 = server.get("/api/admin/redirects?limit=2&offset=0").await;
+    assert_eq!(res1.status_code(), 200);
+    let body1: serde_json::Value = res1.json();
+    assert_eq!(body1["items"].as_array().unwrap().len(), 2);
+    assert_eq!(body1["total"].as_i64().unwrap(), 3);
+
+    // Request page 2 (limit=2, offset=2) -> should return 1 item.
+    let res2 = server.get("/api/admin/redirects?limit=2&offset=2").await;
+    assert_eq!(res2.status_code(), 200);
+    let body2: serde_json::Value = res2.json();
+    assert_eq!(body2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body2["total"].as_i64().unwrap(), 3);
+
+    // Legacy: limit<=0 -> 20, >100 -> 100, offset<0 -> 0
+    let res0 = server.get("/api/admin/redirects?limit=0").await;
+    assert_eq!(res0.status_code(), 200);
+    let body0: serde_json::Value = res0.json();
+    assert_eq!(
+        body0["limit"].as_i64().unwrap(),
+        20,
+        "compat: limit=0 -> 20"
+    );
+
+    let neg = server.get("/api/admin/redirects?offset=-5").await;
+    assert_eq!(neg.status_code(), 200);
+    let body_neg: serde_json::Value = neg.json();
+    assert_eq!(
+        body_neg["offset"].as_i64().unwrap(),
+        0,
+        "compat: offset<0 -> 0"
+    );
+}

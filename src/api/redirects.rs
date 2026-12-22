@@ -28,16 +28,7 @@ pub async fn list_redirects(
         l => l,
     };
     let offset = params.offset.unwrap_or(0).max(0);
-    let items = redirect_repo::list(&state.db.read_pool, None).await?;
-    let total = items.len() as i64;
-    // Simple pagination in memory (repo doesn't support limit/offset yet)
-    let start = offset as usize;
-    let end = (start + limit as usize).min(items.len());
-    let items = if start < items.len() {
-        items[start..end].to_vec()
-    } else {
-        Vec::new()
-    };
+    let (items, total) = redirect_repo::list_paginated(&state.db.read_pool, limit, offset).await?;
     Ok(Json(serde_json::json!({
         "items": items,
         "total": total,

@@ -11,6 +11,8 @@ export interface Redirect {
   updated_at: string;
   series_id?: number | null;
   pattern?: string | null;
+  /** Contador de veces que la redirección fue servida públicamente (solo lectura). */
+  hits: number;
 }
 
 export interface NewRedirect {
