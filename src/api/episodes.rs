@@ -274,6 +274,39 @@ pub async fn update_episode(
         )));
     }
 
+    // --- Validación de estado objetivo y transiciones de máquina de estados ---
+    let new_status = match payload.status.as_deref() {
+        Some(s) => s
+            .parse::<EpisodeStatus>()
+            .map_err(|e| AppError::Validation(format!("status inválido: {e}")))?,
+        None => existing.status,
+    };
+
+    // Máquina de estados: from = existing.status, to = new_status
+    let state_transition_valid = match (existing.status, new_status) {
+        // draft puede ir a cualquier estado
+        (EpisodeStatus::Draft, _) => true,
+        // published puede ir a draft, scheduled, archived; published→published es no-op
+        (EpisodeStatus::Published, EpisodeStatus::Published) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Scheduled) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Archived) => true,
+        // scheduled puede ir a draft, published, archived; scheduled→scheduled es no-op
+        (EpisodeStatus::Scheduled, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Published) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Scheduled) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Archived) => true,
+        // archived solo puede restaurarse a draft
+        (EpisodeStatus::Archived, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Archived, _) => false,
+    };
+
+    if !state_transition_valid {
+        return Err(AppError::Validation(
+            "transición de estado inválida".to_string(),
+        ));
+    }
+
     // --- Validar meta por tipo de serie DESTINO ---
     let meta_value = payload
         .meta
@@ -325,39 +358,6 @@ pub async fn update_episode(
     let effective_scheduled_at = provided_scheduled_at
         .map(|dt| dt.with_timezone(&chrono::Utc))
         .or(existing.scheduled_at);
-
-    // --- Validación de estado objetivo y transiciones de máquina de estados ---
-    let new_status = match payload.status.as_deref() {
-        Some(s) => s
-            .parse::<EpisodeStatus>()
-            .map_err(|e| AppError::Validation(format!("status inválido: {e}")))?,
-        None => existing.status,
-    };
-
-    // Máquina de estados: from = existing.status, to = new_status
-    let state_transition_valid = match (existing.status, new_status) {
-        // draft puede ir a cualquier estado
-        (EpisodeStatus::Draft, _) => true,
-        // published puede ir a draft, scheduled, archived; published→published es no-op
-        (EpisodeStatus::Published, EpisodeStatus::Published) => true,
-        (EpisodeStatus::Published, EpisodeStatus::Draft) => true,
-        (EpisodeStatus::Published, EpisodeStatus::Scheduled) => true,
-        (EpisodeStatus::Published, EpisodeStatus::Archived) => true,
-        // scheduled puede ir a draft, published, archived; scheduled→scheduled es no-op
-        (EpisodeStatus::Scheduled, EpisodeStatus::Draft) => true,
-        (EpisodeStatus::Scheduled, EpisodeStatus::Published) => true,
-        (EpisodeStatus::Scheduled, EpisodeStatus::Scheduled) => true,
-        (EpisodeStatus::Scheduled, EpisodeStatus::Archived) => true,
-        // archived solo puede restaurarse a draft
-        (EpisodeStatus::Archived, EpisodeStatus::Draft) => true,
-        (EpisodeStatus::Archived, _) => false,
-    };
-
-    if !state_transition_valid {
-        return Err(AppError::Validation(
-            "transición de estado inválida".to_string(),
-        ));
-    }
 
     // --- Reglas de fecha según estado objetivo ---
     // scheduled: exige scheduled_at efectiva

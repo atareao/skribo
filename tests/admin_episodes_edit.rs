@@ -581,3 +581,147 @@ async fn admin_api_episodes_edit_transiciones_invalidas() {
         res4.text()
     );
 }
+
+// T2.1: scheduled_at con formato inválido -> 400 (la regla RFC3339 aplica también a scheduled_at).
+#[tokio::test]
+async fn admin_api_episodes_edit_invalid_scheduled_at_format() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-sa","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({"title":"Ep fecha mala","content_md":"hola","status":"draft"}))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    let res = server
+        .put(&format!("/api/admin/episodes/{ep_id}"))
+        .json(&json!({"title":"Ep fecha mala","scheduled_at":"no-es-fecha"}))
+        .await;
+    assert_eq!(
+        res.status_code().as_u16(),
+        400,
+        "scheduled_at invalido debe dar 400, got {}: {}",
+        res.status_code(),
+        res.text()
+    );
+}
+
+// T2.2: mover a la misma serie (series_id igual) -> 200, título actualizado, series_id sin cambios.
+#[tokio::test]
+async fn admin_api_episodes_edit_mover_misma_serie() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-ms","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({"title":"Ep original","content_md":"x","status":"draft"}))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    let res = server
+        .put(&format!("/api/admin/episodes/{ep_id}"))
+        .json(&json!({"title":"Ep mismo título","series_id": series_id,"status":"draft"}))
+        .await;
+    assert_eq!(
+        res.status_code(),
+        200,
+        "mover a misma serie debe dar 200, got {}: {}",
+        res.status_code(),
+        res.text()
+    );
+
+    let get_res = server.get(&format!("/api/admin/episodes/{ep_id}")).await;
+    assert_eq!(
+        get_res.status_code(),
+        200,
+        "get episode after same-series move: {}",
+        get_res.text()
+    );
+    let got: serde_json::Value = get_res.json();
+    assert_eq!(
+        got["title"], "Ep mismo título",
+        "titulo debe actualizarse, got: {}",
+        got["title"]
+    );
+    assert_eq!(
+        got["series_id"].as_i64(),
+        Some(series_id),
+        "series_id debe seguir siendo el mismo, got: {}",
+        got["series_id"]
+    );
+}
+
+// T2.3: mismo estado con cambios (draft->draft, nuevo título) -> 200.
+#[tokio::test]
+async fn admin_api_episodes_edit_mismo_estado_cambios() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"blog-me","title":"Blog","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    let e = server
+        .post(&format!("/api/admin/series/{series_id}/episodes"))
+        .json(&json!({"title":"Viejo título","content_md":"hola","status":"draft"}))
+        .await;
+    assert_eq!(e.status_code(), 201, "create episode: {}", e.text());
+    let ep: serde_json::Value = e.json();
+    let ep_id = ep["id"].as_i64().unwrap();
+
+    let res = server
+        .put(&format!("/api/admin/episodes/{ep_id}"))
+        .json(&json!({"title":"Título nuevo","status":"draft"}))
+        .await;
+    assert_eq!(
+        res.status_code(),
+        200,
+        "mismo estado con cambios debe dar 200, got {}: {}",
+        res.status_code(),
+        res.text()
+    );
+
+    let get_res = server.get(&format!("/api/admin/episodes/{ep_id}")).await;
+    assert_eq!(
+        get_res.status_code(),
+        200,
+        "get episode after same-state edit: {}",
+        get_res.text()
+    );
+    let got: serde_json::Value = get_res.json();
+    assert_eq!(
+        got["title"], "Título nuevo",
+        "titulo debe ser Título nuevo, got: {}",
+        got["title"]
+    );
+    assert_eq!(
+        got["status"], "draft",
+        "status debe seguir siendo draft, got: {}",
+        got["status"]
+    );
+}
