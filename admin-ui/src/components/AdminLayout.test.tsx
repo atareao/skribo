@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
@@ -79,7 +79,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('muestra el conmutador de tema en el sidebar y persiste la preferencia', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     renderLayout();
     // Sin preferencia guardada el modo inicial es oscuro.
     const toggle = screen.getByRole('button', { name: /cambiar a modo claro/i });
@@ -97,7 +97,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('dropdown de usuario muestra email y permite cerrar sesión', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     renderLayout();
     await user.click(screen.getByRole('button', { name: /admin@ejemplo.com/i }));
     expect(
@@ -108,7 +108,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('sidebar desktop es colapsable y oculta textos al colapsar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     renderLayout();
     const collapseBtn = screen.getByRole('button', { name: /contraer menú lateral/i });
     expect(screen.getByText('admin@ejemplo.com')).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('en móvil muestra botón abrir menú, abre Drawer con controles y versión', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint({ md: false });
     renderLayout();
     const trigger = screen.getByRole('button', { name: /abrir menú/i });
@@ -148,7 +148,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('cerrar el Drawer al seleccionar una sección navega', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint({ md: false });
     renderLayout('/admin');
     await user.click(screen.getByRole('button', { name: /abrir menú/i }));

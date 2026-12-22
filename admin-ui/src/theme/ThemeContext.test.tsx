@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider, useTheme } from './ThemeContext.tsx';
 import { THEME_STORAGE_KEY } from './tokens.ts';
@@ -62,7 +62,7 @@ describe('ThemeContext', () => {
   });
 
   it('alternar cambia el tema y persiste la preferencia', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(
       <ThemeProvider>
         <Probe />
@@ -97,7 +97,7 @@ describe('ThemeContext', () => {
   });
 
   it('pinta el fondo del body según el modo, sin margen por defecto', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(
       <ThemeProvider>
         <Probe />

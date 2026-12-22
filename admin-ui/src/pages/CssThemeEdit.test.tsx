@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom';
 import CssThemeEdit from './CssThemeEdit';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -82,7 +82,7 @@ describe('CssThemeEdit: edición por :name', () => {
   });
 
   it('muestra el CSS de la vista previa en un iframe sandboxeado con srcDoc', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const editor = await openClareteEditor();
 
@@ -98,7 +98,7 @@ describe('CssThemeEdit: edición por :name', () => {
   });
 
   it('muestra inline el error 400 al guardar y conserva lo editado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ failPut: true });
     const editor = await openClareteEditor();
 
@@ -112,7 +112,7 @@ describe('CssThemeEdit: edición por :name', () => {
   });
 
   it('guarda con PUT incluyendo la nota y limpia el estado sucio tras guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { router } = renderEdit();
     const editor = (await screen.findByLabelText(
@@ -144,7 +144,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('restaura una versión anterior llamando a la API y recarga el editor con el contenido real', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openClareteEditor();
 
@@ -166,7 +166,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('bloquea guardar con CSS vacío y no llama a la API', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openClareteEditor();
 
@@ -199,7 +199,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('pide confirmación antes de activar con cambios sin guardar; si se cancela, no activa ni recarga', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openTravertinoEditor();
 
@@ -217,7 +217,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('activa con cambios sin guardar tras confirmar y recarga el editor', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openTravertinoEditor();
 
@@ -236,7 +236,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('pide confirmación al restaurar con cambios locales y no restaura si se cancela', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openClareteEditor();
 
@@ -269,7 +269,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('restablece el original tras confirmar llamando a reset (solo embebido)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openClareteEditor();
 
@@ -294,7 +294,7 @@ describe('CssThemeEdit: edición por :name', () => {
   }, 20_000);
 
   it('deshabilita «Restablecer original» en una ad-hoc; habilita «Borrar» en ad-hoc', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomTheme: 'tema-adhoc' });
     const { router } = renderEdit('/admin/css-themes/tema-adhoc');
     const editor = (await screen.findByLabelText(
@@ -326,7 +326,7 @@ describe('CssThemeEdit: edición por :name', () => {
   });
 
   it('activa un tema inactivo vía POST .../activate y recarga', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await openTravertinoEditor(); // travertino está inactivo
 
@@ -349,7 +349,7 @@ describe('CssThemeEdit: edición por :name', () => {
   });
 
   it('bloquea la navegación SPA con cambios sin guardar y permite quedarse o salir', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderEdit();
     const editor = (await screen.findByLabelText(

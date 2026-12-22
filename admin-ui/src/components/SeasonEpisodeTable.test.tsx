@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import SeasonEpisodeTable from './SeasonEpisodeTable';
 import type { Episode } from '../types/content';
 
@@ -46,7 +46,7 @@ describe('SeasonEpisodeTable', () => {
   });
 
   it('ordena por sort_order dentro de la temporada y llama a onEdit', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onEdit = vi.fn();
     render(
       <SeasonEpisodeTable

@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { Switch } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import FormField from './FormField.tsx';
@@ -77,7 +77,7 @@ describe('FormField', () => {
   });
 
   it('clicar el icono de ayuda no activa el control asociado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     renderWithProviders(
       <FormField label="Activado" htmlFor="campo-switch" tooltip="Texto de ayuda útil">

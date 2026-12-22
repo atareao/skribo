@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router-dom';
 import TemplatesList from './TemplatesList';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -73,7 +73,7 @@ describe('TemplatesList: lista de plantillas', () => {
   });
 
   it('al cambiar de página pide el siguiente offset y muestra la segunda página', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomTemplates: ['extra1.html', 'extra2.html'] });
     renderList();
     expect(await screen.findByText('detail.html')).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe('TemplatesList: lista de plantillas', () => {
   });
 
   it('muestra badge ad-hoc en la lista y «Default» en las embebidas', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ seedCustomTemplate: 'landing.html' });
     renderList();
     expect(await screen.findByText('detail.html')).toBeInTheDocument();
@@ -106,7 +106,7 @@ describe('TemplatesList: lista de plantillas', () => {
   });
 
   it('«Nueva» navega a /admin/templates/new', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderList();
     expect(await screen.findByText('detail.html')).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe('TemplatesList: lista de plantillas', () => {
   }, 20_000);
 
   it('«Editar» navega a /admin/templates/:name con el nombre en un segmento', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderList();
     expect(await screen.findByText('detail.html')).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('TemplatesList: lista de plantillas', () => {
   }, 20_000);
 
   it('Borrar está deshabilitado en una default y funciona con confirmación en una ad-hoc', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomTemplate: 'landing.html' });
     renderList();
     expect(await screen.findByText('detail.html')).toBeInTheDocument();

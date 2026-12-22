@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router-dom';
 import CssThemesList from './CssThemesList';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -73,7 +73,7 @@ describe('CssThemesList: lista de temas CSS', () => {
   });
 
   it('al cambiar de página pide el siguiente offset y muestra la segunda página', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomThemes: Array(12).fill(0).map((_, i) => `tema-${i + 1}`) });
     renderList();
     expect(await screen.findByText('clarete')).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe('CssThemesList: lista de temas CSS', () => {
   });
 
   it('«Nuevo» navega a /admin/css-themes/new', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderList();
     expect(await screen.findByText('clarete')).toBeInTheDocument();
@@ -106,7 +106,7 @@ describe('CssThemesList: lista de temas CSS', () => {
   }, 20_000);
 
   it('«Editar» navega a /admin/css-themes/:name con el nombre en un segmento (sin acción «Ver» redundante)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderList();
     expect(await screen.findByText('clarete')).toBeInTheDocument();
@@ -121,7 +121,7 @@ describe('CssThemesList: lista de temas CSS', () => {
   }, 20_000);
 
   it('Activar está deshabilitado en tema ya activo y funciona en inactivo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderList();
     expect(await screen.findByText('travertino')).toBeInTheDocument();
@@ -144,7 +144,7 @@ describe('CssThemesList: lista de temas CSS', () => {
   }, 20_000);
 
   it('Borrar está deshabilitado en embebido (global) y funciona con confirmación en ad-hoc', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomTheme: 'tema-adhoc' });
     renderList();
     expect(await screen.findByText('clarete')).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { Grid } from 'antd';
 import { buildMediaMarkdown } from '../utils/markdown';
@@ -84,7 +84,7 @@ describe('Editor de posts', () => {
   });
 
   it('envía POST al crear un post', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       void input;
       void init;
@@ -127,7 +127,7 @@ describe('Editor de posts', () => {
   });
 
   it('envía PUT al editar un post', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, { ...existingPost, title: 'Título actualizado' });
@@ -153,7 +153,7 @@ describe('Editor de posts', () => {
   });
 
   it('muestra error de campo en slug ante 409', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async () => jsonResponse(409, { error: 'slug duplicado' }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -169,7 +169,7 @@ describe('Editor de posts', () => {
   });
 
   it('muestra alerta con el mensaje ante 400', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async () =>
       jsonResponse(400, { error: 'Contenido inválido según validación' }),
     );
@@ -316,7 +316,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('envía term_slugs (trim, sin vacíos ni duplicados) al crear un post, sin podcast ni software', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'POST') {
         return jsonResponse(201, existingPost);
@@ -342,7 +342,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('sincroniza software y términos al editar (PUT), sin podcast', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, softwarePost);
@@ -379,7 +379,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('sincroniza podcast y términos al editar (PUT)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, podcastPost);
@@ -412,7 +412,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('bloquea el guardado de un podcast sin URL de audio', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, podcastPost);
@@ -432,7 +432,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('bloquea el guardado de un software sin versión', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, softwarePost);
@@ -452,7 +452,7 @@ describe('Editor de posts: metadatos 1:1 y términos', () => {
   });
 
   it('envía term_slugs como [] al editar cuando se borran todos los términos', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, podcastPost);
@@ -480,7 +480,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 
   it('no muestra campo de contraseña en edición y nunca envía password_hash', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, existingPost);
@@ -502,7 +502,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 
   it('marca errores de campo con aria-invalid/aria-describedby y enfoca el primero', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async () => jsonResponse(201, existingPost));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -526,7 +526,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 
   it('la alerta 404 de carga ofrece acción para volver al listado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async () => jsonResponse(404, { error: 'not found' }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -539,7 +539,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 
   it('bloquea guardado de capítulo sin tutorial_id con error de campo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'POST') return jsonResponse(201, existingPost);
       return jsonResponse(200, existingPost);
@@ -567,7 +567,7 @@ describe('Editor de posts: a11y, validación y contraseña retirada', () => {
   });
 
   it('bloquea guardado con visibilidad password y muestra aviso (sin enviar password_hash)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'POST') return jsonResponse(201, existingPost);
       return jsonResponse(200, existingPost);
@@ -654,7 +654,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
   });
 
   it('inserta una imagen en la posición del cursor desde el selector de medios', { timeout: 15000 }, async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -677,7 +677,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
   });
 
   it('elige la imagen destacada y envía featured_media_id al guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -703,7 +703,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
   }, 20000);
 
   it('carga la imagen destacada existente y la conserva al guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const postWithFeatured: Post = {
       ...existingPost,
       featured_media_id: 'm9',
@@ -727,7 +727,7 @@ describe('Editor de posts: medios (insertar imagen e imagen destacada)', () => {
   });
 
   it('permite quitar la imagen destacada y envía featured_media_id nulo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -761,7 +761,7 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
   });
 
   it('en modo Previa la toolbar no está disponible y no altera el contenido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, existingPost)));
 
     renderNew();
@@ -819,7 +819,7 @@ describe('Editor de posts: UX auditoría post-editor-ux', () => {
       localStorage.setItem(draftKey, JSON.stringify(capturedDraft));
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(201, existingPost)));
 
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupUser({ advanceTimers: vi.advanceTimersByTime });
       renderNew();
 
       expect(
@@ -922,7 +922,7 @@ describe('Editor de posts: sección SEO', () => {
   });
 
   it('actualiza el contador al escribir el meta título', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     vi.stubGlobal('fetch', makeSeoFetchMock(existingPost));
 
     renderNew();
@@ -933,7 +933,7 @@ describe('Editor de posts: sección SEO', () => {
   });
 
   it('envía todos los campos SEO (con robots_noindex como 0/1) al crear', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeSeoFetchMock(existingPost);
     vi.stubGlobal('fetch', fetchMock);
 
@@ -974,7 +974,7 @@ describe('Editor de posts: sección SEO', () => {
   }, 20000);
 
   it('precarga los campos SEO al editar y los conserva en el PUT', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeSeoFetchMock(seoPost);
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1142,7 +1142,7 @@ describe('Editor de posts: plantilla (template_name)', () => {
   });
 
   it('al elegir una plantilla concreta el payload incluye template_name', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeTemplateFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1162,7 +1162,7 @@ describe('Editor de posts: plantilla (template_name)', () => {
   });
 
   it('con «Automática» seleccionada el payload envía template_name null', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const postWithTemplate: Post = { ...existingPost, template_name: 'detail.html' };
     const fetchMock = makeTemplateFetchMock(postWithTemplate);
     vi.stubGlobal('fetch', fetchMock);
@@ -1182,7 +1182,7 @@ describe('Editor de posts: plantilla (template_name)', () => {
   });
 
   it('restaura la selección de plantilla desde el borrador local', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     localStorage.setItem(
       'skribo-post-draft:new',
       JSON.stringify({
@@ -1210,7 +1210,7 @@ describe('Editor de posts: plantilla (template_name)', () => {
   });
 
   it('al cambiar a un tipo no soportado limpia template_name y el payload lo envía null', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = makeTemplateFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 

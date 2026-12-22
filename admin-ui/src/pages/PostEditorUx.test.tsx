@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { Link, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { Grid } from 'antd';
 import { renderWithProviders } from '../test/renderWithProviders.tsx';
@@ -81,7 +81,7 @@ describe('PostEditor UX: layout dos columnas', () => {
   });
 
   it('en móvil muestra pestañas Escribir/Ajustes y el slug solo aparece al activar Ajustes', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(false);
     renderNew();
 
@@ -104,7 +104,7 @@ describe('PostEditor UX: toolbar, atajos y vistas', () => {
   });
 
   it('aplica negrita desde la toolbar sobre la selección', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     renderNew();
 
@@ -142,7 +142,7 @@ describe('PostEditor UX: toolbar, atajos y vistas', () => {
   });
 
   it('alterna entre Editar, Previa y Dividido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     renderNew();
 
@@ -212,7 +212,7 @@ describe('PostEditor UX: borrador local', () => {
   });
 
   it('ofrece recuperar un borrador guardado al reabrir un post nuevo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     localStorage.setItem(
       'skribo-post-draft:new',
       JSON.stringify({ title: 'Título borrador', slug: 'borrador-slug', contentMd: 'Contenido borrador' }),
@@ -228,7 +228,7 @@ describe('PostEditor UX: borrador local', () => {
   });
 
   it('permite descartar el borrador ofrecido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     localStorage.setItem(
       'skribo-post-draft:new',
       JSON.stringify({ title: 'Título borrador', contentMd: 'Contenido borrador' }),
@@ -264,7 +264,7 @@ describe('PostEditor UX: borrador local', () => {
   });
 
   it('elimina el borrador local tras guardar correctamente', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     localStorage.setItem(
       'skribo-post-draft:new',
       JSON.stringify({ title: 'Título borrador', slug: 'borrador-slug', contentMd: 'Contenido borrador' }),
@@ -282,7 +282,7 @@ describe('PostEditor UX: borrador local', () => {
   });
 
   it('avisa antes de cancelar con cambios sin guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     renderNew();
 
@@ -329,7 +329,7 @@ describe('PostEditor UX: guard de navegación SPA (useBlocker)', () => {
   }
 
   it('con cambios sucios bloquea navegación SPA y permite quedarse', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     const { router } = renderNewDataRouter();
 
@@ -351,7 +351,7 @@ describe('PostEditor UX: guard de navegación SPA (useBlocker)', () => {
   });
 
   it('con cambios sucios permite salir y navega', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     const { router } = renderNewDataRouter();
 
@@ -369,7 +369,7 @@ describe('PostEditor UX: guard de navegación SPA (useBlocker)', () => {
   });
 
   it('sin cambios navega sin confirmación', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     mockBreakpoint(true);
     const { router } = renderNewDataRouter();
 
@@ -385,7 +385,7 @@ describe('PostEditor UX: guard de navegación SPA (useBlocker)', () => {
   });
 
   it('guardar con cambios sucios navega al listado sin que el guard bloquee (savedRef)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     // POST (crear) exitoso, mismo patrón que el resto del fichero.
     vi.stubGlobal(
       'fetch',

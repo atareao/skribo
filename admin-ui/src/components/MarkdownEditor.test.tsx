@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import MarkdownEditor from './MarkdownEditor';
 
 function Harness({
@@ -36,7 +36,7 @@ describe('MarkdownEditor', () => {
   });
 
   it('al escribir emite el valor y renderiza la previsualización segura', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
 
@@ -52,7 +52,7 @@ describe('MarkdownEditor', () => {
   });
 
   it('la toolbar aplica negrita sobre la selección sin perder el foco', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness initial="hola mundo" onChange={onChange} />);
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { Grid } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -186,7 +186,7 @@ function putBody(calls: FetchCall[]): Record<string, string> {
   return put?.body as Record<string, string>;
 }
 
-async function openTab(user: ReturnType<typeof userEvent.setup>, name: RegExp | string) {
+async function openTab(user: ReturnType<typeof setupUser>, name: RegExp | string) {
   await user.click(await screen.findByRole('tab', { name }));
 }
 
@@ -217,7 +217,7 @@ describe('SettingsForm: carga, error y estados vacíos', () => {
   });
 
   it('reintenta la carga al pulsar Reintentar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let attempt = 0;
     const { calls } = makeFetch({
       getResponse: () => {
@@ -264,7 +264,7 @@ describe('SettingsForm: secciones y campos', () => {
   });
 
   it('renderiza los controles de la sección Sitio con etiquetas amigables y orden alfabético', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     makeFetch();
     renderForm();
 
@@ -320,7 +320,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('un secreto con valor se muestra vacío con placeholder enmascarado e indicador Guardado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     makeFetch();
     renderForm();
 
@@ -333,7 +333,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('un secreto sin valor muestra placeholder "Sin valor" e indicador "Sin guardar"', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     makeFetch();
     renderForm();
 
@@ -345,7 +345,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('al guardar sin tocar los secretos NO se envía la máscara en el PUT', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -366,7 +366,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('un secreto modificado se envía con su valor nuevo y los no tocados siguen omitidos', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -382,7 +382,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('vaciar un secreto tras tocarlo envía cadena vacía (borrado explícito)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -397,7 +397,7 @@ describe('SettingsForm: secretos enmascarados', () => {
   });
 
   it('tocar un secreto y dejarlo vacío envía "" (limpiar) y nunca la máscara', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -424,7 +424,7 @@ describe('SettingsForm: guardado', () => {
   });
 
   it('guarda con PUT, invalida la caché (refetch) y avisa con onSaved', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onSaved = vi.fn();
     const { calls } = makeFetch();
     renderForm({ onSaved });
@@ -441,7 +441,7 @@ describe('SettingsForm: guardado', () => {
   });
 
   it('muestra el error del backend (400) al guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     makeFetch({ putResponse: () => jsonResponse(400, { error: 'URL de la API inválida' }) });
     renderForm();
 
@@ -453,7 +453,7 @@ describe('SettingsForm: guardado', () => {
   });
 
   it('deshabilita/loading el botón Guardar mientras el PUT está en vuelo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let resolvePut!: (r: Response) => void;
     vi.stubGlobal(
       'fetch',
@@ -470,7 +470,11 @@ describe('SettingsForm: guardado', () => {
 
     await screen.findByRole('tab', { name: /sitio/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
-    expect(screen.getByRole('button', { name: /guardar/i })).toHaveClass('ant-btn-loading');
+    // delay:null (issue #91) altera el flush de React: el estado loading es
+    // intermedio y asíncrono; waitFor lo observa sin depender de temporización.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /guardar/i })).toHaveClass('ant-btn-loading'),
+    );
 
     resolvePut(jsonResponse(200, { ok: true }));
     expect(await screen.findByText('Ajustes guardados')).toBeInTheDocument();
@@ -478,7 +482,7 @@ describe('SettingsForm: guardado', () => {
   });
 
   it('renderiza robots.txt como textarea y envía su nuevo valor', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -499,7 +503,7 @@ describe('SettingsForm: botones Probar de integración', () => {
   });
 
   it('Probar Correo hace POST a /test/mail con los valores del form (secreto no tocado = máscara resuelta por el backend)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch({
       postResponse: () => jsonResponse(200, { ok: false, error: 'Test Mail: HTTP 401' }),
     });
@@ -526,7 +530,7 @@ describe('SettingsForm: botones Probar de integración', () => {
   });
 
   it('Probar Matrix envía los campos del contrato con el token enmascarado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = makeFetch();
     renderForm();
 
@@ -544,7 +548,7 @@ describe('SettingsForm: botones Probar de integración', () => {
   });
 
   it('si el secreto no tiene valor guardado la prueba envía cadena vacía', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const sinSecreto: SettingsResponse = {
       categories: {
         ...fixture.categories,
@@ -571,7 +575,7 @@ describe('SettingsForm: botones Probar de integración', () => {
   });
 
   it('muestra el error parseado si el POST de prueba responde 400', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     makeFetch({
       postResponse: () => jsonResponse(400, { error: 'Credenciales inválidas o incompletas' }),
     });

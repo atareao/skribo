@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, Link, RouterProvider, useParams } from 'react-router-dom';
 import TemplateNew from './TemplateNew';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -44,7 +44,7 @@ afterEach(() => {
 
 describe('TemplateNew: creación de plantilla', () => {
   it('valida el nombre en cliente y no llama a la API si es inválido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderNew();
 
@@ -58,7 +58,7 @@ describe('TemplateNew: creación de plantilla', () => {
   }, 20_000);
 
   it('crea vía POST y navega a /admin/templates/{name}', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { router } = renderNew();
 
@@ -82,7 +82,7 @@ describe('TemplateNew: creación de plantilla', () => {
   }, 20_000);
 
   it('muestra inline el error 409 si el nombre ya existe', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderNew();
 
@@ -94,7 +94,7 @@ describe('TemplateNew: creación de plantilla', () => {
   }, 20_000);
 
   it('muestra inline el error 400 devuelto por la API al crear', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ failCreate: true });
     const { router } = renderNew();
 
@@ -108,7 +108,7 @@ describe('TemplateNew: creación de plantilla', () => {
   }, 20_000);
 
   it('bloquea la navegación SPA con cambios sin guardar y permite quedarse o salir', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderNew();
 

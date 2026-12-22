@@ -1,12 +1,12 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { ConfigProvider } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import PageHeader from './PageHeader.tsx';
 
 describe('PageHeader', () => {
   it('renderiza heading semántico sr-only, descripción y acciones', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onAction = vi.fn();
     render(
       <PageHeader

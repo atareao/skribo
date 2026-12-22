@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import PageEditor from './PageEditor';
@@ -129,7 +129,7 @@ describe('PageEditor: edición de página por :id', () => {
   });
 
   it('guarda con PUT el formulario completo al pulsar Guardar cambios', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { title } = await loadEditor();
 
@@ -156,7 +156,7 @@ describe('PageEditor: edición de página por :id', () => {
   });
 
   it('expone los campos SEO y de publicación en sus pestañas y los envía en el PUT', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -180,7 +180,7 @@ describe('PageEditor: edición de página por :id', () => {
   });
 
   it('valida el slug inválido en cliente y no envía el PUT', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -200,7 +200,7 @@ describe('PageEditor: edición de página por :id', () => {
   });
 
   it('pide confirmación y elimina la página con DELETE volviendo al listado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -232,7 +232,7 @@ describe('PageEditor: edición de página por :id', () => {
 
 describe('PageEditor: creación de página en /admin/pages/new', () => {
   it('crea la página con POST y navega al editor de la página creada', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor('/admin/pages/new');
 
@@ -257,7 +257,7 @@ describe('PageEditor: creación de página en /admin/pages/new', () => {
   });
 
   it('exige título y slug antes de crear', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor('/admin/pages/new');
 

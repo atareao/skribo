@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import RedirectEditor from './RedirectEditor';
@@ -121,7 +121,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('crea una redirección con POST desde /admin/redirects/new', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { router } = renderEditor('/admin/redirects/new');
 
@@ -148,7 +148,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('guarda cambios con PUT en una redirección existente', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor();
 
@@ -173,7 +173,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('inserta un token en el patrón con RedirectPatternBuilder y lo envía', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor('/admin/redirects/new');
 
@@ -204,7 +204,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('valida campos vacíos y paths no same-site antes de enviar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor('/admin/redirects/new');
 
@@ -226,7 +226,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('rechaza self-loop cuando no hay patrón', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor('/admin/redirects/new');
 
@@ -241,7 +241,7 @@ describe('RedirectEditor: edición de redirecciones', () => {
   });
 
   it('elimina la redirección tras confirmar y vuelve al listado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderEditor();
 

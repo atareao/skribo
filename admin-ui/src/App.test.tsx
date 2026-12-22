@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from './test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
 import App from './App.tsx';
@@ -78,7 +78,7 @@ describe('App (vista según sesión)', () => {
 
   it('muestra el layout admin con email y logout cuando hay sesión (200)', async () => {
     mockBreakpoint({ md: true });
-    const user = userEvent.setup();
+    const user = setupUser();
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -157,7 +157,7 @@ describe('App (vista según sesión)', () => {
   });
 
   it('abre el Drawer móvil con "Abrir menú" ocultando el trigger en escritorio', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     // Simular móvil: breakpoint md=false (el layout decide por Grid.useBreakpoint()).
     mockBreakpoint({ md: false });
     vi.stubGlobal(
