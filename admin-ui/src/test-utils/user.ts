@@ -7,6 +7,8 @@ import userEvent from '@testing-library/user-event';
 // setTimeout reales que compiten con rc-motion de antd y alargan el testTimeout.
 type SetupOptions = Omit<NonNullable<Parameters<typeof userEvent.setup>[0]>, 'delay'>;
 
+// Admite overrides puntuales (e.g., advanceTimers), con delay fijado a null
+// por diseño — issue #91.
 export function setupUser(options?: SetupOptions) {
   return userEvent.setup({ delay: null, ...options });
-} // Admite overrides puntuales (e.g., advanceTimers), con delay fijado a null por diseño — issue #91
+}

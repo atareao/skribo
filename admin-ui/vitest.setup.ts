@@ -89,7 +89,7 @@ const isRcStyle = (n: Node): boolean =>
   n.nodeName === 'STYLE' &&
   ((n as Element).hasAttribute('data-rc-order') ||
     (n as Element).hasAttribute('data-rc-util-key'));
-const innerHost: any = Object.getOwnPropertyDescriptor(Node.prototype, 'innerHTML')
+const innerHost: Node | Element = Object.getOwnPropertyDescriptor(Node.prototype, 'innerHTML')
   ? Node.prototype
   : Element.prototype;
 const innerHTMLDesc = Object.getOwnPropertyDescriptor(innerHost, 'innerHTML');

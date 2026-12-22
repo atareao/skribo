@@ -17,16 +17,18 @@ function installPendingWorkSentinel() {
 
   window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
     const delay = typeof timeout === 'number' ? timeout : 0;
-    let id!: ReturnType<typeof setTimeout>;
+    // wrapped lee el id antes de asignarse (inicialización circular con la
+    // cerradura), por eso el ref mutable en vez de const.
+    const ref: { id?: ReturnType<typeof setTimeout> } = {};
     const wrapped = () => {
-      pendingTimeouts.delete(id);
+      if (ref.id !== undefined) pendingTimeouts.delete(ref.id);
       if (typeof handler === 'function') {
         (handler as (...a: unknown[]) => void)(...args);
       }
     };
-    id = realSetTimeout(wrapped as TimerHandler, delay);
-    pendingTimeouts.set(id, { id, delay });
-    return id;
+    ref.id = realSetTimeout(wrapped as TimerHandler, delay);
+    pendingTimeouts.set(ref.id, { id: ref.id, delay });
+    return ref.id;
   }) as typeof window.setTimeout;
 
   window.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
@@ -35,14 +37,14 @@ function installPendingWorkSentinel() {
   }) as typeof window.clearTimeout;
 
   window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-    let id!: number;
+    const ref: { id?: number } = {};
     const wrapped: FrameRequestCallback = (ts) => {
-      pendingRafs.delete(id);
+      if (ref.id !== undefined) pendingRafs.delete(ref.id);
       cb(ts);
     };
-    id = realRaf(wrapped);
-    pendingRafs.add(id);
-    return id;
+    ref.id = realRaf(wrapped);
+    pendingRafs.add(ref.id);
+    return ref.id;
   }) as typeof window.requestAnimationFrame;
 
   window.cancelAnimationFrame = ((id: number) => {
