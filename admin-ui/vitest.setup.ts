@@ -154,6 +154,14 @@ class CompatRequest extends RealRequest {
 globalThis.Request = CompatRequest as typeof Request;
 window.Request = CompatRequest as typeof Request;
 
+// setImmediate es global en el runtime Node de vitest, pero no está en los
+// tipos DOM del proyecto (lib ES2020/DOM, sin @types/node). Se accede vía
+// globalThis con cast para drenar el scheduler de React sin romper tsc.
+const nextImmediate = (): Promise<void> =>
+  new Promise<void>((resolve) =>
+    (globalThis as unknown as { setImmediate: (cb: () => void) => void }).setImmediate(resolve),
+  );
+
 // Limpieza automática entre tests (evita restos de Drawer/Dropdown portales
 // de tests anteriores que contaminan consultas por texto/rol).
 afterEach(async () => {
@@ -172,4 +180,12 @@ afterEach(async () => {
   });
   vi.stubGlobal('matchMedia', mock);
   vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+  // Drenar el scheduler de React (setImmediate) y los rAF de rc-motion mientras
+  // jsdom sigue vivo, para que su callback no ejecute tras el teardown del
+  // entorno (issue #97: uncaught 'window is not defined' bajo paralelismo).
+  await nextImmediate();
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+  await nextImmediate();
 });
