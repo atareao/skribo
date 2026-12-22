@@ -22,7 +22,7 @@
 - [x] Lint y suite de tests completos en verde.
 
 ## Cierre
-- [ ] `docs/admin-ui-flakiness-chunk.md`: qué es, ficheros implicados, mecanismo diagnosticado, decisiones y follow-ups.
-- [ ] Comentario de evidencia en el issue #91 y verificación de sus criterios de aceptación.
-- [ ] PR a `development` (gitflow + gitmoji), merge y cierre del issue.
-- [ ] `openspec archive admin-ui-flakiness-chunk` y renombrar `plans/PLAN-033.md` a `plans/PLAN-033-ARCHIVED.md`.
+- [x] `docs/admin-ui-flakiness-chunk.md`: qué es, ficheros implicados, mecanismo diagnosticado, decisiones y follow-ups.
+- [x] Comentario de evidencia en el issue #91 y verificación de sus criterios de aceptación.
+- [x] PR a `development` (gitflow + gitmoji), merge y cierre del issue.
+- [x] `openspec archive admin-ui-flakiness-chunk` y renombrar `plans/PLAN-033.md` a `plans/PLAN-033-ARCHIVED.md`.
