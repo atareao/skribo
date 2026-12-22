@@ -1,5 +1,7 @@
 # PLAN-028 — Fase 5: Comentarios + Federación Mastodon
 
+**ARCHIVADO (2026-12-22):** Fase 5 (Comentarios + Federación Mastodon) completada y mergeada vía PR #84 (2026-12-18, «Fases 0–6 slice público»). Los checkboxes internos de este plan nunca se marcaron en su momento; la evidencia de cierre está en openspec/changes/archive/2026-12-18-series-episodes-refactor/tasks.md (T5.1–T5.7 todas [x]). Renombrado a plans/PLAN-028-ARCHIVED.md siguiendo AGENTS.md IX.
+
 - **Feature:** `series-episodes-refactor` (OpenSpec)
 - **PR:** #84 (base `development`)
 - **Rama:** `feature/phase0-legacy-char-tests`
