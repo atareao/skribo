@@ -16,7 +16,7 @@ Orden de validaciones en update_episode: episodio existe → serie destino exist
 Máquina de estados (from→to): draft→cualquiera; published→draft|scheduled|archived (+published no-op); scheduled→draft|published|archived (+scheduled no-op); archived→SOLO draft (restaurar); archived→published/scheduled = 400; mismo estado = 200 no-op.
 Reglas de fecha: `scheduled` exige fecha efectiva (payload o existente) si no 400; `published` garantiza published_at (~now UTC si no hay); despublicar (→draft) NO borra fechas; cualquier fecha del payload no RFC3339 = 400.
 Movimiento de serie: destino inexistente = 404; colisión de slug/number en la serie destino = 409 (UNIQUE vía map_db_error); meta revalidada contra el tipo destino (podcast exige audio, show exige video) = 400 si no cumple.
-El order de validaciones pone la máquina de estados ANTES de la meta (hallazgo de auditoría: un archived→published con meta inválida debe reportar la transición, no la meta).
+El orden de validaciones pone la máquina de estados ANTES de la meta (hallazgo de auditoría: un archived→published con meta inválida debe reportar la transición, no la meta).
 Persistencia: episode_repo::update vía write_pool; los triggers SQLite mantienen episodes_fts sincronizado.
 
 ## 4. Variables/Config

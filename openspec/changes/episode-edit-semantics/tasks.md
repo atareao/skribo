@@ -35,5 +35,5 @@
 - [x] **T4.1** `cargo fmt --check` && `cargo clippy --all-targets -- -D warnings` && `cargo test --no-fail-fast` (0 fallos)
 - [x] **T4.2** En admin-ui: `npx tsc -b` && `npm run build`
 - [x] **T4.3** Docs: `docs/episode-edit-semantics.md` (qué es, ficheros, cómo funciona, decisiones); marcar deuda resuelta en `docs/admin-api-ui.md` §7
-- [ ] **T4.4** PR a `development` (gitmoji ✨); issue #89 cerrado con comentario de evidencia
-- [ ] **T4.5** `openspec archive episode-edit-semantics`; renombrar plan a `plans/PLAN-031-ARCHIVED.md`
+- [x] **T4.4** PR a `development` (gitmoji ✨); issue #89 cerrado con comentario de evidencia
+- [x] **T4.5** `openspec archive episode-edit-semantics`; renombrar plan a `plans/PLAN-031-ARCHIVED.md`
