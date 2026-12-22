@@ -258,6 +258,7 @@ export default function Redirects(props: RedirectsProps) {
       { title: 'Destino', dataIndex: 'to_path', key: 'to_path' },
       { title: 'Código', dataIndex: 'status_code', key: 'status_code' },
       { title: 'Creado', dataIndex: 'created_at', key: 'created_at' },
+      { title: 'Hits', dataIndex: 'hits', key: 'hits', width: 90 },
       {
         title: 'Acciones',
         key: 'actions',

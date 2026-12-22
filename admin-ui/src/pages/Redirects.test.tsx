@@ -12,6 +12,7 @@ function makeRedirect(overrides: Partial<Redirect> = {}): Redirect {
     status_code: 301,
     created_at: '2026-12-12T10:00:00Z',
     updated_at: '2026-12-12T10:00:00Z',
+    hits: 0,
     ...overrides,
   };
 }

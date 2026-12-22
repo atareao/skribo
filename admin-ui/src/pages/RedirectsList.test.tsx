@@ -17,6 +17,7 @@ function makeRedirect(overrides: Partial<Redirect> = {}): Redirect {
     updated_at: '2026-01-01 00:00:00',
     series_id: null,
     pattern: null,
+    hits: 0,
     ...overrides,
   };
 }
@@ -85,16 +86,17 @@ afterEach(() => {
 });
 
 describe('RedirectsList: listado de redirecciones', () => {
-  it('muestra el estado de carga y luego lista origen, patrón, destino y código', async () => {
+  it('muestra el estado de carga y luego lista origen, patrón, destino, código y hits', async () => {
     const { calls } = setupFetch({
       redirects: [
-        makeRedirect(),
+        makeRedirect({ hits: 7 }),
         makeRedirect({
           id: '2',
           from_path: 'episodio/{number}',
           pattern: 'episodio/{number}',
           to_path: '/blog/{slug}/',
           status_code: 302,
+          hits: 42,
         }),
       ],
     });
@@ -105,8 +107,10 @@ describe('RedirectsList: listado de redirecciones', () => {
     expect(screen.getByText('/blog/{slug}/')).toBeInTheDocument();
     expect(screen.getByText('301')).toBeInTheDocument();
     expect(screen.getByText('302')).toBeInTheDocument();
+    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
 
-    for (const header of ['Origen', 'Patrón', 'Destino', 'Código', 'Acciones']) {
+    for (const header of ['Origen', 'Patrón', 'Destino', 'Código', 'Hits', 'Acciones']) {
       expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
     }
     expect(screen.getByRole('button', { name: 'Editar /viejo/' })).toBeInTheDocument();

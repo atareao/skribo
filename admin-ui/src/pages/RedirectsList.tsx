@@ -106,6 +106,13 @@ export function RedirectsList() {
         ),
       },
       {
+        title: 'Hits',
+        dataIndex: 'hits',
+        key: 'hits',
+        width: 90,
+        render: (hits: number) => <Text>{hits}</Text>,
+      },
+      {
         title: 'Acciones',
         key: 'actions',
         width: 180,
