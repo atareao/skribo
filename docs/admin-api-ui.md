@@ -37,12 +37,12 @@ Solo las variables de entorno de arranque (`SKRIBO_*`) son necesarias para el de
 - **Secretos:** Nunca expuestos en claro.
 - **Paginación:** Comments usa `page/per_page`; Redirects usa paginación en memoria.
 - **Redirects:** `RedirectPatternBuilder` utiliza 4 tokens reales para la coincidencia de patrones.
-- **Episodios:** Al actualizar, `published_at` y `series_id` se preservan del registro existente, no se sobrescriben con el payload.
+- **Episodios:** Al actualizar, el PUT respeta `published_at`, `scheduled_at` y `series_id` del payload (issue #89); ver docs/episode-edit-semantics.md.
 
 ## 7. Deudas y Follow-ups (IMPORTANTE)
-- **PUT Episodio:** Ignora `published_at` y `series_id` (conserva existentes); la fecha se fija con POST .../publish.
-- **Despublicar:** No hay endpoint despublicar; se usa PUT status=draft. Estado `scheduled` sin `scheduled_at` en payload.
+- **PUT Episodio:** Resuelta por issue #89 (feature/episode-edit-semantics): ahora respeta `published_at`/`scheduled_at`/`series_id` del payload, con máquina de estados y 4xx. Ver docs/episode-edit-semantics.md.
+- **Despublicar:** Resuelta por issue #89: PUT status=draft preserva las fechas; `scheduled` exige fecha efectiva (400 si falta). Ver docs/episode-edit-semantics.md.
 - **RedirectEntry:** No expone `hits`; paginación SQL de redirects resuelta en memoria.
 - **Validación Redirects:** `from_path` relajada en redirects con pattern (deliberado: es plantilla).
-- **Flakiness Tests:** Flakiness de tests Media/Posts/Redirects bajo carga paralela (pasan en aislado); warning de chunk >500 kB en build.
+- **Flakiness Tests:** Flakiness de tests Media/Posts/Redirects/SettingsForm/PostEditor bajo carga paralela (pasan en aislado); warning de chunk >500 kB en build.
 - **Deudas fuera de alcance:** Firma HTTP ActivityPub inbox, Mastodon AP directo, fallback rate-limit "0.0.0.0", retired de tablas legacy, CI, token `{year}` en redirects.

@@ -58,8 +58,9 @@ pub struct NewEpisodePayload {
     pub seo_description: Option<String>,
     pub seo_json_ld: Option<String>,
     pub status: Option<String>,
-    #[allow(dead_code)]
     pub published_at: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub series_id: Option<i64>,
     pub meta: Option<serde_json::Value>,
 }
 
@@ -251,14 +252,16 @@ pub async fn update_episode(
     // Obtener el episodio existente para saber el tipo de serie y preservar campos
     let existing = episode_repo::get_by_id(&state.db.read_pool, &id.to_string()).await?;
 
-    // Obtener la serie para validar meta por tipo
+    // --- Determinar la serie destino ---
+    let destination_series_id = payload.series_id.unwrap_or(existing.series_id);
     let series = crate::content::series_repo::get_by_id(
         &state.db.read_pool,
-        &existing.series_id.to_string(),
+        &destination_series_id.to_string(),
     )
-    .await?;
+    .await
+    .map_err(|_| AppError::NotFound(format!("serie {destination_series_id} no encontrada")))?;
 
-    // Validar slug reservado (misma lógica que create_episode + prefijos reservados)
+    // --- Validar slug reservado ---
     let slug = payload
         .slug
         .clone()
@@ -271,39 +274,125 @@ pub async fn update_episode(
         )));
     }
 
-    // Validar meta por tipo de serie (misma validación que create_episode)
-    let meta_value = payload
-        .meta
-        .clone()
-        .unwrap_or_else(|| serde_json::json!({}));
-    validate_episode_meta_for_series(&series.r#type, &meta_value)?;
-
-    let status = match payload.status.as_deref() {
+    // --- Validación de estado objetivo y transiciones de máquina de estados ---
+    let new_status = match payload.status.as_deref() {
         Some(s) => s
             .parse::<EpisodeStatus>()
             .map_err(|e| AppError::Validation(format!("status inválido: {e}")))?,
         None => existing.status,
     };
 
-    let meta: EpisodeMeta = serde_json::from_value(meta_value).unwrap_or_default();
-    let rendered = crate::markdown::render_markdown(&payload.content_md);
-    let content_html = payload.content_html.unwrap_or(rendered.html);
+    // Máquina de estados: from = existing.status, to = new_status
+    let state_transition_valid = match (existing.status, new_status) {
+        // draft puede ir a cualquier estado
+        (EpisodeStatus::Draft, _) => true,
+        // published puede ir a draft, scheduled, archived; published→published es no-op
+        (EpisodeStatus::Published, EpisodeStatus::Published) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Scheduled) => true,
+        (EpisodeStatus::Published, EpisodeStatus::Archived) => true,
+        // scheduled puede ir a draft, published, archived; scheduled→scheduled es no-op
+        (EpisodeStatus::Scheduled, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Published) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Scheduled) => true,
+        (EpisodeStatus::Scheduled, EpisodeStatus::Archived) => true,
+        // archived solo puede restaurarse a draft
+        (EpisodeStatus::Archived, EpisodeStatus::Draft) => true,
+        (EpisodeStatus::Archived, _) => false,
+    };
 
+    if !state_transition_valid {
+        return Err(AppError::Validation(
+            "transición de estado inválida".to_string(),
+        ));
+    }
+
+    // --- Validar meta por tipo de serie DESTINO ---
+    let meta_value = payload
+        .meta
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    validate_episode_meta_for_series(&series.r#type, &meta_value)?;
+
+    let meta: EpisodeMeta = serde_json::from_value(meta_value).unwrap_or_default();
+
+    // --- Parsear fechas del payload ---
+    // Si el payload proporciona published_at o scheduled_at, deben ser RFC3339 válidos.
+    // Si no son válidos → 400. Si no vienen del payload, usamos los valores existentes.
+    let published_at_is_provided = payload.published_at.is_some();
+    let scheduled_at_is_provided = payload.scheduled_at.is_some();
+
+    let provided_published_at = if published_at_is_provided {
+        payload
+            .published_at
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    } else {
+        None
+    };
+    let provided_scheduled_at = if scheduled_at_is_provided {
+        payload
+            .scheduled_at
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    } else {
+        None
+    };
+
+    // Si el payload proporciona una fecha pero es inválida → 400
+    if published_at_is_provided && provided_published_at.is_none() {
+        return Err(AppError::Validation(
+            "formato de published_at inválido, debe ser RFC3339".to_string(),
+        ));
+    }
+    if scheduled_at_is_provided && provided_scheduled_at.is_none() {
+        return Err(AppError::Validation(
+            "formato de scheduled_at inválido, debe ser RFC3339".to_string(),
+        ));
+    }
+
+    // Fechas efectivas: del payload si viene y es válida, si no la existente
+    let effective_published_at = provided_published_at
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or(existing.published_at);
+    let effective_scheduled_at = provided_scheduled_at
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or(existing.scheduled_at);
+
+    // --- Reglas de fecha según estado objetivo ---
+    // scheduled: exige scheduled_at efectiva
+    if new_status == EpisodeStatus::Scheduled && effective_scheduled_at.is_none() {
+        return Err(AppError::Validation(
+            "episodes en estado scheduled requieren scheduled_at".to_string(),
+        ));
+    }
+    // published: si no hay published_at efectiva, fijar ~now (UTC)
+    let final_published_at =
+        if new_status == EpisodeStatus::Published && effective_published_at.is_none() {
+            Some(chrono::Utc::now())
+        } else {
+            effective_published_at
+        };
+
+    // --- Construir NewEpisode con los valores finales ---
     let input = NewEpisode {
-        series_id: existing.series_id,
+        series_id: destination_series_id,
         number: payload.number.unwrap_or(existing.number),
         season: payload.season.unwrap_or(existing.season),
         slug,
         title: payload.title,
-        content_md: payload.content_md,
-        content_html,
+        content_md: payload.content_md.clone(),
+        content_html: payload
+            .content_html
+            .clone()
+            .unwrap_or_else(|| crate::markdown::render_markdown(&payload.content_md).html),
         excerpt: payload.excerpt,
         seo_title: payload.seo_title,
         seo_description: payload.seo_description,
         seo_json_ld: payload.seo_json_ld,
-        status,
-        published_at: existing.published_at,
-        scheduled_at: existing.scheduled_at,
+        status: new_status,
+        published_at: final_published_at,
+        scheduled_at: effective_scheduled_at,
         meta,
         sort_order: existing.sort_order,
     };

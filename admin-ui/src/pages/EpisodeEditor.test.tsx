@@ -60,6 +60,7 @@ function setupFetch(
   opts: {
     episode?: Episode;
     episodeResponse?: () => Response;
+    putResponse?: () => Response;
   } = {},
 ) {
   const episode = opts.episode ?? makeEpisode();
@@ -84,6 +85,9 @@ function setupFetch(
       return jsonResponse({ items: [makeSeries()], total: 1, limit: 200, offset: 0 });
     }
     if (method === 'PUT' && url.startsWith('/api/admin/episodes/')) {
+      if (opts.putResponse) {
+        return opts.putResponse();
+      }
       return jsonResponse({
         ...episode,
         ...(body as Partial<Episode>),
@@ -297,5 +301,120 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
     await user.click(screen.getByRole('tab', { name: 'Publicación' }));
     expect(await screen.findByLabelText('Fecha de publicación')).toBeInTheDocument();
     expect(screen.getByLabelText('Estado')).toBeInTheDocument();
+  });
+
+  it('envía scheduled_at en ISO cuándo status=scheduled y hay fecha', async () => {
+    const user = userEvent.setup();
+    // El episodio ya llega con status='scheduled' y scheduled_at fijado.
+    // Al sincronizarse con useEffect, el form toma esos valores.
+    // buildPayload() como status===scheduled enviará scheduled_at en ISO (con .000Z).
+    const episodeWithScheduled = makeEpisode({
+      status: 'scheduled',
+      scheduled_at: '2026-12-25T10:00:00Z',
+    });
+    const { calls } = setupFetch({ episode: episodeWithScheduled });
+    await loadEditor();
+
+    // El form ya tiene status='scheduled' y scheduled_at cargado del episodio.
+    // Solo hay que pulsar Guardar.
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    // buildPayload con status===scheduled envía scheduled_at en ISO (dayjs añade .000Z)
+    expect(put?.body).toMatchObject({
+      status: 'scheduled',
+    });
+    // scheduled_at viene en ISO string desde toISOString()
+    // dayjs toISOString() devuelve formato tipo 2026-12-25T10:00:00.000Z
+    expect((put?.body as Record<string, unknown>).scheduled_at).toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z?/);
+    expect(await screen.findByText('Episodio guardado')).toBeInTheDocument();
+  });
+
+  it('no envía scheduled_at (envía null) cuándo status !== scheduled', async () => {
+    const user = userEvent.setup();
+    // Episodio con status 'draft' (el default). buildPayload envía scheduled_at: null
+    // cuando status !== 'scheduled'.
+    const episodeDraft = makeEpisode({ status: 'draft' });
+    const { calls } = setupFetch({ episode: episodeDraft });
+    await loadEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    // status es 'draft' ≠ 'scheduled', así que scheduled_at debe ser null
+    expect(put?.body).toMatchObject({
+      status: 'draft',
+      scheduled_at: null,
+    });
+    // Usar getAllByText para evitar problemas de elementos múltiples
+    const byText = screen.getAllByText('Episodio guardado')
+    expect(byText.length).toBeGreaterThan(0)
+    expect(byText[0]).toBeInTheDocument();
+  });
+
+  it('handleUnpublish dispara PUT con status: draft', async () => {
+    const user = userEvent.setup();
+    const episodePublished = makeEpisode({ status: 'published' });
+    const { calls } = setupFetch({ episode: episodePublished });
+    await loadEditor();
+
+    // Click en Despublicar
+    await user.click(screen.getByRole('button', { name: 'Despublicar' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    // handleUnpublish hace: { ...buildPayload(form), status: 'draft' }
+    // buildPayload con status draft envía scheduled_at: null,
+    // pero el assert clave es que status sea 'draft'
+    expect(put?.body).toMatchObject({
+      status: 'draft',
+    });
+    // Mensaje de éxito de despublicar
+    expect(await screen.findByText('Episodio despublicado (borrador)')).toBeInTheDocument();
+  });
+
+  it('muestra error 400 cuando status=scheduled sin scheduled_at', async () => {
+    const user = userEvent.setup();
+    // Episodio programado pero sin fecha efectiva: el backend rechaza con 400.
+    const episodeScheduledNoDate = makeEpisode({
+      status: 'scheduled',
+      scheduled_at: null,
+    });
+    const { calls } = setupFetch({
+      episode: episodeScheduledNoDate,
+      putResponse: () =>
+        jsonResponse(
+          { error: 'scheduled_at es obligatorio cuando el estado es Programado' },
+          400,
+        ),
+    });
+    await loadEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    // buildPayload con status='scheduled' y scheduled_at=null envía scheduled_at: null
+    expect(put?.body).toMatchObject({
+      status: 'scheduled',
+      scheduled_at: null,
+    });
+
+    // El catch de handleSave lanza message.error con err.message (cuerpo del 400)
+    expect(await screen.findByText(/scheduled_at es obligatorio/)).toBeInTheDocument();
   });
 });
