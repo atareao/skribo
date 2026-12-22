@@ -60,6 +60,7 @@ function setupFetch(
   opts: {
     episode?: Episode;
     episodeResponse?: () => Response;
+    putResponse?: () => Response;
   } = {},
 ) {
   const episode = opts.episode ?? makeEpisode();
@@ -84,6 +85,9 @@ function setupFetch(
       return jsonResponse({ items: [makeSeries()], total: 1, limit: 200, offset: 0 });
     }
     if (method === 'PUT' && url.startsWith('/api/admin/episodes/')) {
+      if (opts.putResponse) {
+        return opts.putResponse();
+      }
       return jsonResponse({
         ...episode,
         ...(body as Partial<Episode>),
@@ -378,5 +382,39 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
     });
     // Mensaje de éxito de despublicar
     expect(await screen.findByText('Episodio despublicado (borrador)')).toBeInTheDocument();
+  });
+
+  it('muestra error 400 cuando status=scheduled sin scheduled_at', async () => {
+    const user = userEvent.setup();
+    // Episodio programado pero sin fecha efectiva: el backend rechaza con 400.
+    const episodeScheduledNoDate = makeEpisode({
+      status: 'scheduled',
+      scheduled_at: null,
+    });
+    const { calls } = setupFetch({
+      episode: episodeScheduledNoDate,
+      putResponse: () =>
+        jsonResponse(
+          { error: 'scheduled_at es obligatorio cuando el estado es Programado' },
+          400,
+        ),
+    });
+    await loadEditor();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    // buildPayload con status='scheduled' y scheduled_at=null envía scheduled_at: null
+    expect(put?.body).toMatchObject({
+      status: 'scheduled',
+      scheduled_at: null,
+    });
+
+    // El catch de handleSave lanza message.error con err.message (cuerpo del 400)
+    expect(await screen.findByText(/scheduled_at es obligatorio/)).toBeInTheDocument();
   });
 });
