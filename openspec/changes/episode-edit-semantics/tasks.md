@@ -26,14 +26,14 @@
 
 ## Phase 3: Frontend (admin-ui)
 
-- [ ] **T3.1** Tipos TS: `NewEpisodePayload` += `series_id?: number | null`, `scheduled_at?: string | null` (`admin-ui/src/types/content.ts`)
-- [ ] **T3.2** EpisodeEditor: campo fecha (DatePicker/Dayjs) visible cuando status=scheduled; enviar `scheduled_at` en el payload
-- [ ] **T3.3** Tests vitest del editor si aplica; `npx tsc -b` 0 errores (NUNCA `tsc --noEmit` en admin-ui)
+- [x] **T3.1** Tipos TS: `NewEpisodePayload` += `series_id?: number | null`, `scheduled_at?: string | null` (`admin-ui/src/types/content.ts`)
+- [x] **T3.2** EpisodeEditor: campo fecha (DatePicker/Dayjs) visible cuando status=scheduled; enviar `scheduled_at` en el payload
+- [x] **T3.3** Tests vitest del editor si aplica; `npx tsc -b` 0 errores (NUNCA `tsc --noEmit` en admin-ui)
 
 ## Phase 4: Gates y cierre
 
-- [ ] **T4.1** `cargo fmt --check` && `cargo clippy --all-targets -- -D warnings` && `cargo test --no-fail-fast` (0 fallos)
-- [ ] **T4.2** En admin-ui: `npx tsc -b` && `npm run build`
-- [ ] **T4.3** Docs: `docs/episode-edit-semantics.md` (qué es, ficheros, cómo funciona, decisiones); marcar deuda resuelta en `docs/admin-api-ui.md` §7
+- [x] **T4.1** `cargo fmt --check` && `cargo clippy --all-targets -- -D warnings` && `cargo test --no-fail-fast` (0 fallos)
+- [x] **T4.2** En admin-ui: `npx tsc -b` && `npm run build`
+- [x] **T4.3** Docs: `docs/episode-edit-semantics.md` (qué es, ficheros, cómo funciona, decisiones); marcar deuda resuelta en `docs/admin-api-ui.md` §7
 - [ ] **T4.4** PR a `development` (gitmoji ✨); issue #89 cerrado con comentario de evidencia
 - [ ] **T4.5** `openspec archive episode-edit-semantics`; renombrar plan a `plans/PLAN-031-ARCHIVED.md`
