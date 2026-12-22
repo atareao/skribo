@@ -98,7 +98,10 @@ export function SeriesDetail() {
     limit: 200,
     offset: 0,
   });
-  const episodes = episodesData?.items ?? [];
+// react-query (useEpisodes) devuelve `data` reference-stable entre renders, así
+// que el memo evita recrear el array `[]` en cada render y estabiliza las
+// dependencias de abajo (#97).
+  const episodes = useMemo(() => episodesData?.items ?? [], [episodesData]);
 
   const createEpisode = useCreateEpisode(seriesIdNum ?? 0);
   const publishEpisode = usePublishEpisode();

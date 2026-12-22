@@ -180,6 +180,9 @@ export function SeriesList() {
     [deleteSeries],
   );
 
+  const deletingSeriesId =
+    deleteSeries.variables === undefined ? undefined : String(deleteSeries.variables);
+
   const columns: ColumnsType<Series> = useMemo(
     () => [
       {
@@ -239,7 +242,7 @@ export function SeriesList() {
                 size="small"
                 danger
                 aria-label={`Borrar ${record.title}`}
-                loading={deleteSeries.isPending && String(deleteSeries.variables) === String(record.id)}
+                loading={deleteSeries.isPending && deletingSeriesId === String(record.id)}
               >
                 Borrar
               </Button>
@@ -248,7 +251,7 @@ export function SeriesList() {
         ),
       },
     ],
-    [navigate, openEdit, handleDelete, deleteSeries.isPending, String(deleteSeries.variables)],
+    [navigate, openEdit, handleDelete, deleteSeries.isPending, deletingSeriesId],
   );
 
   const formNode = (
