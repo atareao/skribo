@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import EpisodeEditor from './EpisodeEditor';
@@ -161,7 +161,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('muestra la pestaña Metadatos con la serie y el formulario de audio para podcast', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     await loadEditor();
 
@@ -174,7 +174,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('guarda con PUT el formulario completo al pulsar Guardar cambios', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { title } = await loadEditor();
 
@@ -207,7 +207,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('valida el slug reservado en cliente y no envía el PUT', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -227,7 +227,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('pide confirmación y elimina el episodio con DELETE volviendo al listado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -247,7 +247,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('publica con el endpoint dedicado POST /publish', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     await loadEditor();
 
@@ -262,7 +262,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('publica usando el título cargado del episodio, no el estado inicial vacío', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { title } = await loadEditor();
 
@@ -289,7 +289,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('expone los campos SEO y de publicación en sus pestañas', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     await loadEditor();
 
@@ -304,7 +304,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('envía scheduled_at en ISO cuándo status=scheduled y hay fecha', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     // El episodio ya llega con status='scheduled' y scheduled_at fijado.
     // Al sincronizarse con useEffect, el form toma esos valores.
     // buildPayload() como status===scheduled enviará scheduled_at en ISO (con .000Z).
@@ -335,7 +335,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('no envía scheduled_at (envía null) cuándo status !== scheduled', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     // Episodio con status 'draft' (el default). buildPayload envía scheduled_at: null
     // cuando status !== 'scheduled'.
     const episodeDraft = makeEpisode({ status: 'draft' });
@@ -354,14 +354,16 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
       status: 'draft',
       scheduled_at: null,
     });
-    // Usar getAllByText para evitar problemas de elementos múltiples
-    const byText = screen.getAllByText('Episodio guardado')
+    // findAllByText (async): el mensaje de éxito lo renderiza el holder
+    // imperativo de antd fuera del act de RTL, así que una aserción
+    // síncrona (getAllByText) corre la carrera con ese render.
+    const byText = await screen.findAllByText('Episodio guardado')
     expect(byText.length).toBeGreaterThan(0)
     expect(byText[0]).toBeInTheDocument();
   });
 
   it('handleUnpublish dispara PUT con status: draft', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const episodePublished = makeEpisode({ status: 'published' });
     const { calls } = setupFetch({ episode: episodePublished });
     await loadEditor();
@@ -385,7 +387,7 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
   });
 
   it('muestra error 400 cuando status=scheduled sin scheduled_at', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     // Episodio programado pero sin fecha efectiva: el backend rechaza con 400.
     const episodeScheduledNoDate = makeEpisode({
       status: 'scheduled',

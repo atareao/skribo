@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Login from './Login.tsx';
 
@@ -34,7 +34,7 @@ describe('Login', () => {
   });
 
   it('redirige el navegador a /auth/oidc/login al pulsar el botón', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
 
     Object.defineProperty(window, 'location', {
       writable: true,

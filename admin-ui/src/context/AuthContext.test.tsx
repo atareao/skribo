@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext.tsx';
 
@@ -114,7 +114,7 @@ describe('AuthContext', () => {
   });
 
   it('checkAuth() actualiza el estado al volver a comprobar la sesión', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -149,7 +149,7 @@ describe('AuthContext', () => {
   });
 
   it('logout() navega a /auth/oidc/logout', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -231,7 +231,7 @@ describe('AuthContext', () => {
   });
 
   it('en carrera de checkAuth() gana la última respuesta', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let resolveFirst!: (value: Response) => void;
     let resolveSecond!: (value: Response) => void;
     const fetchMock = vi
@@ -353,7 +353,7 @@ describe('AuthContext', () => {
   });
 
   it('no fuerza logout visual ante 500: expone error y conserva la sesión conocida en refresco', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -385,7 +385,7 @@ describe('AuthContext', () => {
   });
 
   it('checkAuth() manual no fuerza loading=true (mantiene layout montado)', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let resolveRefresh!: (value: Response) => void;
     const fetchMock = vi
       .fn()

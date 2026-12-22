@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { Input } from 'antd';
@@ -30,7 +30,7 @@ function Harness({ onInsertImage }: { onInsertImage?: () => void }) {
 
 describe('MarkdownToolbar', () => {
   it('inserta negrita envolviendo la selección', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Harness />);
 
     const textarea = screen.getByLabelText('Contenido') as HTMLTextAreaElement;
@@ -43,7 +43,7 @@ describe('MarkdownToolbar', () => {
   });
 
   it('dispara el callback de imagen', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onInsertImage = vi.fn();
     render(<Harness onInsertImage={onInsertImage} />);
 

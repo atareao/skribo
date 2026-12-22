@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { ConfigProvider, message } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import Posts from './Posts';
@@ -131,7 +131,7 @@ describe('Posts listing', () => {
   });
 
   it('combina filtros al cambiar el tipo sin perder status ni q', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -192,7 +192,7 @@ describe('Posts listing', () => {
   });
 
   it('al escribir en búsqueda aplica debounce y llama a /api/admin/search?q=', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = mockFetchOk({
       items: [makePost({ id: 'e', title: 'Base' })],
       total: 1,
@@ -219,7 +219,7 @@ describe('Posts listing', () => {
   });
 
   it('pide el offset correcto al cambiar de página y usa el total real', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const page1 = {
       items: [makePost({ id: 'p1', title: 'Página 1' })],
       total: 25,
@@ -381,7 +381,7 @@ describe('Posts listing', () => {
   });
 
   it('Borrar pide confirmación, llama DELETE y refresca el listado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let deleted = false;
     const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
@@ -432,7 +432,7 @@ describe('Posts listing', () => {
   });
 
   it('al borrar el último de una página >1 retrocede a la página anterior', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     let deleted = false;
     const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);

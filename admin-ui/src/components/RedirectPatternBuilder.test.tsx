@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import RedirectPatternBuilder from './RedirectPatternBuilder';
 
 function Harness({
@@ -31,7 +31,7 @@ function Harness({
 
 describe('RedirectPatternBuilder', () => {
   it('inserta tokens con un clic y evita duplicados', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
 
@@ -55,7 +55,7 @@ describe('RedirectPatternBuilder', () => {
   });
 
   it('al cambiar un valor de ejemplo se resuelve con el nuevo valor', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Harness initial="episodio/{number}" />);
 
     const sample = screen.getByLabelText('Valor de ejemplo para Número');
@@ -66,7 +66,7 @@ describe('RedirectPatternBuilder', () => {
   });
 
   it('avisa de tokens sin valor de ejemplo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     render(<Harness initial="{slug}" />);
 
     const sample = screen.getByLabelText('Valor de ejemplo para Slug');

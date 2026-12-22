@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { PagesList } from './PagesList';
@@ -115,7 +115,7 @@ describe('PagesList: listado de páginas', () => {
   });
 
   it('el botón Nueva página navega al editor de creación', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     renderList();
 
@@ -126,7 +126,7 @@ describe('PagesList: listado de páginas', () => {
   });
 
   it('pide confirmación y elimina la página con DELETE', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderList();
 

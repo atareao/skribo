@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom';
 import TemplateEdit from './TemplateEdit';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -74,7 +74,7 @@ describe('TemplateEdit: edición por :name', () => {
   });
 
   it('muestra el HTML de la vista previa en un iframe sandboxeado con srcDoc', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openBaseEditor();
 
@@ -99,7 +99,7 @@ describe('TemplateEdit: edición por :name', () => {
   });
 
   it('muestra inline el error 400 al guardar y conserva lo editado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ failPut: true });
     const editor = await openBaseEditor();
 
@@ -113,7 +113,7 @@ describe('TemplateEdit: edición por :name', () => {
   });
 
   it('muestra inline el error de la vista previa sin perder lo editado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ failPreview: true });
     const editor = await openBaseEditor();
 
@@ -125,7 +125,7 @@ describe('TemplateEdit: edición por :name', () => {
   });
 
   it('guarda con PUT incluyendo la nota y limpia el estado sucio tras guardar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { router } = renderEdit();
     const editor = (await screen.findByLabelText(
@@ -157,7 +157,7 @@ describe('TemplateEdit: edición por :name', () => {
   }, 20_000);
 
   it('restaura una versión anterior llamando a la API y recarga el editor', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openBaseEditor();
 
@@ -176,7 +176,7 @@ describe('TemplateEdit: edición por :name', () => {
   }, 20_000);
 
   it('pide confirmación al restaurar con cambios locales y no restaura si se cancela', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openBaseEditor();
 
@@ -209,7 +209,7 @@ describe('TemplateEdit: edición por :name', () => {
   }, 20_000);
 
   it('restablece el original tras confirmar llamando a reset', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const editor = await openBaseEditor();
 
@@ -225,7 +225,7 @@ describe('TemplateEdit: edición por :name', () => {
   }, 20_000);
 
   it('deshabilita «Restablecer original» y habilita «Borrar» en una ad-hoc; borra y navega a la lista', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({ seedCustomTemplate: 'landing.html' });
     const { router } = renderEdit('/admin/templates/landing.html');
     const editor = (await screen.findByLabelText(
@@ -256,7 +256,7 @@ describe('TemplateEdit: edición por :name', () => {
   });
 
   it('bloquea la navegación SPA con cambios sin guardar y permite quedarse o salir', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderEdit();
     const editor = (await screen.findByLabelText(

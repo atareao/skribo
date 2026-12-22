@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { createMemoryRouter, Link, RouterProvider, useParams } from 'react-router-dom';
 import CssThemeNew from './CssThemeNew';
 import { renderWithProviders } from '../test/renderWithProviders';
@@ -44,7 +44,7 @@ afterEach(() => {
 
 describe('CssThemeNew: creación de tema CSS', () => {
   it('valida el nombre en cliente y no llama a la API si es inválido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderNew();
 
@@ -59,7 +59,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('valida el nombre "active" como reservado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderNew();
 
@@ -73,7 +73,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('muestra la vista previa en un iframe con sandbox vacío y srcDoc con el CSS', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     renderNew();
 
@@ -91,7 +91,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('crea vía POST y navega a /admin/css-themes/{name}', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     const { router } = renderNew();
 
@@ -120,7 +120,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('muestra inline el error 409 si el nombre ya existe', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderNew();
 
@@ -135,7 +135,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('muestra inline el error 400 si el CSS está vacío', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderNew();
 
@@ -150,7 +150,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('muestra inline el error 400 devuelto por la API al crear', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch({ failCreate: true });
     const { router } = renderNew();
 
@@ -167,7 +167,7 @@ describe('CssThemeNew: creación de tema CSS', () => {
   }, 20_000);
 
   it('bloquea la navegación SPA con cambios sin guardar y permite quedarse o salir', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     setupFetch();
     const { router } = renderNew();
 

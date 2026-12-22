@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Settings from './Settings.tsx';
 import { renderWithProviders } from '../test/renderWithProviders.tsx';
@@ -63,7 +63,7 @@ describe('Página Settings (/admin/settings)', () => {
   });
 
   it('guarda sin enviar la máscara del secreto no tocado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const fetchMock = vi.fn(async (_input: RequestInfo, init?: RequestInit) => {
       if (init?.method === 'PUT') return jsonResponse(200, { ok: true });
       return jsonResponse(200, fixture);

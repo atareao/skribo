@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { CommentsDashboard } from './CommentsDashboard';
@@ -142,7 +142,7 @@ describe('CommentsDashboard: listado de comentarios', () => {
   });
 
   it('filtra por estado y pide la lista con el parámetro status', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch({
       comments: [
         makeComment({ id: 1, author_name: 'Ana Pérez', status: 'pending' }),
@@ -170,7 +170,7 @@ describe('CommentsDashboard: listado de comentarios', () => {
 
 describe('CommentsDashboard: moderación', () => {
   it('aprueba un comentario, invalida la lista y muestra confirmación', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderDashboard();
 
@@ -189,7 +189,7 @@ describe('CommentsDashboard: moderación', () => {
   });
 
   it('marca un comentario como spam', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderDashboard();
 
@@ -205,7 +205,7 @@ describe('CommentsDashboard: moderación', () => {
   });
 
   it('responde a un comentario con el contenido en Markdown', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderDashboard();
 
@@ -229,7 +229,7 @@ describe('CommentsDashboard: moderación', () => {
   });
 
   it('pide confirmación y elimina el comentario con DELETE', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const { calls } = setupFetch();
     renderDashboard();
 

@@ -1,7 +1,7 @@
 import { screen, act } from '@testing-library/react';
 import App from './App.tsx';
 import { createMemoryAppRouter } from './router.tsx';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from './test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
 import { renderWithProviders } from './test/renderWithProviders.tsx';
@@ -14,7 +14,7 @@ function renderApp() {
   return renderWithProviders(<App router={createMemoryAppRouter(['/admin'])} />);
 }
 
-const user = userEvent.setup();
+const user = setupUser();
 
 describe('App router (sesión y navegación)', () => {
   afterEach(() => {

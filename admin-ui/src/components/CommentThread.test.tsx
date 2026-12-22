@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import CommentThread from './CommentThread';
 import type { Comment } from '../types/content';
 
@@ -46,7 +46,7 @@ describe('CommentThread', () => {
   });
 
   it('emite acciones aprobar, spam y borrar', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onAction = vi.fn();
     render(<CommentThread comments={[makeComment({ id: 5 })]} onAction={onAction} />);
 
@@ -74,7 +74,7 @@ describe('CommentThread', () => {
   });
 
   it('abre el formulario de respuesta, valida vacío y envía el contenido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onAction = vi.fn();
     render(<CommentThread comments={[makeComment({ id: 7, author_name: 'Luis' })]} onAction={onAction} />);
 
@@ -94,7 +94,7 @@ describe('CommentThread', () => {
   });
 
   it('cancelar la respuesta cierra y limpia el formulario', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onAction = vi.fn();
     render(<CommentThread comments={[makeComment({ id: 9, author_name: 'Marta' })]} onAction={onAction} />);
 

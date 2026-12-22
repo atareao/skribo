@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import SeriesTypeSelector from './SeriesTypeSelector';
 
 describe('SeriesTypeSelector', () => {
@@ -13,7 +13,7 @@ describe('SeriesTypeSelector', () => {
   });
 
   it('emite el nuevo tipo al seleccionar otra opción', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<SeriesTypeSelector value="post" onChange={onChange} />);
 
@@ -23,7 +23,7 @@ describe('SeriesTypeSelector', () => {
   });
 
   it('respeta el estado deshabilitado', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<SeriesTypeSelector value="show" onChange={onChange} disabled />);
 

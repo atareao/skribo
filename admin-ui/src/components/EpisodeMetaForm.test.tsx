@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { setupUser } from '../test-utils/user';
 import EpisodeMetaForm from './EpisodeMetaForm';
 import type { EpisodeMetaValue } from './EpisodeMetaForm';
 import type { SeriesType } from '../types/content';
@@ -48,7 +48,7 @@ describe('EpisodeMetaForm', () => {
   });
 
   it('al escribir la URL de audio emite audio actualizado y video null', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness seriesType="podcast" onChange={onChange} />);
 
@@ -60,7 +60,7 @@ describe('EpisodeMetaForm', () => {
   });
 
   it('en show muestra campos de vídeo con plataforma por defecto youtube', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness seriesType="show" onChange={onChange} />);
 
@@ -75,7 +75,7 @@ describe('EpisodeMetaForm', () => {
   });
 
   it('en post muestra campos de software sin audio ni vídeo', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness seriesType="post" onChange={onChange} />);
 
@@ -91,7 +91,7 @@ describe('EpisodeMetaForm', () => {
   });
 
   it('normaliza espacios: el Gist vacío se guarda como null', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness seriesType="post" initial={{ gist_id: 'abc' }} onChange={onChange} />);
 
@@ -119,7 +119,7 @@ describe('EpisodeMetaForm', () => {
   });
 
   it('valida JSON personalizado: avisa si es inválido y emite si es válido', async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const onChange = vi.fn();
     render(<Harness seriesType="post" onChange={onChange} />);
 
