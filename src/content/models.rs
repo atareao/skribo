@@ -7,6 +7,7 @@ use std::fmt;
 /// Estado de publicación.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[allow(dead_code)] // Retenido para compatibilidad de importación (ver re-export en content/mod.rs).
 pub enum PostStatus {
     #[default]
     Draft,
@@ -14,6 +15,7 @@ pub enum PostStatus {
     Archived,
 }
 
+#[allow(dead_code)] // Retenido para compatibilidad de importación (ver re-export en content/mod.rs).
 impl PostStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -45,6 +47,7 @@ impl std::str::FromStr for PostStatus {
 /// Visibilidad.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[allow(dead_code)] // Retenido para compatibilidad de importación (ver re-export en content/mod.rs).
 pub enum Visibility {
     #[default]
     Public,
@@ -52,6 +55,7 @@ pub enum Visibility {
     Password,
 }
 
+#[allow(dead_code)] // Retenido para compatibilidad de importación (ver re-export en content/mod.rs).
 impl Visibility {
     pub fn as_str(&self) -> &'static str {
         match self {
