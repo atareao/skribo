@@ -63,4 +63,10 @@ pub struct Episode {
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
+    pub canonical_url: Option<String>,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub robots_noindex: i32,
+    pub focus_keyword: Option<String>,
+    pub template_name: String,
 }
