@@ -55,15 +55,17 @@ pub struct ListParams {
 
 /// Contexto fixture de ejemplo para preview sin slug.
 fn fixture_context() -> serde_json::Value {
-    let example_post = serde_json::json!({
+    let example_episode = serde_json::json!({
         "title": "Título de ejemplo",
         "slug": "ejemplo",
-        "post_type": "post",
-        "summary": "Resumen de ejemplo",
+        "number": 1,
+        "season": 1,
         "content_html": "<p>Contenido de ejemplo.</p>",
-        "url": "/post/ejemplo/",
+        "url": "/serie/ejemplo/1/",
+        "series_slug": "serie",
         "published_at": "2026-01-01 00:00:00",
         "updated_at": "2026-01-01 00:00:00",
+        "meta": {},
     });
     serde_json::json!({
         "site_name": "Skribo (preview)",
@@ -82,37 +84,17 @@ fn fixture_context() -> serde_json::Value {
         "og_image": null,
         "json_ld": "",
         "robots_noindex": false,
-        "post": example_post,
-        "tutorial": {
-            "title": "Tutorial de ejemplo",
-            "slug": "tutorial-ejemplo",
-            "content_html": "<p>Introducción del tutorial.</p>",
+        "episode": example_episode,
+        "page": {
+            "title": "Página de ejemplo",
+            "slug": "pagina-ejemplo",
+            "content_html": "<p>Contenido de página.</p>",
+            "url": "/pagina-ejemplo/",
         },
-        "chapters": [
-            { "title": "Capítulo 1", "url": "/tutorial/tutorial-ejemplo/capitulo-1/", "slug": "capitulo-1" }
-        ],
-        "podcast": {
-            "audio_url": "https://example.com/audio.mp3",
-            "audio_type": "audio/mpeg",
-            "duration_seconds": 60,
-            "episode_number": 1,
-            "season_number": 1,
-            "episode_type": "full",
-            "explicit": false,
-        },
-        "software": {
-            "version": "1.0.0",
-            "license": "GPL-3.0",
-            "repository_url": "https://example.com/repo",
-            "download_url": "https://example.com/download",
-            "platform": "Linux",
-            "architecture": "x86_64",
-        },
-        "term": { "name": "Categoría de ejemplo", "slug": "categoria-ejemplo", "taxonomy": "category" },
-        "posts": [example_post],
-        "results": [example_post],
+        "episodes": [example_episode],
+        "results": [example_episode],
         "query": "",
-        "page": 1,
+        "page_num": 1,
         "total_pages": 1,
         "has_prev": false,
         "has_next": false,
@@ -121,83 +103,109 @@ fn fixture_context() -> serde_json::Value {
     })
 }
 
-/// Contexto real cuando se pasa `slug`: busca el contenido publicado por slug
-/// (cualquier tipo) y sustituye `post`/`tutorial`/`term` en la fixture.
+/// Contexto real cuando se pasa `slug`: busca episodios o páginas publicadas por slug
+/// y sustituye el contexto del fixture.
 async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serde_json::Value> {
     let mut ctx = fixture_context();
     let Some(slug) = slug else {
         return Ok(ctx);
     };
-    let row = sqlx::query(
-        "SELECT id, slug, post_type, title, summary, content_html, published_at, updated_at \
-         FROM posts WHERE slug = ? AND status = 'published' AND visibility = 'public' \
-         ORDER BY post_type LIMIT 1",
+    
+    use sqlx::Row;
+    
+    // Try episodios primero
+    let ep_row = sqlx::query(
+        "SELECT e.id, s.slug AS series_slug, e.slug, e.title, e.number, e.season, e.content_html, \
+               e.published_at, e.updated_at, e.meta \
+         FROM episodes e \
+         JOIN series s ON e.series_id = s.id \
+         WHERE e.slug = ? AND e.status = 'published' \
+         ORDER BY e.published_at DESC LIMIT 1",
     )
     .bind(slug)
     .fetch_optional(&state.db.read_pool)
     .await?;
-    let Some(row) = row else {
-        return Err(AppError::NotFound(format!(
-            "contenido no encontrado: {slug}"
-        )));
-    };
-    use sqlx::Row;
-    let post_id: String = row.try_get("id").unwrap_or_default();
-    let title: String = row.try_get("title").unwrap_or_default();
-    let post_type: String = row.try_get("post_type").unwrap_or_default();
-    let url = match post_type.as_str() {
-        "page" => format!("/page/{slug}/"),
-        "note" => format!("/note/{slug}/"),
-        "podcast" => format!("/podcast/{slug}/"),
-        "software" => format!("/software/{slug}/"),
-        "tutorial" => format!("/tutorial/{slug}/"),
-        "chapter" => format!("/tutorial/{slug}/"),
-        _ => format!("/post/{slug}/"),
-    };
-    let real = serde_json::json!({
-        "title": title,
-        "slug": row.try_get::<String, _>("slug").unwrap_or_default(),
-        "post_type": post_type,
-        "summary": row.try_get::<Option<String>, _>("summary").ok().flatten(),
-        "content_html": row.try_get::<String, _>("content_html").unwrap_or_default(),
-        "published_at": row.try_get::<Option<String>, _>("published_at").ok().flatten(),
-        "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
-        "url": url,
-    });
-    if let Some(obj) = ctx.as_object_mut() {
-        obj.insert("post".to_string(), real.clone());
-        if real["post_type"] == "tutorial" {
-            obj.insert("tutorial".to_string(), real.clone());
+    
+    if let Some(row) = ep_row {
+        let title: String = row.try_get("title").unwrap_or_default();
+        let slug_ep: String = row.try_get("slug").unwrap_or_default();
+        let number: i64 = row.try_get::<i64, _>("number").unwrap_or(1);
+        let season: i64 = row.try_get::<i64, _>("season").unwrap_or(1);
+        let series_slug: String = row.try_get("series_slug").unwrap_or_default();
+        let content_html: String = row.try_get("content_html").unwrap_or_default();
+        let meta_json: String = row.try_get("meta").unwrap_or("{}");
+        
+        let real = serde_json::json!({
+            "title": title,
+            "slug": slug_ep,
+            "number": number,
+            "season": season,
+            "content_html": content_html,
+            "published_at": row.try_get::<Option<String>, _>("published_at").ok().flatten(),
+            "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
+            "url": crate::public::urls::episode_public_url(&series_slug, &slug_ep, number as u32),
+            "series_slug": series_slug,
+            "meta": serde_json::from_str::<serde_json::Value>(meta_json).unwrap_or(serde_json::json!({})),
+        });
+        
+        if let Some(obj) = ctx.as_object_mut() {
+            obj.insert("episode".to_string(), real.clone());
+            obj.insert("page_title".to_string(), real["title"].clone());
+            obj.insert("full_title".to_string(), real["title"].clone());
+            obj.insert(
+                "canonical".to_string(),
+                serde_json::json!(format!(
+                    "http://localhost{}",
+                    real["url"].as_str().unwrap_or("")
+                )),
+            );
         }
-        if real["post_type"] == "podcast" {
-            if let Ok(Some(meta)) =
-                crate::content::get_podcast_meta(&state.db.read_pool, &post_id).await
-            {
-                if let Ok(v) = serde_json::to_value(&meta) {
-                    obj.insert("podcast".to_string(), v);
-                }
-            }
-        }
-        if real["post_type"] == "software" {
-            if let Ok(Some(meta)) =
-                crate::content::get_software_meta(&state.db.read_pool, &post_id).await
-            {
-                if let Ok(v) = serde_json::to_value(&meta) {
-                    obj.insert("software".to_string(), v);
-                }
-            }
-        }
-        obj.insert("page_title".to_string(), real["title"].clone());
-        obj.insert("full_title".to_string(), real["title"].clone());
-        obj.insert(
-            "canonical".to_string(),
-            serde_json::json!(format!(
-                "http://localhost{}",
-                real["url"].as_str().unwrap_or("")
-            )),
-        );
+        return Ok(ctx);
     }
-    Ok(ctx)
+    
+    // Try páginas
+    let page_row = sqlx::query(
+        "SELECT p.id, p.slug, p.title, p.content_html, p.published_at, p.updated_at \
+         FROM pages p \
+         WHERE p.slug = ? AND p.status = 'published' \
+         LIMIT 1",
+    )
+    .bind(slug)
+    .fetch_optional(&state.db.read_pool)
+    .await?;
+    
+    if let Some(row) = page_row {
+        let title: String = row.try_get("title").unwrap_or_default();
+        let slug_page: String = row.try_get("slug").unwrap_or_default();
+        let content_html: String = row.try_get("content_html").unwrap_or_default();
+        
+        let real = serde_json::json!({
+            "title": title,
+            "slug": slug_page,
+            "content_html": content_html,
+            "published_at": row.try_get::<Option<String>, _>("published_at").ok().flatten(),
+            "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
+            "url": format!("/{slug_page}/"),
+        });
+        
+        if let Some(obj) = ctx.as_object_mut() {
+            obj.insert("page".to_string(), real.clone());
+            obj.insert("page_title".to_string(), real["title"].clone());
+            obj.insert("full_title".to_string(), real["title"].clone());
+            obj.insert(
+                "canonical".to_string(),
+                serde_json::json!(format!(
+                    "http://localhost{}",
+                    real["url"].as_str().unwrap_or("")
+                )),
+            );
+        }
+        return Ok(ctx);
+    }
+    
+    Err(AppError::NotFound(format!(
+        "contenido no encontrado: {slug}"
+    )))
 }
 
 pub async fn list_templates(

@@ -17,16 +17,13 @@ use std::net::SocketAddr;
 
 use crate::config::settings::RuntimeConfig;
 use crate::content::comment_repo::{self, NewComment};
-use crate::content::models::Post;
 use crate::events::comment::Event;
 use crate::markdown::render_markdown;
 use crate::models::comment::CommentStatus;
 use crate::models::EpisodeStatus;
 use crate::web::AppState;
 
-use super::db;
 use super::seo;
-
 use super::templates::{render_template, PublicAssets};
 use tracing::warn;
 
@@ -54,21 +51,10 @@ pub struct CommentForm {
 pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     router
         .route("/", get(home))
-        .route("/post/{slug}/", get(post_detail))
-        .route("/page/{slug}/", get(page_detail)) // legacy: preserved
-        .route("/note/{slug}/", get(note_detail))
-        .route("/tutorial/{slug}/", get(tutorial_index))
-        .route("/tutorial/{slug}/{chapter}/", get(chapter_detail))
-        .route("/podcast/{slug}/", get(podcast_detail))
-        .route("/software/{slug}/", get(software_detail))
-        .route("/category/{slug}/", get(category_detail))
-        .route("/tag/{slug}/", get(tag_detail))
-        .route("/series/{slug}/", get(series_detail))
         .route("/search/", get(search_page))
         .route("/static/{*path}", get(serve_static))
         .route("/media/{*path}", get(serve_media))
-        // ── New generic routes (registered LAST, lowest priority)
-        // Must be AFTER all specific routes so they don't shadow them.
+        // Model B routes (lowest priority):
         // Single segment: series or page resolver (series → page → redirects → 404).
         .route("/{slug}/", get(series_or_page_detail))
         // Two segments: episode detail resolver (number-first, then slug).

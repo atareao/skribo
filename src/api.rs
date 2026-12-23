@@ -24,7 +24,6 @@ pub mod comments;
 pub mod episodes;
 pub mod media;
 pub mod pages;
-pub mod posts;
 pub mod redirects;
 pub mod series;
 pub mod templates;
@@ -1658,17 +1657,7 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/settings/test/opengist", post(test_opengist))
         .route("/settings/test/umami", post(test_umami))
         .route("/settings/test/mail", post(test_mail))
-        .route("/search", get(crate::api::posts::search_posts))
-        .route(
-            "/posts",
-            get(crate::api::posts::list_posts).post(crate::api::posts::create_post),
-        )
-        .route(
-            "/posts/{id}",
-            get(crate::api::posts::get_post)
-                .put(crate::api::posts::update_post)
-                .delete(crate::api::posts::delete_post),
-        )
+        .route("/search", get(crate::api::episodes::search_episodes))
         .route(
             "/redirects",
             get(crate::api::redirects::list_redirects).post(crate::api::redirects::create_redirect),

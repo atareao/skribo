@@ -409,3 +409,117 @@ pub async fn delete_episode(
     episode_repo::delete(&state.db.write_pool, &id.to_string()).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SearchEpisodesParams {
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub series_id: Option<i64>,
+}
+
+/// GET /api/admin/search — Búsqueda de episodios vía `episodes_fts` (FTS5).
+///
+/// Filtros opcionales: `q` (texto), `limit`, `offset`, `series_id`.
+/// Respone: `{ items: [...], total, limit, offset }`.
+pub async fn search_episodes(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchEpisodesParams>,
+) -> AppResult<impl IntoResponse> {
+    let limit = params.limit.unwrap_or(50).clamp(1, 200);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let q = params.q.unwrap_or("").trim();
+
+    let (items, total): (Vec<serde_json::Value>, i64) = if q.is_empty() {
+        // Sin query, devolver todos episodios (paginado) ordenado por fecha desc.
+        let rows = sqlx::query(
+            "SELECT e.id, e.series_id, e.title, e.slug, e.number, e.season, \
+                   e.excerpt, e.content_html, e.status, e.published_at, e.updated_at, \
+                   e.scheduled_at, e.created_at, e.meta \
+             FROM episodes e \
+             ORDER BY COALESCE(e.published_at, e.created_at) DESC \
+             LIMIT ? OFFSET ?",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db.read_pool)
+        .await?;
+
+        let total_row = sqlx::query("SELECT COUNT(*) FROM episodes")
+            .fetch_one(&state.db.read_pool)
+            .await?;
+        let total = total_row.try_get::<i64, _>("COUNT(*)").unwrap_or(0);
+
+        (rows.iter().map(|r| {
+            let meta_json = r.try_get::<String, _>("meta").unwrap_or("{}");
+            serde_json::json!({
+                "id": r.try_get::<i64, _>("id").unwrap_or(0),
+                "series_id": r.try_get::<i64, _>("series_id").unwrap_or(0),
+                "title": r.try_get::<String, _>("title").unwrap_or(""),
+                "slug": r.try_get::<String, _>("slug").unwrap_or(""),
+                "number": r.try_get::<i64, _>("number").unwrap_or(0),
+                "season": r.try_get::<i64, _>("season").unwrap_or(0),
+                "excerpt": r.try_get::<String, _>("excerpt").unwrap_or(""),
+                "content_html": r.try_get::<String, _>("content_html").unwrap_or(""),
+                "status": r.try_get::<String, _>("status").unwrap_or("draft"),
+                "published_at": r.try_get::<Option<String>, _>("published_at").unwrap_or(None),
+                "updated_at": r.try_get::<String, _>("updated_at").unwrap_or(""),
+                "scheduled_at": r.try_get::<Option<String>, _>("scheduled_at").unwrap_or(None),
+                "created_at": r.try_get::<String, _>("created_at").unwrap_or(""),
+                "meta": serde_json::from_str::<serde_json::Value>(meta_json).unwrap_or(serde_json::json!({})),
+            })
+        }).collect(), total)
+    } else {
+        // Con query, usa FTS5 ranking via episodes_fts.
+        let query = r#"
+            SELECT e.id, e.series_id, e.title, e.slug, e.number, e.season, \
+                   e.excerpt, e.content_html, e.status, e.published_at, e.updated_at, \
+                   e.scheduled_at, e.created_at, e.meta, \
+                   bm25(episodes_fts) AS rank
+            FROM episodes_fts f
+            JOIN episodes e ON e.id = f.episode_id
+            WHERE episodes_fts MATCH ?
+            ORDER BY rank
+            LIMIT ? OFFSET ?
+        "#;
+
+        let rows = sqlx::query(query)
+            .bind(q)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&state.db.read_pool)
+            .await?;
+
+        // Para el total, cuenta matches sin paginado.
+        let count_query = "SELECT COUNT(*) FROM episodes_fts WHERE episodes_fts MATCH ?";
+        let count_row = sqlx::query(count_query).bind(q).fetch_one(&state.db.read_pool).await?;
+        let total = count_row.try_get::<i64, _>("COUNT(*)").unwrap_or(0);
+
+        (rows.iter().map(|r| {
+            let meta_json = r.try_get::<String, _>("meta").unwrap_or("{}");
+            serde_json::json!({
+                "id": r.try_get::<i64, _>("id").unwrap_or(0),
+                "series_id": r.try_get::<i64, _>("series_id").unwrap_or(0),
+                "title": r.try_get::<String, _>("title").unwrap_or(""),
+                "slug": r.try_get::<String, _>("slug").unwrap_or(""),
+                "number": r.try_get::<i64, _>("number").unwrap_or(0),
+                "season": r.try_get::<i64, _>("season").unwrap_or(0),
+                "excerpt": r.try_get::<String, _>("excerpt").unwrap_or(""),
+                "content_html": r.try_get::<String, _>("content_html").unwrap_or(""),
+                "status": r.try_get::<String, _>("status").unwrap_or("draft"),
+                "published_at": r.try_get::<Option<String>, _>("published_at").unwrap_or(None),
+                "updated_at": r.try_get::<String, _>("updated_at").unwrap_or(""),
+                "scheduled_at": r.try_get::<Option<String>, _>("scheduled_at").unwrap_or(None),
+                "created_at": r.try_get::<String, _>("created_at").unwrap_or(""),
+                "meta": serde_json::from_str::<serde_json::Value>(meta_json).unwrap_or(serde_json::json!({})),
+            })
+        }).collect(), total)
+    };
+
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })))
+}

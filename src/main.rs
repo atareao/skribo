@@ -198,9 +198,9 @@ async fn run_other(command: Commands, config: AppConfig) -> Result<()> {
         Commands::Reindex => {
             let db = Database::new(&config.database_path).await?;
             db.migrate().await?;
-            let count = content::db::reindex_all_posts(&db.write_pool).await?;
-            tracing::info!("Reindex completado: {} posts recompilados", count);
-            println!("Reindex completado: {} posts recompilados", count);
+            let count = content::reindex::reindex_all(&db.write_pool).await?;
+            tracing::info!("Reindex completado: {} items recompilados", count);
+            println!("Reindex completado: {} items recompilados", count);
         }
         Commands::Backup { output } => {
             tracing::info!("Backup no implementado aún: {}", output);
