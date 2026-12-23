@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS pages (
     seo_description TEXT,
     seo_json_ld TEXT,
     status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'archived')),
-    template TEXT NOT NULL DEFAULT 'page.html.j2',
+    template TEXT NOT NULL DEFAULT 'page.html',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -74,7 +74,7 @@ INSERT OR IGNORE INTO pages (slug, title, content_md, content_html, seo_title, s
 SELECT p.slug, p.title, p.content_md, p.content_html,
        p.meta_title, p.meta_description, NULL,
        CASE WHEN p.status IN ('draft','published','archived') THEN p.status ELSE 'published' END,
-       COALESCE(NULLIF(p.template_name, ''), 'page.html.j2'),
+       COALESCE(NULLIF(p.template_name, ''), 'page.html'),
        p.created_at, p.updated_at
 FROM posts p
 WHERE p.post_type = 'page';
