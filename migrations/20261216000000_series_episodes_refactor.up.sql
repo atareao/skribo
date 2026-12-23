@@ -371,7 +371,14 @@ CREATE TRIGGER IF NOT EXISTS episodes_fts_update AFTER UPDATE ON episodes BEGIN
     VALUES (new.id, new.series_id, new.id, new.number, new.season, new.title, new.content_html, new.meta);
 END;
 
--- ── 8. Backup legacy tables for DOWN, then drop originals ───────────────
+-- ── 8. episode_terms: relación episodios <-> términos ─────────────────
+CREATE TABLE IF NOT EXISTS episode_terms (
+    episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+    term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    PRIMARY KEY (episode_id, term_id)
+);
+
+-- ── 9. Backup legacy tables for DOWN, then drop originals ───────────────
 DROP TABLE IF EXISTS _legacy_podcast_episodes;
 CREATE TABLE IF NOT EXISTS _legacy_podcast_episodes AS SELECT * FROM podcast_episodes;
 DROP TABLE IF EXISTS _legacy_redirects;
