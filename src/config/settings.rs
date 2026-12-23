@@ -90,6 +90,8 @@ pub struct GeneralSettings {
     pub timezone: String,
     pub posts_per_page: u32,
     pub log_level: String,
+    pub static_dir: String,
+    pub media_dir: String,
 }
 
 impl Default for GeneralSettings {
@@ -103,6 +105,8 @@ impl Default for GeneralSettings {
             timezone: "UTC".to_string(),
             posts_per_page: 10,
             log_level: "info".to_string(),
+            static_dir: "static".to_string(),
+            media_dir: "media".to_string(),
         }
     }
 }

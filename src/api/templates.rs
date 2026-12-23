@@ -110,9 +110,9 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
     let Some(slug) = slug else {
         return Ok(ctx);
     };
-    
+
     use sqlx::Row;
-    
+
     // Try episodios primero
     let ep_row = sqlx::query(
         "SELECT e.id, s.slug AS series_slug, e.slug, e.title, e.number, e.season, e.content_html, \
@@ -125,7 +125,7 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
     .bind(slug)
     .fetch_optional(&state.db.read_pool)
     .await?;
-    
+
     if let Some(row) = ep_row {
         let title: String = row.try_get("title").unwrap_or_default();
         let slug_ep: String = row.try_get("slug").unwrap_or_default();
@@ -133,8 +133,8 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
         let season: i64 = row.try_get::<i64, _>("season").unwrap_or(1);
         let series_slug: String = row.try_get("series_slug").unwrap_or_default();
         let content_html: String = row.try_get("content_html").unwrap_or_default();
-        let meta_json: String = row.try_get("meta").unwrap_or("{}");
-        
+        let meta_json: String = row.try_get("meta").unwrap_or_else(|_| "{}".to_string());
+
         let real = serde_json::json!({
             "title": title,
             "slug": slug_ep,
@@ -143,11 +143,11 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
             "content_html": content_html,
             "published_at": row.try_get::<Option<String>, _>("published_at").ok().flatten(),
             "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
-            "url": crate::public::urls::episode_public_url(&series_slug, &slug_ep, number as u32),
+            "url": crate::public::urls::episode_public_url(&series_slug, &slug_ep, number as i32),
             "series_slug": series_slug,
-            "meta": serde_json::from_str::<serde_json::Value>(meta_json).unwrap_or(serde_json::json!({})),
+            "meta": serde_json::from_str::<serde_json::Value>(&meta_json).unwrap_or(serde_json::json!({})),
         });
-        
+
         if let Some(obj) = ctx.as_object_mut() {
             obj.insert("episode".to_string(), real.clone());
             obj.insert("page_title".to_string(), real["title"].clone());
@@ -162,10 +162,10 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
         }
         return Ok(ctx);
     }
-    
+
     // Try páginas
     let page_row = sqlx::query(
-        "SELECT p.id, p.slug, p.title, p.content_html, p.published_at, p.updated_at \
+        "SELECT p.id, p.slug, p.title, p.content_html, p.created_at, p.updated_at \
          FROM pages p \
          WHERE p.slug = ? AND p.status = 'published' \
          LIMIT 1",
@@ -173,21 +173,21 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
     .bind(slug)
     .fetch_optional(&state.db.read_pool)
     .await?;
-    
+
     if let Some(row) = page_row {
         let title: String = row.try_get("title").unwrap_or_default();
         let slug_page: String = row.try_get("slug").unwrap_or_default();
         let content_html: String = row.try_get("content_html").unwrap_or_default();
-        
+
         let real = serde_json::json!({
             "title": title,
             "slug": slug_page,
             "content_html": content_html,
-            "published_at": row.try_get::<Option<String>, _>("published_at").ok().flatten(),
+            "published_at": row.try_get::<Option<String>, _>("created_at").ok().flatten(),
             "updated_at": row.try_get::<Option<String>, _>("updated_at").ok().flatten(),
             "url": format!("/{slug_page}/"),
         });
-        
+
         if let Some(obj) = ctx.as_object_mut() {
             obj.insert("page".to_string(), real.clone());
             obj.insert("page_title".to_string(), real["title"].clone());
@@ -202,7 +202,7 @@ async fn preview_context(state: &AppState, slug: Option<&str>) -> AppResult<serd
         }
         return Ok(ctx);
     }
-    
+
     Err(AppError::NotFound(format!(
         "contenido no encontrado: {slug}"
     )))

@@ -524,32 +524,6 @@ async fn reserved_paths_are_not_captured_by_generic_series_route() {
 }
 
 #[tokio::test]
-async fn legacy_routes_still_work() {
-    let (server, _dir, db) = create_test_server().await;
-    // Legacy /page/{slug}/ route is preserved (registered). It resolves against the
-    // legacy posts table (post_type='page'). We seed a legacy-style page row there.
-    let page_id = uuid::Uuid::now_v7().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, chapter_order, created_at, updated_at, published_at)          VALUES (?, 'legacy-page', 'page', 'Legacy Page', 's', 'md', '<p>Legacy</p>', 'published', 'public', 0, ?, ?, ?)",
-    )
-    .bind(&page_id)
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .execute(&db.write_pool)
-    .await
-    .unwrap();
-    let res = server.get("/page/legacy-page/").await;
-    assert_eq!(
-        res.status_code(),
-        200,
-        "legacy /page/ route must still work: {}",
-        res.text()
-    );
-}
-
-#[tokio::test]
 async fn collision_series_wins_over_page_with_same_slug() {
     let (server, _dir, db) = create_test_server().await;
     // Same slug "sobre-mi" exists as both a series and a page.

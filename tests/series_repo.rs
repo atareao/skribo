@@ -81,7 +81,7 @@ async fn series_repo_list_by_type() {
     // Create a podcast series
     let series_podcast = NewSeries {
         slug: "my-podcast".to_string(),
-        r#type: skribo::content::models::SeriesType::Podcast,
+        r#type: SeriesType::Podcast,
         title: "My Podcast".to_string(),
         ..Default::default()
     };
@@ -93,7 +93,7 @@ async fn series_repo_list_by_type() {
     assert_eq!(posts[0].title, "My Blog");
 
     // List by type = Podcast
-    let podcasts = list_by_type_series(&pool, skribo::content::models::SeriesType::Podcast)
+    let podcasts = list_by_type_series(&pool, SeriesType::Podcast)
         .await
         .unwrap();
     assert_eq!(podcasts.len(), 1);

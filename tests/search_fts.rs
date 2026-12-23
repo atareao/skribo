@@ -80,6 +80,7 @@ fn new_episode(
         scheduled_at: None,
         meta: skribo::models::EpisodeMeta::default(),
         sort_order: 0,
+        template_name: "episode.html".to_string(),
     }
 }
 
