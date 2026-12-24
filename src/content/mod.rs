@@ -1,25 +1,17 @@
-//! Dominio de contenidos: tipos, validación y CRUD de posts.
+//! Dominio de contenidos: series, episodios, páginas y comentarios (Model B).
 
 pub mod comment_repo;
-pub mod db;
 pub mod episode_repo;
 pub mod models;
 pub mod page_repo;
 pub mod redirect_repo;
+pub mod reindex;
 pub mod repos;
 pub mod series_repo;
 pub mod templates;
 
 #[allow(unused_imports)]
-pub use db::{
-    create_post, delete_post, get_admin_post, get_podcast_meta, get_post_by_id, get_software_meta,
-    get_term_slugs, list_posts, search_posts, update_post, ListPostsQuery,
-};
-#[allow(unused_imports)]
-pub use models::{
-    AdminPostResponse, NewPost, PodcastMeta, Post, PostStatus, PostType, SearchHit,
-    SearchPostsQuery, SoftwareMeta, Visibility,
-};
+pub use models::{PostStatus, Visibility};
 #[allow(unused_imports)]
 pub use templates::{
     create_custom_template, current_overrides, delete_custom_template, exists_custom_template,

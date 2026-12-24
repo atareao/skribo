@@ -200,7 +200,7 @@ pub async fn create_router_with_sender(
         }
     });
 
-    /// Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
+    // Transporte MCP Streamable HTTP (solo con la feature `mcp`): se monta
     // como router adicional sobre el mismo listener; sin la feature no
     // existe ruta MCP alguna y `/mcp` responde 404 vía el fallback público.
     #[cfg(feature = "mcp")]
@@ -575,6 +575,32 @@ mod tests {
         format!("skribo_session={value}")
     }
 
+    async fn create_test_series(state: &Arc<AppState>) -> i64 {
+        use crate::content::series_repo;
+        use crate::models::SeriesType;
+
+        let new_series = series_repo::NewSeries {
+            slug: "test-series".to_string(),
+            r#type: SeriesType::Show,
+            title: "Test Series".to_string(),
+            description: Some("A test series".to_string()),
+            description_html: None,
+            cover_image: None,
+            seo_title: None,
+            seo_description: None,
+            seo_json_ld: None,
+            intro_content_md: None,
+            intro_content_html: None,
+            allow_comments_on_intro: false,
+            default_season: 1,
+            status: crate::models::series::SeriesStatus::Published,
+        };
+        let series = series_repo::create(&state.db.write_pool, &new_series)
+            .await
+            .unwrap();
+        series.id
+    }
+
     // --- MCP Streamable HTTP (feature `mcp`) -------------------------------
     // Patrón probado en apimail/tests/mcp_http.rs: initialize abre sesión
     // (Mcp-Session-Id), notifications/initialized y tools/list van con ella.
@@ -597,7 +623,7 @@ mod tests {
         enabled: bool,
         transport: &str,
         token: &str,
-    ) -> (Router, tempfile::TempDir) {
+    ) -> (Router, tempfile::TempDir, Arc<AppState>) {
         let (state, dir) = test_state().await;
         state
             .settings
@@ -622,7 +648,7 @@ mod tests {
         )
         .await
         .unwrap();
-        (router, dir)
+        (router, dir, state)
     }
 
     #[cfg(feature = "mcp")]
@@ -734,7 +760,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_roundtrip_initialize_and_tools_list() {
-        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(true, "http", MCP_TOKEN).await;
         let authorization = format!("Bearer {MCP_TOKEN}");
 
         // 1. initialize: abre sesión y responde SSE con serverInfo skribo.
@@ -800,12 +826,12 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "create_post",
-                "delete_post",
-                "get_post",
-                "list_posts",
-                "search_posts",
-                "update_post",
+                "create_episode",
+                "delete_episode",
+                "get_episode",
+                "list_episodes",
+                "search_episodes",
+                "update_episode",
             ]
         );
     }
@@ -813,7 +839,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_missing_or_wrong_token_is_401() {
-        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(true, "http", MCP_TOKEN).await;
         for authorization in [
             None,
             Some("Bearer not-the-token"),
@@ -832,7 +858,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_empty_configured_token_is_401() {
-        let (router, _dir) = mcp_test_router(true, "http", "").await;
+        let (router, _dir, _state) = mcp_test_router(true, "http", "").await;
         let response = post_mcp(
             &router,
             Some("Bearer anything"),
@@ -846,7 +872,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_disabled_is_404() {
-        let (router, _dir) = mcp_test_router(false, "http", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(false, "http", MCP_TOKEN).await;
         let response = post_mcp(
             &router,
             Some(&format!("Bearer {MCP_TOKEN}")),
@@ -917,7 +943,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_tool_call_not_found_and_validation_are_is_error() {
-        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(true, "http", MCP_TOKEN).await;
         let authorization = format!("Bearer {MCP_TOKEN}");
         let session = mcp_open_session(&router, &authorization).await;
 
@@ -926,7 +952,7 @@ mod tests {
             &authorization,
             &session,
             10,
-            "get_post",
+            "get_episode",
             serde_json::json!({ "id": "no-existe" }),
         )
         .await;
@@ -941,41 +967,41 @@ mod tests {
             "expected not_found code, got: {text}"
         );
 
-        let invalid = mcp_tools_call(
+        let empty_query = mcp_tools_call(
             &router,
             &authorization,
             &session,
             11,
-            "search_posts",
+            "search_episodes",
             serde_json::json!({ "q": "   " }),
         )
         .await;
-        let result = mcp_result_of(&invalid, 11);
-        assert_eq!(
+        let result = mcp_result_of(&empty_query, 11);
+        // Model B behavior: empty/whitespace query returns all episodes (not error)
+        assert_ne!(
             result["isError"], true,
-            "expected isError for validation: {invalid}"
+            "search_episodes with empty query should succeed: {empty_query}"
         );
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
-        assert!(
-            text.starts_with("validation:"),
-            "expected validation code, got: {text}"
-        );
+        assert!(text.starts_with("{"), "expected JSON response, got: {text}");
     }
 
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_tool_call_success_returns_content() {
-        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let (router, _dir, state) = mcp_test_router(true, "http", MCP_TOKEN).await;
         let authorization = format!("Bearer {MCP_TOKEN}");
         let session = mcp_open_session(&router, &authorization).await;
+
+        let series_id = create_test_series(&state).await;
 
         let listed = mcp_tools_call(
             &router,
             &authorization,
             &session,
             20,
-            "list_posts",
-            serde_json::json!({ "limit": 10, "offset": 0 }),
+            "list_episodes",
+            serde_json::json!({ "series_id": series_id, "limit": 10, "offset": 0 }),
         )
         .await;
         let result = mcp_result_of(&listed, 20);
@@ -995,7 +1021,7 @@ mod tests {
     #[ignore = "premisa legacy: siembra la API admin de posts y asume caché RAM del sitemap, retirada en Fase 3.2 (generación bajo demanda); cobertura equivalente del modelo nuevo en tests/sitemap_feeds_test.rs"]
     #[tokio::test]
     async fn mcp_http_create_and_delete_post_invalidates_sitemap() {
-        let (router, _dir) = mcp_test_router(true, "http", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(true, "http", MCP_TOKEN).await;
         let authorization = format!("Bearer {MCP_TOKEN}");
         let session = mcp_open_session(&router, &authorization).await;
 
@@ -1004,7 +1030,7 @@ mod tests {
             &authorization,
             &session,
             30,
-            "create_post",
+            "create_episode",
             serde_json::json!({
                 "slug": "mcp-sitemap-post",
                 "post_type": "post",
@@ -1076,7 +1102,7 @@ mod tests {
             &authorization,
             &session,
             31,
-            "delete_post",
+            "delete_episode",
             serde_json::json!({ "id": id }),
         )
         .await;
@@ -1111,7 +1137,7 @@ mod tests {
     #[cfg(feature = "mcp")]
     #[tokio::test]
     async fn mcp_http_stdio_transport_is_404() {
-        let (router, _dir) = mcp_test_router(true, "stdio", MCP_TOKEN).await;
+        let (router, _dir, _state) = mcp_test_router(true, "stdio", MCP_TOKEN).await;
         let response = post_mcp(
             &router,
             Some(&format!("Bearer {MCP_TOKEN}")),

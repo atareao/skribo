@@ -66,7 +66,7 @@ pub struct NewPagePayload {
 }
 
 fn default_template() -> String {
-    "page.html.j2".to_string()
+    "page.html".to_string()
 }
 
 /// Crea una página.

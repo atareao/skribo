@@ -91,19 +91,6 @@ async fn upload_png(server: &TestServer) -> Value {
     resp.json()
 }
 
-fn sample_post_with_featured(slug: &str, featured_id: &str, published: bool) -> Value {
-    json!({
-        "slug": slug,
-        "post_type": "post",
-        "title": "Post con destacada",
-        "summary": "Resumen",
-        "content_md": "# Hola\n\nTexto.",
-        "status": if published { "published" } else { "draft" },
-        "visibility": "public",
-        "featured_media_id": featured_id,
-    })
-}
-
 #[tokio::test]
 async fn list_media_echoes_effective_pagination_and_urls() {
     let (server, _dir) = create_test_server_with(true).await;
@@ -198,18 +185,6 @@ async fn delete_media_removes_files_row_and_nulls_featured() {
         .collect();
     assert!(!variant_paths.is_empty());
 
-    // Post que la referencia como destacada.
-    let created = server
-        .post("/api/admin/posts")
-        .json(&sample_post_with_featured(
-            "con-destacada",
-            &media_id,
-            false,
-        ))
-        .await;
-    assert_eq!(created.status_code(), 201, "body: {}", created.text());
-    let post_id = created.json::<Value>()["id"].as_str().unwrap().to_string();
-
     let del = server.delete(&format!("/api/admin/media/{media_id}")).await;
     assert!(
         del.status_code() == 204 || del.status_code() == 200,
@@ -228,118 +203,4 @@ async fn delete_media_removes_files_row_and_nulls_featured() {
     // Fila fuera.
     let got = server.get(&format!("/api/admin/media/{media_id}")).await;
     got.assert_status(axum::http::StatusCode::NOT_FOUND);
-    // La destacada del post queda NULL (FK ON DELETE SET NULL).
-    let post = server.get(&format!("/api/admin/posts/{post_id}")).await;
-    post.assert_status_ok();
-    let post_body: Value = post.json();
-    assert!(
-        post_body.get("featured_media_id").is_none() || post_body["featured_media_id"].is_null(),
-        "featured_media_id debe ser null/ausente: {post_body}"
-    );
-    assert!(post_body.get("featured_image_url").is_none());
-}
-
-#[tokio::test]
-async fn featured_valid_persists_and_resolves_url() {
-    let (server, _dir) = create_test_server_with(true).await;
-    let uploaded = upload_png(&server).await;
-    let media_id = uploaded["id"].as_str().unwrap().to_string();
-    let media_url = uploaded["url"].as_str().unwrap().to_string();
-
-    let created = server
-        .post("/api/admin/posts")
-        .json(&sample_post_with_featured(
-            "destacada-valida",
-            &media_id,
-            false,
-        ))
-        .await;
-    assert_eq!(created.status_code(), 201, "body: {}", created.text());
-    let post_id = created.json::<Value>()["id"].as_str().unwrap().to_string();
-
-    let got = server.get(&format!("/api/admin/posts/{post_id}")).await;
-    got.assert_status_ok();
-    let body: Value = got.json();
-    assert_eq!(body["featured_media_id"], media_id);
-    assert_eq!(body["featured_image_url"], media_url);
-}
-
-#[tokio::test]
-async fn featured_nonexistent_rejected_on_create_and_update() {
-    let (server, _dir) = create_test_server_with(true).await;
-
-    let created = server
-        .post("/api/admin/posts")
-        .json(&sample_post_with_featured(
-            "destacada-falsa",
-            "no-existe",
-            false,
-        ))
-        .await;
-    assert!(
-        created.status_code() == 400 || created.status_code() == 404,
-        "status {} body {}",
-        created.status_code(),
-        created.text()
-    );
-
-    // Y en update sobre un post válido.
-    let ok = server
-        .post("/api/admin/posts")
-        .json(&json!({
-            "slug": "sin-destacada",
-            "post_type": "post",
-            "title": "Sin destacada",
-            "content_md": "texto",
-            "status": "draft",
-            "visibility": "public",
-        }))
-        .await;
-    assert_eq!(ok.status_code(), 201, "body: {}", ok.text());
-    let post_id = ok.json::<Value>()["id"].as_str().unwrap().to_string();
-    let updated = server
-        .put(&format!("/api/admin/posts/{post_id}"))
-        .json(&sample_post_with_featured(
-            "sin-destacada",
-            "no-existe",
-            false,
-        ))
-        .await;
-    assert!(
-        updated.status_code() == 400 || updated.status_code() == 404,
-        "status {} body {}",
-        updated.status_code(),
-        updated.text()
-    );
-}
-
-#[tokio::test]
-async fn featured_appears_as_og_image_and_jsonld_public() {
-    let (server, _dir) = create_test_server_with(true).await;
-    let uploaded = upload_png(&server).await;
-    let media_id = uploaded["id"].as_str().unwrap().to_string();
-    let media_url = uploaded["url"].as_str().unwrap().to_string();
-
-    let created = server
-        .post("/api/admin/posts")
-        .json(&sample_post_with_featured(
-            "destacada-publica",
-            &media_id,
-            true,
-        ))
-        .await;
-    assert_eq!(created.status_code(), 201, "body: {}", created.text());
-
-    let page = server.get("/post/destacada-publica/").await;
-    page.assert_status_ok();
-    let html = page.text();
-    assert!(html.contains("og:image"), "debe incluir og:image:\n{html}");
-    assert!(
-        html.contains(&media_url),
-        "og:image debe apuntar a la destacada {media_url}:\n{html}"
-    );
-    assert!(
-        html.contains("\"image\""),
-        "el JSON-LD debe incluir image:\n{html}"
-    );
 }

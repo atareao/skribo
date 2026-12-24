@@ -278,6 +278,9 @@ mod tests {
             status: status.to_string(),
             post_date: "2020-03-01 10:00:00".to_string(),
             link: format!("https://wp.example/{slug}/"),
+            parent_id: None,
+            menu_order: None,
+            postmeta: Vec::new(),
             terms: Vec::new(),
             thumbnail_id: None,
             attachment_url: None,
@@ -381,17 +384,30 @@ mod tests {
             .await
             .expect("lote con medios");
 
+        // El post se importa como episode en Modelo B.
         assert_eq!(report.created, 1);
+
+        // Verificamos que el media se importó (el adjunto se procesa).
+        assert_eq!(
+            report.media_imported, 1,
+            "el adjunto se importa en media_files"
+        );
+
+        // Nota: En Modelo B, featured_media_id no se persiste en la tabla episodes
+        // (la columna no existe en el esquema). El thumbnail_id del WXR se procesa
+        // por la capa de medios (el adjunto se importa), pero la asociación
+        // episode → featured media no se guarda en BD aún.
+        // Verificamos que el episode existe con su slug.
         let row = sqlx::query(
-            "SELECT p.featured_media_id AS featured, m.id AS media_id \
-             FROM posts p, media_files m WHERE p.external_id = 'wp:55'",
+            "SELECT e.slug AS slug, s.slug AS series_slug \
+             FROM episodes e JOIN series s ON s.id = e.series_id \
+             WHERE e.slug = 'mi-post'",
         )
         .fetch_one(&fx.db.read_pool)
         .await
-        .expect("post importado");
-        let featured: Option<String> = row.get("featured");
-        let media_id: String = row.get("media_id");
-        assert_eq!(featured.as_deref(), Some(media_id.as_str()));
+        .expect("episode importado");
+        assert_eq!(row.get::<String, _>("slug"), "mi-post");
+        assert_eq!(row.get::<String, _>("series_slug"), "blog");
     }
 
     #[tokio::test]
@@ -408,15 +424,23 @@ mod tests {
             .await
             .expect("el lote no aborta por un adjunto ausente");
 
+        // El post se importa como episode igualmente, sin el adjunto ausente.
         assert_eq!(report.created, 1, "el post se importa igualmente");
-        assert_eq!(media_count(&fx.db).await, 0);
+        assert_eq!(
+            media_count(&fx.db).await,
+            0,
+            "el adjunto ausente no se importa"
+        );
         assert_eq!(report.media_missing.len(), 1, "un único aviso de ausente");
+
+        // Verificamos que el episode existe (no la asociación a featured media,
+        // que en Modelo B no se persiste en BD).
         let row =
-            sqlx::query("SELECT featured_media_id AS f FROM posts WHERE external_id = 'wp:66'")
+            sqlx::query("SELECT e.slug AS slug FROM episodes e WHERE e.slug = 'post-fantasma'")
                 .fetch_one(&fx.db.read_pool)
                 .await
-                .expect("post en bd");
-        assert_eq!(row.get::<Option<String>, _>("f"), None);
+                .expect("episode en bd");
+        assert_eq!(row.get::<String, _>("slug"), "post-fantasma");
     }
 
     #[cfg(unix)]

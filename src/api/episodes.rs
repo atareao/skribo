@@ -5,6 +5,7 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use sqlx::Row;
 use std::sync::Arc;
 
 use crate::api::series::is_reserved_slug;
@@ -62,6 +63,8 @@ pub struct NewEpisodePayload {
     pub scheduled_at: Option<String>,
     pub series_id: Option<i64>,
     pub meta: Option<serde_json::Value>,
+    #[serde(default)]
+    pub template: Option<String>,
 }
 
 fn slugify(title: &str) -> String {
@@ -160,6 +163,21 @@ pub async fn create_episode(
     let rendered = crate::markdown::render_markdown(&payload.content_md);
     let content_html = payload.content_html.unwrap_or(rendered.html);
 
+    let template_name = payload
+        .template
+        .clone()
+        .unwrap_or_else(|| "episode.html".to_string());
+    // Validar que el template_name es una plantilla seleccionable (embebido
+    // de detalle o ad-hoc existente en BD). `episode.html` es el default embebido,
+    // siempre válido. Rechaza 400 si no.
+    if template_name != "episode.html" && !template_name.trim().is_empty() {
+        let selectable = state.templates.is_selectable(&template_name).await?;
+        if !selectable {
+            return Err(AppError::Validation(format!(
+                "template inválido o no seleccionable: {template_name}"
+            )));
+        }
+    }
     let input = NewEpisode {
         series_id,
         number,
@@ -177,6 +195,7 @@ pub async fn create_episode(
         scheduled_at: None,
         meta,
         sort_order: 0,
+        template_name,
     };
 
     let created = episode_repo::create(&state.db.write_pool, &input).await?;
@@ -375,6 +394,21 @@ pub async fn update_episode(
         };
 
     // --- Construir NewEpisode con los valores finales ---
+    let template_name = payload
+        .template
+        .clone()
+        .unwrap_or_else(|| existing.template_name.clone());
+    // Validar que el template_name es una plantilla seleccionable (embebido
+    // de detalle o ad-hoc existente en BD). `episode.html` es el default embebido,
+    // siempre válido. Rechaza 400 si no.
+    if template_name != "episode.html" && !template_name.trim().is_empty() {
+        let selectable = state.templates.is_selectable(&template_name).await?;
+        if !selectable {
+            return Err(AppError::Validation(format!(
+                "template inválido o no seleccionable: {template_name}"
+            )));
+        }
+    }
     let input = NewEpisode {
         series_id: destination_series_id,
         number: payload.number.unwrap_or(existing.number),
@@ -395,6 +429,7 @@ pub async fn update_episode(
         scheduled_at: effective_scheduled_at,
         meta,
         sort_order: existing.sort_order,
+        template_name,
     };
 
     let updated = episode_repo::update(&state.db.write_pool, &id.to_string(), &input).await?;
@@ -408,4 +443,124 @@ pub async fn delete_episode(
 ) -> AppResult<impl IntoResponse> {
     episode_repo::delete(&state.db.write_pool, &id.to_string()).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchEpisodesParams {
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    /// Filtro documentado; aceptado por compatibilidad de API (aún no aplicado en la consulta).
+    #[allow(dead_code)]
+    pub series_id: Option<i64>,
+}
+
+/// GET /api/admin/search — Búsqueda de episodios vía `episodes_fts` (FTS5).
+///
+/// Filtros opcionales: `q` (texto), `limit`, `offset`, `series_id`.
+/// Respone: `{ items: [...], total, limit, offset }`.
+pub async fn search_episodes(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchEpisodesParams>,
+) -> AppResult<impl IntoResponse> {
+    let limit = params.limit.unwrap_or(50).clamp(1, 200);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let q_str = params.q.unwrap_or_default();
+    let q = q_str.trim();
+
+    let (items, total): (Vec<serde_json::Value>, i64) = if q.is_empty() {
+        // Sin query, devolver todos episodios (paginado) ordenado por fecha desc.
+        let rows = sqlx::query(
+            "SELECT e.id, e.series_id, e.title, e.slug, e.number, e.season, \
+                   e.excerpt, e.content_html, e.status, e.published_at, e.updated_at, \
+                   e.scheduled_at, e.created_at, e.meta \
+             FROM episodes e \
+             ORDER BY COALESCE(e.published_at, e.created_at) DESC \
+             LIMIT ? OFFSET ?",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db.read_pool)
+        .await?;
+
+        let total_row = sqlx::query("SELECT COUNT(*) FROM episodes")
+            .fetch_one(&state.db.read_pool)
+            .await?;
+        let total: i64 = total_row.try_get(0).unwrap_or(0);
+
+        (rows.iter().map(|r| {
+            let meta_json = r.try_get::<String, _>("meta").unwrap_or_else(|_| "{}".to_string());
+            serde_json::json!({
+                "id": r.try_get::<i64, _>("id").unwrap_or(0),
+                "series_id": r.try_get::<i64, _>("series_id").unwrap_or(0),
+                "title": r.try_get::<String, _>("title").unwrap_or_else(|_| "".to_string()),
+                "slug": r.try_get::<String, _>("slug").unwrap_or_else(|_| "".to_string()),
+                "number": r.try_get::<i64, _>("number").unwrap_or(0),
+                "season": r.try_get::<i64, _>("season").unwrap_or(0),
+                "excerpt": r.try_get::<String, _>("excerpt").unwrap_or_else(|_| "".to_string()),
+                "content_html": r.try_get::<String, _>("content_html").unwrap_or_else(|_| "".to_string()),
+                "status": r.try_get::<String, _>("status").unwrap_or_else(|_| "draft".to_string()),
+                "published_at": r.try_get::<Option<String>, _>("published_at").unwrap_or(None),
+                "updated_at": r.try_get::<String, _>("updated_at").unwrap_or_else(|_| "".to_string()),
+                "scheduled_at": r.try_get::<Option<String>, _>("scheduled_at").unwrap_or(None),
+                "created_at": r.try_get::<String, _>("created_at").unwrap_or_else(|_| "".to_string()),
+                "meta": serde_json::from_str::<serde_json::Value>(&meta_json).unwrap_or(serde_json::json!({})),
+            })
+        }).collect(), total)
+    } else {
+        // Con query, usa FTS5 ranking via episodes_fts.
+        let query = r#"
+            SELECT e.id, e.series_id, e.title, e.slug, e.number, e.season, \
+                   e.excerpt, e.content_html, e.status, e.published_at, e.updated_at, \
+                   e.scheduled_at, e.created_at, e.meta, \
+                   bm25(episodes_fts) AS rank
+            FROM episodes_fts f
+            JOIN episodes e ON e.id = f.episode_id
+            WHERE episodes_fts MATCH ?
+            ORDER BY rank
+            LIMIT ? OFFSET ?
+        "#;
+
+        let rows = sqlx::query(query)
+            .bind(q)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&state.db.read_pool)
+            .await?;
+
+        // Para el total, cuenta matches sin paginado.
+        let count_query = "SELECT COUNT(*) FROM episodes_fts WHERE episodes_fts MATCH ?";
+        let count_row = sqlx::query(count_query)
+            .bind(q)
+            .fetch_one(&state.db.read_pool)
+            .await?;
+        let total = count_row.try_get::<i64, _>("COUNT(*)").unwrap_or(0);
+
+        (rows.iter().map(|r| {
+            let meta_json = r.try_get::<String, _>("meta").unwrap_or_else(|_| "{}".to_string());
+            serde_json::json!({
+                "id": r.try_get::<i64, _>("id").unwrap_or(0),
+                "series_id": r.try_get::<i64, _>("series_id").unwrap_or(0),
+                "title": r.try_get::<String, _>("title").unwrap_or_else(|_| "".to_string()),
+                "slug": r.try_get::<String, _>("slug").unwrap_or_else(|_| "".to_string()),
+                "number": r.try_get::<i64, _>("number").unwrap_or(0),
+                "season": r.try_get::<i64, _>("season").unwrap_or(0),
+                "excerpt": r.try_get::<String, _>("excerpt").unwrap_or_else(|_| "".to_string()),
+                "content_html": r.try_get::<String, _>("content_html").unwrap_or_else(|_| "".to_string()),
+                "status": r.try_get::<String, _>("status").unwrap_or_else(|_| "draft".to_string()),
+                "published_at": r.try_get::<Option<String>, _>("published_at").unwrap_or(None),
+                "updated_at": r.try_get::<String, _>("updated_at").unwrap_or_else(|_| "".to_string()),
+                "scheduled_at": r.try_get::<Option<String>, _>("scheduled_at").unwrap_or(None),
+                "created_at": r.try_get::<String, _>("created_at").unwrap_or_else(|_| "".to_string()),
+                "meta": serde_json::from_str::<serde_json::Value>(&meta_json).unwrap_or(serde_json::json!({})),
+            })
+        }).collect(), total)
+    };
+
+    Ok(Json(serde_json::json!({
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })))
 }

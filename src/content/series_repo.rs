@@ -282,6 +282,11 @@ fn map_series_row(row: &sqlx::sqlite::SqliteRow) -> Series {
         status: series_status,
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
+        canonical_url: row.try_get("canonical_url").ok().flatten(),
+        og_title: row.try_get("og_title").ok().flatten(),
+        og_description: row.try_get("og_description").ok().flatten(),
+        robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
+        focus_keyword: row.try_get("focus_keyword").ok().flatten(),
     }
 }
 

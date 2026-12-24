@@ -28,6 +28,8 @@ use crate::web::AppState;
 use super::seo::canonical_for;
 
 /// No-op: la caché RAM del sitemap se retiró; se genera bajo demanda.
+/// Se mantiene como API pública por compatibilidad de call-sites (p. ej. MCP).
+#[allow(dead_code)]
 pub async fn invalidate(_state: &AppState) {}
 
 fn xml_escape(s: &str) -> String {

@@ -1,39 +1,49 @@
-//! Persistencia idempotente de posts importados desde WordPress.
+//! Persistencia idempotente de ítems WXR al Modelo B (series/episodes/pages).
 //!
-//! Reglas (grupo 5 del migrador):
-//! - Upsert por `external_id` (`wp:<post_id>`): si ya existe, se omite.
-//! - Colisión de `(post_type, slug)` con otro `external_id`: no se sobrescribe;
-//!   se omite y se registra el motivo.
+//! Reglas:
+//! - Idempotencia por `(series_id, slug)` para episodios y por `slug` para
+//!   páginas: si ya existe, se omite (`AlreadyImported`).
 //! - Escritura transaccional por lotes en el `write_pool`.
-//! - Grupos 7-8: términos (`category`/`post_tag`) reutilizados por slug y
-//!   redirecciones 301 desde el permalink WP a la ruta canónica de skribo.
-//!   Ambas se crean dentro de la misma transacción que el post; una fila
-//!   `redirects` preexistente nunca se sobrescribe.
+//! - Términos (`category`/`post_tag`) reutilizados por slug y redirecciones
+//!   301 desde el permalink WP a la ruta canónica de skribo. Ambas se crean
+//!   dentro de la misma transacción que el ítem; una fila `redirects`
+//!   preexistente nunca se sobrescribe.
 
 use std::collections::HashMap;
 
 use sqlx::{Row, SqlitePool};
 
-use crate::content::db::normalize_and_validate_slug;
-use crate::content::models::{PostStatus, PostType};
 use crate::error::{AppError, AppResult};
+use crate::models::page::PageStatus;
+use crate::models::series::{SeriesStatus, SeriesType};
+use crate::models::EpisodeStatus;
 
 use super::content::ConvertedContent;
-use super::wxr::{map_post_type, map_status, mapped_status_to_post_status};
 use super::{WxrItem, WxrTerm};
 
-/// Resultado de persistir un único ítem.
+/// Resultado de persistir un único ítem WXR al Modelo B.
 #[derive(Debug, Clone)]
 pub enum PersistOutcome {
-    /// Fila creada.
-    Created(Box<crate::content::Post>),
-    /// Ya existía un post con el mismo `external_id` (idempotente).
-    AlreadyImported {
+    /// Fila creada en `series`/`episodes`/`pages`/`media_files`.
+    Created {
+        kind: PersistedKind,
+        id: i64,
         external_id: String,
-        post_id: String,
     },
+    /// Ya existía la fila destino para este `external_id` (idempotente).
+    AlreadyImported { external_id: String, id: i64 },
     /// Omitido sin modificar la BD (colisión de slug, estado no importable, etc.).
     Skipped { external_id: String, reason: String },
+}
+
+/// Kind de fila persistida para un ítem WXR tras mapear al Modelo B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistedKind {
+    SeriesEpisode,
+    /// Serie (contenedor) creada por un ítem `tutorial`; sin episodio propio.
+    Series,
+    Page,
+    Media,
 }
 
 /// Resumen de un lote importado.
@@ -46,15 +56,13 @@ pub struct BatchReport {
     pub media_imported: usize,
     /// Medios omitidos por deduplicación (`sha256` ya presente) o rechazo.
     pub media_skipped: usize,
-    /// Avisos de adjuntos ausentes en disco o no resueltos. Su longitud es
-    /// el contador de ausentes; el post asociado se importa igualmente.
+    /// Avisos de adjuntos ausentes en disco o no resueltos.
     pub media_missing: Vec<super::media::MissingMedia>,
     /// Términos nuevos creados en `terms` (los reutilizados por slug no cuentan).
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
-    /// Errores por ítem (conversión de contenido, slug inválido, ...). Un
-    /// error de ítem nunca aborta el resto del lote.
+    /// Errores por ítem (conversión de contenido, slug inválido, ...).
     pub errors: Vec<ItemError>,
 }
 
@@ -82,7 +90,7 @@ fn external_id_for(item: &WxrItem) -> String {
     format!("wp:{}", item.post_id.trim())
 }
 
-/// Contadores laterales de un post creado (términos y redirección).
+/// Contadores laterales de un ítem creado (términos y redirección).
 #[derive(Debug, Clone, Copy, Default)]
 struct SideEffects {
     terms_created: usize,
@@ -90,7 +98,6 @@ struct SideEffects {
 }
 
 /// Mapea una taxonomía WP a la de skribo (`category`→`category`, `post_tag`→`tag`).
-/// Cualquier otra taxonomía devuelve `None` y el término se ignora.
 fn map_taxonomy(wp_taxonomy: &str) -> Option<&'static str> {
     match wp_taxonomy.trim().to_ascii_lowercase().as_str() {
         "category" => Some("category"),
@@ -99,20 +106,27 @@ fn map_taxonomy(wp_taxonomy: &str) -> Option<&'static str> {
     }
 }
 
-/// Resuelve el slug skribo de un término: el `nicename` del WXR o, si falta,
-/// el nombre normalizado. Devuelve `None` si no es un slug válido (el término
-/// se omite sin abortar la importación del post).
+/// Resuelve el slug skribo de un término.
 fn skribo_term_slug(term: &WxrTerm) -> Option<String> {
     let candidate = if term.slug.trim().is_empty() {
         term.name.trim()
     } else {
         term.slug.trim()
     };
-    normalize_and_validate_slug(candidate).ok()
+    let slug = candidate.to_lowercase();
+    if slug.is_empty() {
+        return None;
+    }
+    // Validación simple: solo minúsculas, dígitos y guiones.
+    for ch in slug.chars() {
+        if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() && ch != '-' {
+            return None;
+        }
+    }
+    Some(slug)
 }
 
-/// Ruta de un permalink WordPress: path sin host/query/fragmento, normalizada
-/// con barra final cuando aplica (invariante público de skribo).
+/// Ruta de un permalink WordPress: path sin host/query/fragmento.
 fn permalink_path(link: &str) -> Option<String> {
     let trimmed = link.trim();
     if trimmed.is_empty() {
@@ -133,7 +147,7 @@ fn permalink_path(link: &str) -> Option<String> {
     }
 }
 
-/// Añade barra final salvo raíz o último segmento con extensión (fichero).
+/// Añade barra final salvo raíz o último segmento con extensión.
 fn ensure_trailing_slash(path: &str) -> String {
     if path == "/" || path.ends_with('/') {
         return path.to_string();
@@ -146,9 +160,7 @@ fn ensure_trailing_slash(path: &str) -> String {
     }
 }
 
-/// Busca un término por slug (único global en `terms`); lo crea si falta y
-/// devuelve `(id, creado)`. Si ya existe se reutiliza tal cual, aunque su
-/// taxonomía difiera de la importada.
+/// Busca un término por slug; lo crea si falta y devuelve `(id, creado)`.
 async fn ensure_term(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     taxonomy: &str,
@@ -181,7 +193,6 @@ async fn ensure_term(
     if result.rows_affected() == 1 {
         Ok((id, true))
     } else {
-        // Carrera improbable dentro de la tx: releer por slug.
         let row = sqlx::query("SELECT id FROM terms WHERE slug = ?")
             .bind(slug)
             .fetch_optional(&mut **tx)
@@ -196,11 +207,10 @@ async fn ensure_term(
     }
 }
 
-/// Importa los términos de un ítem y crea las relaciones `post_terms`.
-/// Devuelve cuántos términos nuevos se crearon.
+/// Importa los términos de un ítem y crea las relaciones `episode_terms`.
 async fn import_terms(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    post_id: &str,
+    episode_id: i64,
     terms: &[WxrTerm],
 ) -> AppResult<usize> {
     let mut created = 0usize;
@@ -220,8 +230,8 @@ async fn import_terms(
         if was_created {
             created += 1;
         }
-        sqlx::query("INSERT OR IGNORE INTO post_terms (post_id, term_id) VALUES (?, ?)")
-            .bind(post_id)
+        sqlx::query("INSERT OR IGNORE INTO episode_terms (episode_id, term_id) VALUES (?, ?)")
+            .bind(episode_id)
             .bind(&term_id)
             .execute(&mut **tx)
             .await
@@ -230,19 +240,16 @@ async fn import_terms(
     Ok(created)
 }
 
-/// Inserta la redirección 301 permalink WP → ruta canónica de skribo cuando
-/// difieren. Devuelve `true` solo si se insertó una fila nueva (una fila
-/// preexistente para el mismo `from_path` se conserva intacta).
+/// Inserta la redirección 301 permalink WP → ruta canónica de skribo.
 async fn import_redirect(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &WxrItem,
-    post: &crate::content::Post,
+    canonical_path: &str,
 ) -> AppResult<bool> {
     let Some(from_path) = permalink_path(&item.link) else {
         return Ok(false);
     };
-    // Ruta pública canónica: reutiliza el builder de URLs del front público.
-    let to_path = crate::public::handlers::post_url(post, None);
+    let to_path = canonical_path.to_string();
     if from_path == to_path {
         return Ok(false);
     }
@@ -263,150 +270,75 @@ async fn import_redirect(
     Ok(result.rows_affected() == 1)
 }
 
+/// Normaliza y valida un slug.
 fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().to_lowercase();
     if trimmed.is_empty() {
         return Err(AppError::Validation(format!(
             "slug vacío para {external_id}"
         )));
     }
-    normalize_and_validate_slug(trimmed)
-}
-
-fn normalize_post_date(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
+    // Validación: solo minúsculas ASCII, dígitos y guiones.
+    for ch in trimmed.chars() {
+        if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() && ch != '-' {
+            return Err(AppError::Validation(format!(
+                "slug inválido para {external_id}: {trimmed}"
+            )));
+        }
     }
+    Ok(trimmed)
 }
 
-fn row_to_post(row: &sqlx::sqlite::SqliteRow) -> crate::content::Post {
-    crate::content::Post {
-        id: row.try_get("id").unwrap_or_default(),
-        slug: row.try_get("slug").unwrap_or_default(),
-        post_type: row.try_get("post_type").unwrap_or_default(),
-        title: row.try_get("title").unwrap_or_default(),
-        summary: row.try_get("summary").ok().flatten(),
-        content_md: row.try_get("content_md").unwrap_or_default(),
-        content_html: row.try_get("content_html").unwrap_or_default(),
-        status: row.try_get("status").unwrap_or_default(),
-        visibility: row.try_get("visibility").unwrap_or_default(),
-        password_hash: row.try_get("password_hash").ok().flatten(),
-        published_at: row.try_get("published_at").ok().flatten(),
-        created_at: row.try_get("created_at").unwrap_or_default(),
-        updated_at: row.try_get("updated_at").unwrap_or_default(),
-        tutorial_id: row.try_get("tutorial_id").ok().flatten(),
-        featured_media_id: row.try_get("featured_media_id").ok().flatten(),
-        external_id: row.try_get("external_id").ok().flatten(),
-        chapter_order: row.try_get("chapter_order").unwrap_or(0),
-
-        // SEO fields
-        meta_title: row.try_get("meta_title").ok().flatten(),
-        meta_description: row.try_get("meta_description").ok().flatten(),
-        canonical_url: row.try_get("canonical_url").ok().flatten(),
-        og_title: row.try_get("og_title").ok().flatten(),
-        og_description: row.try_get("og_description").ok().flatten(),
-        og_image_id: row.try_get("og_image_id").ok().flatten(),
-        robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
-        focus_keyword: row.try_get("focus_keyword").ok().flatten(),
-        template_name: row.try_get("template_name").ok().flatten(),
-    }
-}
-
-const POST_COLUMNS: &str = "id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, meta_title, meta_description, canonical_url, og_title, og_description, og_image_id, robots_noindex, focus_keyword, template_name";
-
-async fn find_by_external_id(
+/// Obtains o crea una serie por slug+type. Devuelve el `series_id`.
+async fn ensure_series(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    external_id: &str,
-) -> AppResult<Option<String>> {
-    let row = sqlx::query("SELECT id FROM posts WHERE external_id = ?")
-        .bind(external_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(AppError::Database)?;
-    Ok(row.map(|r| r.try_get::<String, _>("id").unwrap_or_default()))
-}
-
-async fn find_by_type_and_slug(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    post_type: &str,
     slug: &str,
-) -> AppResult<Option<(String, Option<String>)>> {
-    let row = sqlx::query("SELECT id, external_id FROM posts WHERE post_type = ? AND slug = ?")
-        .bind(post_type)
+    series_type: SeriesType,
+    title: &str,
+) -> AppResult<i64> {
+    let row = sqlx::query("SELECT id FROM series WHERE slug = ?")
         .bind(slug)
         .fetch_optional(&mut **tx)
         .await
         .map_err(AppError::Database)?;
-    Ok(row.map(|r| {
-        (
-            r.try_get::<String, _>("id").unwrap_or_default(),
-            r.try_get::<Option<String>, _>("external_id").ok().flatten(),
-        )
-    }))
-}
-
-/// Datos derivados para insertar un post importado (evita listas largas).
-struct InsertPostData<'a> {
-    post_type: PostType,
-    status: PostStatus,
-    slug: &'a str,
-    external_id: &'a str,
-    featured_media_id: Option<&'a str>,
-}
-
-async fn insert_post(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    item: &WxrItem,
-    converted: &ConvertedContent,
-    data: InsertPostData<'_>,
-) -> AppResult<crate::content::Post> {
-    let id = uuid::Uuid::now_v7().to_string();
+    if let Some(r) = row {
+        return Ok(r.try_get::<i64, _>("id").unwrap_or(0));
+    }
     let now = now_utc();
-    let published_at = if data.status == PostStatus::Published {
-        normalize_post_date(&item.post_date).or_else(|| Some(now.clone()))
-    } else {
-        None
-    };
-
-    // `template_name` se incluye explícitamente como NULL: el import WXR no
-    // transporta plantilla de detalle (comportamiento idéntico al anterior).
-    sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, password_hash, published_at, created_at, updated_at, tutorial_id, featured_media_id, chapter_order, external_id, template_name) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'public', NULL, ?, ?, ?, NULL, ?, 0, ?, NULL)",
+    let result = sqlx::query(
+        "INSERT INTO series (slug, type, title, status, default_season, sort_order, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(&id)
-    .bind(data.slug)
-    .bind(data.post_type.as_str())
-    .bind(&item.title)
-    .bind(None::<String>)
-    .bind(&converted.content_md)
-    .bind(&converted.content_html)
-    .bind(data.status.as_str())
-    .bind(&published_at)
+    .bind(slug)
+    .bind(series_type.to_string().as_str())
+    .bind(title)
+    .bind(SeriesStatus::Published.to_string().as_str())
+    .bind(1) // default_season
+    .bind(0) // sort_order
     .bind(&now)
     .bind(&now)
-    .bind(data.featured_media_id)
-    .bind(data.external_id)
     .execute(&mut **tx)
     .await
     .map_err(AppError::Database)?;
-
-    let sql = format!("SELECT {POST_COLUMNS} FROM posts WHERE id = ?");
-    let row = sqlx::query(&sql)
-        .bind(&id)
+    if result.rows_affected() == 1 {
+        // Devolvemos el id de la serie que acabamos de crear.
+        let row = sqlx::query("SELECT id FROM series WHERE slug = ?")
+            .bind(slug)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(AppError::Database)?;
+        return Ok(row.try_get::<i64, _>("id").unwrap_or(0));
+    }
+    // Carrera improbable: la serie ya existe (otro hilo la creó).
+    let row = sqlx::query("SELECT id FROM series WHERE slug = ?")
+        .bind(slug)
         .fetch_one(&mut **tx)
         .await
         .map_err(AppError::Database)?;
-    Ok(row_to_post(&row))
+    Ok(row.try_get::<i64, _>("id").unwrap_or(0))
 }
 
 /// Persiste un ítem WXR dentro de una transacción abierta.
-///
-/// No hace commit ni rollback: el llamador controla la transacción (esto
-/// permite componer lotes atómicos).
 pub async fn persist_post_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &WxrItem,
@@ -424,22 +356,41 @@ pub async fn persist_post_tx_with_featured(
     custom_map: &HashMap<String, String>,
     featured_media_id: Option<String>,
 ) -> AppResult<PersistOutcome> {
-    let (outcome, _side) =
-        persist_post_tx_impl(tx, item, converted, custom_map, featured_media_id).await?;
+    let parent_series: HashMap<String, String> = HashMap::new();
+    let (outcome, _side) = persist_post_tx_impl(
+        tx,
+        item,
+        converted,
+        custom_map,
+        featured_media_id,
+        &parent_series,
+    )
+    .await?;
     Ok(outcome)
 }
 
 /// Variante pública usada por el orquestador: devuelve `(outcome,
 /// terms_created, redirect_created)`.
+///
+/// `parent_series` mapea `wp:post_id` (del padre) al slug de serie del padre,
+/// para resolver los `chapter` a la serie de su tutorial.
 pub async fn persist_post_tx_impl_public(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     item: &WxrItem,
     converted: &ConvertedContent,
     custom_map: &HashMap<String, String>,
     featured_media_id: Option<String>,
+    parent_series: &HashMap<String, String>,
 ) -> AppResult<(PersistOutcome, usize, bool)> {
-    let (outcome, side) =
-        persist_post_tx_impl(tx, item, converted, custom_map, featured_media_id).await?;
+    let (outcome, side) = persist_post_tx_impl(
+        tx,
+        item,
+        converted,
+        custom_map,
+        featured_media_id,
+        parent_series,
+    )
+    .await?;
     Ok((outcome, side.terms_created, side.redirect_created))
 }
 
@@ -448,77 +399,321 @@ async fn persist_post_tx_impl(
     item: &WxrItem,
     converted: &ConvertedContent,
     custom_map: &HashMap<String, String>,
-    featured_media_id: Option<String>,
+    _featured_media_id: Option<String>,
+    parent_series: &HashMap<String, String>,
 ) -> AppResult<(PersistOutcome, SideEffects)> {
-    let external_id = external_id_for(item);
+    let ext_id = external_id_for(item);
+    let target = super::map_wxr_item_for_model_b(item, custom_map);
 
-    let mapped = map_status(&item.status);
-    let Some(status) = mapped_status_to_post_status(mapped) else {
-        return Ok((
+    match target {
+        super::ImportTarget::Skip { ref reason } => Ok((
             PersistOutcome::Skipped {
-                external_id,
-                reason: format!("estado de WordPress omitido: {}", item.status),
+                external_id: ext_id.clone(),
+                reason: reason.clone(),
             },
             SideEffects::default(),
-        ));
-    };
+        )),
 
-    let post_type = map_post_type(&item.post_type, custom_map);
-    let slug = normalize_imported_slug(&item.slug, &external_id)?;
+        super::ImportTarget::Media => {
+            // Los medios se gestionan por la capa de media (import.rs), no aquí.
+            // Si se llega aquí, lo registramos como skip.
+            Ok((
+                PersistOutcome::Skipped {
+                    external_id: ext_id.clone(),
+                    reason: "media se gestiona por la capa de medios".to_string(),
+                },
+                SideEffects::default(),
+            ))
+        }
 
-    if let Some(existing_id) = find_by_external_id(tx, &external_id).await? {
-        return Ok((
-            PersistOutcome::AlreadyImported {
-                external_id,
-                post_id: existing_id,
-            },
-            SideEffects::default(),
-        ));
+        super::ImportTarget::Page => {
+            let slug = normalize_imported_slug(&item.slug, &ext_id)?;
+            let status = match item.status.trim().to_lowercase().as_str() {
+                "publish" => PageStatus::Published,
+                _ => PageStatus::Draft,
+            };
+
+            // Idempotencia: si ya existe la página por slug, la omitimos.
+            let existing = sqlx::query("SELECT id FROM pages WHERE slug = ?")
+                .bind(&slug)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(AppError::Database)?;
+            if let Some(row) = existing {
+                return Ok((
+                    PersistOutcome::AlreadyImported {
+                        external_id: ext_id.clone(),
+                        id: row.try_get::<i64, _>("id").unwrap_or(0),
+                    },
+                    SideEffects::default(),
+                ));
+            }
+
+            let now = now_utc();
+            let result = sqlx::query(
+                "INSERT INTO pages (slug, title, content_md, content_html, \
+                 status, template, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&slug)
+            .bind(&item.title)
+            .bind(&converted.content_md)
+            .bind(&converted.content_html)
+            .bind(if status == PageStatus::Published {
+                "published"
+            } else {
+                "draft"
+            })
+            .bind("page.html.j2")
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut **tx)
+            .await
+            .map_err(AppError::Database)?;
+
+            if result.rows_affected() != 1 {
+                return Err(AppError::Internal("no se pudo crear la página".to_string()));
+            }
+
+            let page_id = sqlx::query("SELECT id FROM pages WHERE slug = ?")
+                .bind(&slug)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(AppError::Database)?
+                .try_get::<i64, _>("id")
+                .unwrap_or(0);
+
+            // Redirect: permalink WP → /{slug}/
+            let redirect_created = import_redirect(tx, item, &format!("/{slug}/")).await?;
+
+            Ok((
+                PersistOutcome::Created {
+                    kind: PersistedKind::Page,
+                    id: page_id,
+                    external_id: ext_id,
+                },
+                SideEffects {
+                    terms_created: 0,
+                    redirect_created,
+                },
+            ))
+        }
+
+        super::ImportTarget::Episode {
+            series_slug,
+            series_type,
+            series_title,
+        } => {
+            // Un `tutorial` define su serie (contenedor, type `show`) pero NO
+            // se inserta como episodio: los episodios de esa serie son sus
+            // `chapter` hijos.
+            let effective_post_type = custom_map
+                .get(&item.post_type)
+                .map(|v| v.trim().to_lowercase())
+                .unwrap_or_else(|| item.post_type.trim().to_lowercase());
+            if effective_post_type == "tutorial" && !series_slug.is_empty() {
+                let series_title = series_title.unwrap_or_else(|| series_slug.clone());
+                let series_id = ensure_series(tx, &series_slug, series_type, &series_title).await?;
+                return Ok((
+                    PersistOutcome::Created {
+                        kind: PersistedKind::Series,
+                        id: series_id,
+                        external_id: ext_id,
+                    },
+                    SideEffects::default(),
+                ));
+            }
+
+            let slug = normalize_imported_slug(&item.slug, &ext_id)?;
+
+            // Resolvemos el slug de la serie. Para un `chapter` el mapeo deja
+            // `series_slug` vacío: la serie es la del tutorial padre, que se
+            // identifica por `parent_id` (wp:post_id) en el mapa del lote.
+            let effective_series_slug = if series_slug.is_empty() {
+                item.parent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .and_then(|parent| parent_series.get(parent).cloned())
+                    // Fallback sin padre resoluble: serie propia del ítem.
+                    .unwrap_or_else(|| slug.clone())
+            } else {
+                series_slug.clone()
+            };
+
+            let effective_title = series_title.unwrap_or_else(|| {
+                if effective_series_slug.is_empty() {
+                    item.title.clone()
+                } else {
+                    effective_series_slug.clone()
+                }
+            });
+
+            // Ensure la serie existe.
+            let series_id =
+                ensure_series(tx, &effective_series_slug, series_type, &effective_title).await?;
+
+            // Idempotencia: si ya existe el episodio (series_id, slug), omitimos.
+            let existing = sqlx::query("SELECT id FROM episodes WHERE series_id = ? AND slug = ?")
+                .bind(series_id)
+                .bind(&slug)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(AppError::Database)?;
+            if let Some(row) = existing {
+                return Ok((
+                    PersistOutcome::AlreadyImported {
+                        external_id: ext_id.clone(),
+                        id: row.try_get::<i64, _>("id").unwrap_or(0),
+                    },
+                    SideEffects::default(),
+                ));
+            }
+
+            // Determinamos el status del episodio.
+            let episode_status = match super::map_wxr_status_to_model_b(&item.status) {
+                Ok(s) => s,
+                Err(_) => {
+                    return Ok((
+                        PersistOutcome::Skipped {
+                            external_id: ext_id.clone(),
+                            reason: "estado no se importa".to_string(),
+                        },
+                        SideEffects::default(),
+                    ));
+                }
+            };
+
+            // Determinamos number y season.
+            let (number, season) = if item.post_type.trim().to_lowercase() == "podcast" {
+                // Podcast: number y season vienen de los metas.
+                let num = item
+                    .meta("number")
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0);
+                let seas = item
+                    .meta("season")
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .map(|v| v as i16)
+                    .unwrap_or(1);
+                (num, seas)
+            } else if item
+                .menu_order
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            {
+                // Capítulos: number = menu_order.
+                let num = item
+                    .menu_order
+                    .as_ref()
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0);
+                (num, 1_i16)
+            } else {
+                // Por defecto: next_number de la serie.
+                let num = sqlx::query_scalar::<_, i32>(
+                    "SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?",
+                )
+                .bind(series_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(AppError::Database)?;
+                (num, 1_i16)
+            };
+
+            // Construimos el EpisodeMeta.
+            let meta = if item.post_type.trim().to_lowercase() == "podcast" {
+                super::wxr::map_podcast_episode_meta(item)
+            } else {
+                super::wxr::map_show_episode_meta(item)
+            };
+
+            let meta_json = serde_json::to_string(&meta).unwrap_or_else(|_| {
+                r#"{"audio":null,"video":null,"software":null,"gist_id":null,"toc":[],"custom":{}}"#
+                    .to_string()
+            });
+
+            let now = now_utc();
+            let published_at = if episode_status == EpisodeStatus::Published {
+                Some(&item.post_date)
+            } else {
+                None
+            };
+
+            let sort_order = if item
+                .menu_order
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+            {
+                item.menu_order
+                    .as_ref()
+                    .and_then(|s| s.trim().parse::<i32>().ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+
+            let result = sqlx::query(
+                "INSERT INTO episodes (series_id, number, season, slug, title, \
+                 content_md, content_html, status, published_at, meta, sort_order, \
+                 created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(series_id)
+            .bind(number)
+            .bind(season)
+            .bind(&slug)
+            .bind(&item.title)
+            .bind(&converted.content_md)
+            .bind(&converted.content_html)
+            .bind(episode_status.to_string().as_str())
+            .bind(published_at.map(|s| s.to_string()))
+            .bind(&meta_json)
+            .bind(sort_order)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut **tx)
+            .await
+            .map_err(AppError::Database)?;
+
+            if result.rows_affected() != 1 {
+                return Err(AppError::Internal(
+                    "no se pudo crear el episodio".to_string(),
+                ));
+            }
+
+            let episode_id =
+                sqlx::query("SELECT id FROM episodes WHERE series_id = ? AND slug = ?")
+                    .bind(series_id)
+                    .bind(&slug)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?
+                    .try_get::<i64, _>("id")
+                    .unwrap_or(0);
+
+            // Términos → episode_terms.
+            let terms_created = import_terms(tx, episode_id, &item.terms).await?;
+
+            // Redirect: permalink WP → /{series_slug}/{episode_slug}/
+            let canonical = format!("/{effective_series_slug}/{slug}/");
+            let redirect_created = import_redirect(tx, item, &canonical).await?;
+
+            Ok((
+                PersistOutcome::Created {
+                    kind: PersistedKind::SeriesEpisode,
+                    id: episode_id,
+                    external_id: ext_id,
+                },
+                SideEffects {
+                    terms_created,
+                    redirect_created,
+                },
+            ))
+        }
     }
-
-    if let Some((_existing_id, existing_external)) =
-        find_by_type_and_slug(tx, post_type.as_str(), &slug).await?
-    {
-        let existing_external = existing_external.unwrap_or_else(|| "<none>".to_string());
-        return Ok((
-            PersistOutcome::Skipped {
-                external_id,
-                reason: format!(
-                    "colisión de slug ({}, {}) con otro post (external_id existente: {})",
-                    post_type.as_str(),
-                    slug,
-                    existing_external
-                ),
-            },
-            SideEffects::default(),
-        ));
-    }
-
-    let post = insert_post(
-        tx,
-        item,
-        converted,
-        InsertPostData {
-            post_type,
-            status,
-            slug: &slug,
-            external_id: &external_id,
-            featured_media_id: featured_media_id.as_deref(),
-        },
-    )
-    .await?;
-
-    // Grupos 7-8: términos y redirección en la misma transacción que el post.
-    let terms_created = import_terms(tx, &post.id, &item.terms).await?;
-    let redirect_created = import_redirect(tx, item, &post).await?;
-
-    Ok((
-        PersistOutcome::Created(Box::new(post)),
-        SideEffects {
-            terms_created,
-            redirect_created,
-        },
-    ))
 }
 
 /// Persiste un ítem WXR de forma idempotente (transacción propia, autocommit).
@@ -536,8 +731,8 @@ pub async fn persist_post(
 
 fn report_from_import(r: super::run::ImportReport) -> BatchReport {
     BatchReport {
-        created: r.posts_imported,
-        already_imported: r.posts_already_imported,
+        created: r.items_imported,
+        already_imported: r.items_already_imported,
         skipped: r.skipped,
         media_imported: r.media_imported,
         media_skipped: r.media_skipped,
@@ -550,10 +745,6 @@ fn report_from_import(r: super::run::ImportReport) -> BatchReport {
 
 /// Persiste un lote de ítems WXR delegando en el núcleo canónico
 /// [`super::run::import_items`].
-///
-/// Los errores por ítem (conversión, slug inválido, etc.) se registran en
-/// el reporte y NO abortan el resto del lote. Los omitidos por reglas de
-/// negocio (idempotencia/colisión/estado) también se registran.
 pub async fn persist_posts_batch(
     db: &crate::db::Database,
     items: &[WxrItem],
@@ -567,9 +758,6 @@ pub async fn persist_posts_batch(
 
 /// Persiste un lote importando también los medios adjuntos, delegando en el
 /// núcleo canónico [`super::run::import_items`].
-///
-/// Un adjunto ausente genera un aviso en [`BatchReport::media_missing`], nunca
-/// aborta el lote. Un error por ítem tampoco aborta el resto.
 pub async fn persist_posts_batch_with_media(
     db: &crate::db::Database,
     items: &[WxrItem],

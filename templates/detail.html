@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
 {% block content %}
-<article>
-<h1>{{ post.title }}</h1>
-{{ post.content_html | safe }}
+<article class="post-detail">
+  <header class="post-header">
+    <h1>{{ episode.title }}</h1>
+    {% if episode.published_at %}<p class="post-date"><time datetime="{{ episode.published_at }}">{{ episode.published_at }}</time></p>{% endif %}
+    {% if episode.excerpt %}<p class="post-excerpt">{{ episode.excerpt }}</p>{% endif %}
+  </header>
+
+  <section class="post-content">
+    {{ episode.content_html | safe }}
+  </section>
 </article>
 {% endblock %}

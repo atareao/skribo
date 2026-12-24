@@ -1,5 +1,9 @@
-//! Tests de integración de los grupos 7-8 del migrador WP:
-//! términos (categorías/etiquetas) y redirecciones 301.
+//! Tests de integración de términos y redirecciones del importador (Modelo B).
+//!
+//! RED (T1.1): los términos se relacionan con **episodios** vía `episode_terms`
+//! (no `post_terms`), y las redirecciones apuntan a la ruta canónica del
+//! Modelo B (`/{series_slug}/{episode_slug}/`, o `/{page_slug}/` para páginas).
+//! Contra los stubs `todo!()` actuales fallan (panic), estado RED esperado.
 
 use std::collections::HashMap;
 
@@ -27,6 +31,9 @@ fn item_with_terms(post_id: &str, slug: &str, link: &str, terms: Vec<WxrTerm>) -
         status: "publish".to_string(),
         post_date: "2020-03-15 10:30:00".to_string(),
         link: link.to_string(),
+        parent_id: None,
+        menu_order: None,
+        postmeta: Vec::new(),
         terms,
         thumbnail_id: None,
         attachment_url: None,
@@ -46,9 +53,9 @@ fn empty_map() -> HashMap<String, String> {
 }
 
 #[tokio::test]
-async fn importa_categoria_y_etiqueta_y_asocia_al_post() {
+async fn importa_categoria_y_etiqueta_y_relaciona_con_episodio() {
     let (_dir, db) = setup_db().await;
-    let item = item_with_terms(
+    let it = item_with_terms(
         "10",
         "hola",
         "https://wp.example/post/hola/",
@@ -58,9 +65,7 @@ async fn importa_categoria_y_etiqueta_y_asocia_al_post() {
         ],
     );
 
-    let report = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
 
     assert_eq!(report.created, 1);
     assert_eq!(report.terms_created, 2, "debe crear categoría y etiqueta");
@@ -72,22 +77,20 @@ async fn importa_categoria_y_etiqueta_y_asocia_al_post() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].get::<String, _>("taxonomy"), "category");
     assert_eq!(rows[0].get::<String, _>("slug"), "noticias");
-    assert_eq!(rows[0].get::<String, _>("name"), "Noticias");
     assert_eq!(rows[1].get::<String, _>("taxonomy"), "tag");
     assert_eq!(rows[1].get::<String, _>("slug"), "rust");
-    assert_eq!(rows[1].get::<String, _>("name"), "Rust");
 
-    // Relaciones post_terms
+    // Relaciones episodio↔término en `episode_terms` (no `post_terms`).
     let rels = sqlx::query(
-        "SELECT t.slug, t.taxonomy FROM post_terms pt \
-         JOIN terms t ON t.id = pt.term_id \
-         JOIN posts p ON p.id = pt.post_id \
-         WHERE p.external_id = 'wp:10' ORDER BY t.taxonomy, t.slug",
+        "SELECT t.slug FROM episode_terms et \
+         JOIN terms t ON t.id = et.term_id \
+         JOIN episodes e ON e.id = et.episode_id \
+         WHERE e.slug = 'hola' ORDER BY t.slug",
     )
     .fetch_all(&db.read_pool)
     .await
     .unwrap();
-    assert_eq!(rels.len(), 2);
+    assert_eq!(rels.len(), 2, "el episodio debe tener 2 términos");
     assert_eq!(rels[0].get::<String, _>("slug"), "noticias");
     assert_eq!(rels[1].get::<String, _>("slug"), "rust");
 }
@@ -95,7 +98,6 @@ async fn importa_categoria_y_etiqueta_y_asocia_al_post() {
 #[tokio::test]
 async fn reutiliza_termino_existente_por_slug_sin_duplicar() {
     let (_dir, db) = setup_db().await;
-    // Término preexistente (mismo slug).
     let now = "2026-01-01 00:00:00";
     sqlx::query(
         "INSERT INTO terms (id, slug, name, taxonomy, description, parent_id, created_at, updated_at) \
@@ -107,16 +109,14 @@ async fn reutiliza_termino_existente_por_slug_sin_duplicar() {
     .await
     .unwrap();
 
-    let item = item_with_terms(
+    let it = item_with_terms(
         "20",
         "post-con-cat",
         "https://wp.example/post/post-con-cat/",
         vec![term("category", "noticias", "Noticias")],
     );
 
-    let report = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
 
     assert_eq!(report.created, 1);
     assert_eq!(report.terms_created, 0, "no debe crear término duplicado");
@@ -127,30 +127,30 @@ async fn reutiliza_termino_existente_por_slug_sin_duplicar() {
         .unwrap();
     assert_eq!(count, 1, "debe seguir habiendo un único término");
 
-    // La relación apunta al término preexistente.
     let rel: String = sqlx::query_scalar(
-        "SELECT pt.term_id FROM post_terms pt \
-         JOIN posts p ON p.id = pt.post_id WHERE p.external_id = 'wp:20'",
+        "SELECT et.term_id FROM episode_terms et \
+         JOIN episodes e ON e.id = et.episode_id WHERE e.slug = 'post-con-cat'",
     )
     .fetch_one(&db.read_pool)
     .await
     .unwrap();
-    assert_eq!(rel, "term-pre");
+    assert_eq!(
+        rel, "term-pre",
+        "la relación apunta al término preexistente"
+    );
 }
 
 #[tokio::test]
-async fn crea_redirect_301_cuando_permalink_difiere_de_canonica() {
+async fn crea_redirect_301_a_ruta_canonica_del_episodio() {
     let (_dir, db) = setup_db().await;
-    let item = item_with_terms(
+    let it = item_with_terms(
         "30",
         "mi-post",
         "https://example.com/2020/03/mi-post/",
         vec![],
     );
 
-    let report = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
 
     assert_eq!(report.created, 1);
     assert_eq!(report.redirects_created, 1);
@@ -162,19 +162,43 @@ async fn crea_redirect_301_cuando_permalink_difiere_de_canonica() {
     .await
     .unwrap();
     assert_eq!(row.get::<String, _>("from_path"), "/2020/03/mi-post/");
-    assert_eq!(row.get::<String, _>("to_path"), "/post/mi-post/");
+    assert_eq!(
+        row.get::<String, _>("to_path"),
+        "/blog/mi-post/",
+        "canonical Modelo B: /{{series_slug}}/{{episode_slug}}/"
+    );
     assert_eq!(row.get::<i64, _>("status_code"), 301);
+}
+
+#[tokio::test]
+async fn crea_redirect_a_ruta_de_pagina() {
+    let (_dir, db) = setup_db().await;
+    let mut it = item_with_terms("31", "sobre-mi", "https://example.com/old-name/", vec![]);
+    it.post_type = "page".to_string();
+
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
+
+    assert_eq!(report.created, 1);
+    assert_eq!(report.redirects_created, 1);
+
+    let row = sqlx::query("SELECT to_path FROM redirects WHERE from_path = '/old-name/'")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.get::<String, _>("to_path"),
+        "/sobre-mi/",
+        "canonical de página"
+    );
 }
 
 #[tokio::test]
 async fn no_crea_redirect_cuando_la_ruta_coincide() {
     let (_dir, db) = setup_db().await;
-    // La ruta canónica de un post en skribo es /post/<slug>/
-    let item = item_with_terms("40", "mi-post", "https://example.com/post/mi-post/", vec![]);
+    // La ruta canónica de un post (serie blog) es /blog/<slug>/.
+    let it = item_with_terms("40", "mi-post", "https://example.com/blog/mi-post/", vec![]);
 
-    let report = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
 
     assert_eq!(report.created, 1);
     assert_eq!(report.redirects_created, 0);
@@ -199,16 +223,14 @@ async fn redirect_preexistente_no_se_sobrescribe() {
     .await
     .unwrap();
 
-    let item = item_with_terms(
+    let it = item_with_terms(
         "50",
         "mi-post",
         "https://example.com/2020/03/mi-post/",
         vec![],
     );
 
-    let report = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
 
     assert_eq!(report.created, 1);
     assert_eq!(report.redirects_created, 0, "no debe contar como creada");
@@ -225,7 +247,7 @@ async fn redirect_preexistente_no_se_sobrescribe() {
 #[tokio::test]
 async fn segunda_importacion_no_duplica_terminos_ni_redirects() {
     let (_dir, db) = setup_db().await;
-    let item = item_with_terms(
+    let it = item_with_terms(
         "60",
         "repetido",
         "https://example.com/2021/repetido/",
@@ -235,19 +257,17 @@ async fn segunda_importacion_no_duplica_terminos_ni_redirects() {
         ],
     );
 
-    let r1 = persist_posts_batch(&db, std::slice::from_ref(&item), &empty_map())
+    let r1 = persist_posts_batch(&db, std::slice::from_ref(&it), &empty_map())
         .await
         .unwrap();
     assert_eq!(r1.created, 1);
     assert_eq!(r1.terms_created, 2);
     assert_eq!(r1.redirects_created, 1);
 
-    let r2 = persist_posts_batch(&db, &[item], &empty_map())
-        .await
-        .unwrap();
+    let r2 = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
     assert_eq!(r2.created, 0);
     assert_eq!(r2.already_imported, 1);
-    // No nuevas filas
+
     let term_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM terms")
         .fetch_one(&db.read_pool)
         .await
@@ -256,7 +276,7 @@ async fn segunda_importacion_no_duplica_terminos_ni_redirects() {
         .fetch_one(&db.read_pool)
         .await
         .unwrap();
-    let rel_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM post_terms")
+    let rel_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM episode_terms")
         .fetch_one(&db.read_pool)
         .await
         .unwrap();

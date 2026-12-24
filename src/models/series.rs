@@ -91,4 +91,9 @@ pub struct Series {
     pub status: SeriesStatus,
     pub created_at: String,
     pub updated_at: String,
+    pub canonical_url: Option<String>,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub robots_noindex: i32,
+    pub focus_keyword: Option<String>,
 }

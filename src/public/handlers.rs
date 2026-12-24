@@ -17,16 +17,13 @@ use std::net::SocketAddr;
 
 use crate::config::settings::RuntimeConfig;
 use crate::content::comment_repo::{self, NewComment};
-use crate::content::models::Post;
 use crate::events::comment::Event;
 use crate::markdown::render_markdown;
 use crate::models::comment::CommentStatus;
 use crate::models::EpisodeStatus;
 use crate::web::AppState;
 
-use super::db;
 use super::seo;
-
 use super::templates::{render_template, PublicAssets};
 use tracing::warn;
 
@@ -54,21 +51,10 @@ pub struct CommentForm {
 pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     router
         .route("/", get(home))
-        .route("/post/{slug}/", get(post_detail))
-        .route("/page/{slug}/", get(page_detail)) // legacy: preserved
-        .route("/note/{slug}/", get(note_detail))
-        .route("/tutorial/{slug}/", get(tutorial_index))
-        .route("/tutorial/{slug}/{chapter}/", get(chapter_detail))
-        .route("/podcast/{slug}/", get(podcast_detail))
-        .route("/software/{slug}/", get(software_detail))
-        .route("/category/{slug}/", get(category_detail))
-        .route("/tag/{slug}/", get(tag_detail))
-        .route("/series/{slug}/", get(series_detail))
         .route("/search/", get(search_page))
         .route("/static/{*path}", get(serve_static))
         .route("/media/{*path}", get(serve_media))
-        // ── New generic routes (registered LAST, lowest priority)
-        // Must be AFTER all specific routes so they don't shadow them.
+        // Model B routes (lowest priority):
         // Single segment: series or page resolver (series → page → redirects → 404).
         .route("/{slug}/", get(series_or_page_detail))
         // Two segments: episode detail resolver (number-first, then slug).
@@ -86,38 +72,6 @@ fn per_page(state: &AppState) -> i64 {
     } else {
         n as i64
     }
-}
-
-pub(crate) fn post_url(post: &Post, tutorial_slug: Option<&str>) -> String {
-    match post.post_type.as_str() {
-        "post" => format!("/post/{}/", post.slug),
-        "page" => format!("/page/{}/", post.slug),
-        "note" => format!("/note/{}/", post.slug),
-        "podcast" => format!("/podcast/{}/", post.slug),
-        "software" => format!("/software/{}/", post.slug),
-        "tutorial" => format!("/tutorial/{}/", post.slug),
-        "chapter" => {
-            let tut = tutorial_slug.unwrap_or("");
-            if tut.is_empty() {
-                format!("/tutorial/{}/", post.slug)
-            } else {
-                format!("/tutorial/{}/{}/", tut, post.slug)
-            }
-        }
-        _ => format!("/post/{}/", post.slug),
-    }
-}
-
-fn post_card(post: &Post, tutorial_slug: Option<&str>) -> Value {
-    json!({
-        "title": post.title,
-        "slug": post.slug,
-        "post_type": post.post_type,
-        "summary": post.summary,
-        "url": post_url(post, tutorial_slug),
-        "published_at": post.published_at,
-        "updated_at": post.updated_at,
-    })
 }
 
 /// Contexto SEO global común a todas las páginas públicas (issue #60):
@@ -283,565 +237,6 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(&state, "/", &e).await,
     }
-}
-
-// ── Detalle genérico ────────────────────────────────────────────────────────
-
-/// Resuelve la plantilla efectiva para `detail_response`:
-/// `post.template_name` si existe en el entorno vigente; si no resuelve,
-/// fallback a `default_template` con `warn!`. NULL/vacío = defecto.
-fn resolve_effective_template<'a>(
-    post_template_name: Option<&'a str>,
-    default_template: &'a str,
-    env: &minijinja::Environment<'static>,
-) -> &'a str {
-    match post_template_name {
-        Some(name) if !name.trim().is_empty() => {
-            if env.get_template(name).is_ok() {
-                // `name` proviene del post (fuera del borrow de `default_template`
-                // en la práctica); si no compila como &'static, caemos al defecto.
-                // SAFETY de lifetimes: el caller pasa slices del post/default con
-                // vida suficiente; esta firma los unifica en `'a`.
-                name
-            } else {
-                warn!(
-                    template_name = %name,
-                    fallback = %default_template,
-                    "template_name no resoluble en el entorno vigente; se usa la plantilla por defecto"
-                );
-                default_template
-            }
-        }
-        _ => default_template,
-    }
-}
-
-async fn detail_response(
-    state: &Arc<AppState>,
-    post_type: &str,
-    slug: &str,
-    template: &str,
-    path: &str,
-) -> Response {
-    let post = match db::get_published_public_by_slug_and_type(&state.db.read_pool, slug, post_type)
-        .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => return render_404(state, path).await,
-        Err(e) => return error_response(state, path, &e).await,
-    };
-    let effective = resolve_effective_template(
-        post.template_name.as_deref(),
-        template,
-        &state.templates.get(),
-    );
-    render_post_detail(state, &post, effective, path, None, None, None).await
-}
-
-async fn render_post_detail(
-    state: &Arc<AppState>,
-    post: &Post,
-    template: &str,
-    path: &str,
-    podcast: Option<serde_json::Value>,
-    podcast_row: Option<&db::PodcastEpisodeRow>,
-    software: Option<serde_json::Value>,
-) -> Response {
-    let cfg = state.settings.get();
-
-    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
-    let og_image_url = seo::fetch_og_image_url(
-        &state.db.read_pool,
-        &cfg.general.site_url,
-        post.og_image_id.as_deref(),
-        post.featured_media_id.as_deref(),
-    )
-    .await;
-
-    // JSON-LD (usa og_image_url para la imagen)
-    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, path);
-    let json_ld = match post.post_type.as_str() {
-        "podcast" => seo::json_ld_for_podcast(
-            post,
-            podcast_row,
-            &cfg.general.site_url,
-            &cfg.general.author_name,
-            &canonical_for_jsonld,
-        ),
-        _ => seo::json_ld_for_post(
-            post,
-            &cfg.general.site_url,
-            &cfg.general.author_name,
-            &canonical_for_jsonld,
-            og_image_url.as_deref(),
-        ),
-    };
-
-    // Resolver SEO con precedencia override > derivado
-    let site_config = seo::SiteSeoConfig {
-        site_url: cfg.general.site_url.clone(),
-        site_title: cfg.general.site_title.clone(),
-        site_description: cfg.general.site_description.clone(),
-    };
-    let resolved = seo::resolve_seo(
-        post,
-        path,
-        &site_config,
-        None, // featured_media_url (ya incluido en og_image_url via fetch)
-        og_image_url,
-        json_ld,
-    );
-    let seo_ctx = seo_context(&cfg, &resolved.page_title);
-    let css_href = crate::css::active_href(&state.db.read_pool).await;
-
-    let ctx = json!({
-        "site_name": cfg.general.site_title,
-        "site_description": cfg.general.site_description,
-        "page_title": resolved.page_title,
-        "full_title": seo_ctx.full_title,
-        "google_site_verification": seo_ctx.google_site_verification,
-        "bing_site_verification": seo_ctx.bing_site_verification,
-        "umami_script_url": seo_ctx.umami_script_url,
-        "umami_website_id": seo_ctx.umami_website_id,
-        "meta_description": resolved.meta_description,
-        "canonical": resolved.canonical,
-        "og_type": resolved.og_type,
-        "og_title": resolved.og_title,
-        "og_description": resolved.og_description,
-        "og_image": resolved.og_image,
-        "json_ld": resolved.json_ld,
-        "robots_noindex": resolved.robots_noindex,
-        "css_active_href": css_href,
-        "post": {
-            "title": post.title,
-            "slug": post.slug,
-            "post_type": post.post_type,
-            "summary": post.summary,
-            "content_html": post.content_html,
-            "published_at": post.published_at,
-            "updated_at": post.updated_at,
-        },
-        "podcast": podcast,
-        "software": software,
-    });
-
-    match render_template(&state.templates.get(), template, &ctx) {
-        Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(state, path, &e).await,
-    }
-}
-
-pub async fn post_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
-    let path = format!("/post/{slug}/");
-    detail_response(&state, "post", &slug, "detail.html", &path).await
-}
-
-pub async fn page_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
-    let path = format!("/page/{slug}/");
-    detail_response(&state, "page", &slug, "detail.html", &path).await
-}
-
-pub async fn note_detail(State(state): State<Arc<AppState>>, Path(slug): Path<String>) -> Response {
-    let path = format!("/note/{slug}/");
-    detail_response(&state, "note", &slug, "detail.html", &path).await
-}
-
-pub async fn podcast_detail(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-) -> Response {
-    let path = format!("/podcast/{slug}/");
-    let post = match db::get_published_public_by_slug_and_type(
-        &state.db.read_pool,
-        &slug,
-        "podcast",
-    )
-    .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => return render_404(&state, &path).await,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let episode = match db::get_podcast_episode(&state.db.read_pool, &post.id).await {
-        Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let podcast_json = episode.as_ref().map(|e| {
-        json!({
-            "audio_url": e.audio_url,
-            "audio_type": e.audio_type,
-            "duration_seconds": e.duration_seconds,
-            "episode_number": e.episode_number,
-            "season_number": e.season_number,
-            "episode_type": e.episode_type,
-            "explicit": e.explicit,
-        })
-    });
-    render_post_detail(
-        &state,
-        &post,
-        "podcast.html",
-        &path,
-        podcast_json,
-        episode.as_ref(),
-        None,
-    )
-    .await
-}
-
-pub async fn software_detail(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-) -> Response {
-    let path = format!("/software/{slug}/");
-    let post =
-        match db::get_published_public_by_slug_and_type(&state.db.read_pool, &slug, "software")
-            .await
-        {
-            Ok(Some(p)) => p,
-            Ok(None) => return render_404(&state, &path).await,
-            Err(e) => return error_response(&state, &path, &e).await,
-        };
-    let profile = match db::get_software_profile(&state.db.read_pool, &post.id).await {
-        Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let cfg = state.settings.get();
-
-    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
-    let og_image_url = seo::fetch_og_image_url(
-        &state.db.read_pool,
-        &cfg.general.site_url,
-        post.og_image_id.as_deref(),
-        post.featured_media_id.as_deref(),
-    )
-    .await;
-
-    // JSON-LD específico de software
-    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
-    let json_ld = seo::json_ld_for_software(
-        &post,
-        profile.as_ref(),
-        &cfg.general.site_url,
-        &cfg.general.author_name,
-        &canonical_for_jsonld,
-    );
-
-    // Resolver SEO con precedencia override > derivado
-    let site_config = seo::SiteSeoConfig {
-        site_url: cfg.general.site_url.clone(),
-        site_title: cfg.general.site_title.clone(),
-        site_description: cfg.general.site_description.clone(),
-    };
-    let resolved = seo::resolve_seo(&post, &path, &site_config, None, og_image_url, json_ld);
-    let seo_ctx = seo_context(&cfg, &resolved.page_title);
-    let css_href = crate::css::active_href(&state.db.read_pool).await;
-
-    let software_json = profile.as_ref().map(|s| {
-        json!({
-            "version": s.version,
-            "license": s.license,
-            "repository_url": s.repository_url,
-            "download_url": s.download_url,
-            "platform": s.platform,
-            "architecture": s.architecture,
-        })
-    });
-
-    let ctx = json!({
-        "site_name": cfg.general.site_title,
-        "site_description": cfg.general.site_description,
-        "page_title": resolved.page_title,
-        "full_title": seo_ctx.full_title,
-        "google_site_verification": seo_ctx.google_site_verification,
-        "bing_site_verification": seo_ctx.bing_site_verification,
-        "umami_script_url": seo_ctx.umami_script_url,
-        "umami_website_id": seo_ctx.umami_website_id,
-        "meta_description": resolved.meta_description,
-        "canonical": resolved.canonical,
-        "og_type": resolved.og_type,
-        "og_title": resolved.og_title,
-        "og_description": resolved.og_description,
-        "og_image": resolved.og_image,
-        "json_ld": resolved.json_ld,
-        "robots_noindex": resolved.robots_noindex,
-        "css_active_href": css_href,
-        "post": {
-            "title": post.title,
-            "slug": post.slug,
-            "post_type": post.post_type,
-            "summary": post.summary,
-            "content_html": post.content_html,
-            "published_at": post.published_at,
-            "updated_at": post.updated_at,
-        },
-        "software": software_json,
-        "podcast": Value::Null,
-    });
-    match render_template(&state.templates.get(), "software.html", &ctx) {
-        Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e).await,
-    }
-}
-
-// ── Tutorial ────────────────────────────────────────────────────────────────
-
-pub async fn tutorial_index(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-) -> Response {
-    let path = format!("/tutorial/{slug}/");
-    let tutorial =
-        match db::get_published_public_by_slug_and_type(&state.db.read_pool, &slug, "tutorial")
-            .await
-        {
-            Ok(Some(p)) => p,
-            Ok(None) => return render_404(&state, &path).await,
-            Err(e) => return error_response(&state, &path, &e).await,
-        };
-    let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
-        Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let cfg = state.settings.get();
-
-    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
-    let og_image_url = seo::fetch_og_image_url(
-        &state.db.read_pool,
-        &cfg.general.site_url,
-        tutorial.og_image_id.as_deref(),
-        tutorial.featured_media_id.as_deref(),
-    )
-    .await;
-
-    // JSON-LD específico de tutorial
-    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
-    let json_ld = seo::json_ld_for_tutorial_index(
-        &tutorial,
-        &chapters,
-        &cfg.general.site_url,
-        &cfg.general.author_name,
-        &canonical_for_jsonld,
-    );
-
-    // Resolver SEO con precedencia override > derivado
-    let site_config = seo::SiteSeoConfig {
-        site_url: cfg.general.site_url.clone(),
-        site_title: cfg.general.site_title.clone(),
-        site_description: cfg.general.site_description.clone(),
-    };
-    let resolved = seo::resolve_seo(&tutorial, &path, &site_config, None, og_image_url, json_ld);
-    let seo_ctx = seo_context(&cfg, &resolved.page_title);
-    let css_href = crate::css::active_href(&state.db.read_pool).await;
-
-    let chapter_cards: Vec<Value> = chapters
-        .iter()
-        .map(|ch| post_card(ch, Some(&tutorial.slug)))
-        .collect();
-    let ctx = json!({
-        "site_name": cfg.general.site_title,
-        "site_description": cfg.general.site_description,
-        "page_title": resolved.page_title,
-        "full_title": seo_ctx.full_title,
-        "google_site_verification": seo_ctx.google_site_verification,
-        "bing_site_verification": seo_ctx.bing_site_verification,
-        "umami_script_url": seo_ctx.umami_script_url,
-        "umami_website_id": seo_ctx.umami_website_id,
-        "meta_description": resolved.meta_description,
-        "canonical": resolved.canonical,
-        "og_type": resolved.og_type,
-        "og_title": resolved.og_title,
-        "og_description": resolved.og_description,
-        "og_image": resolved.og_image,
-        "json_ld": resolved.json_ld,
-        "robots_noindex": resolved.robots_noindex,
-        "css_active_href": css_href,
-        "tutorial": {
-            "title": tutorial.title,
-            "slug": tutorial.slug,
-            "summary": tutorial.summary,
-            "content_html": tutorial.content_html,
-        },
-        "chapters": chapter_cards,
-    });
-    match render_template(&state.templates.get(), "tutorial.html", &ctx) {
-        Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e).await,
-    }
-}
-
-pub async fn chapter_detail(
-    State(state): State<Arc<AppState>>,
-    Path((tutorial_slug, chapter_slug)): Path<(String, String)>,
-) -> Response {
-    let path = format!("/tutorial/{tutorial_slug}/{chapter_slug}/");
-    let tutorial = match db::get_published_public_by_slug_and_type(
-        &state.db.read_pool,
-        &tutorial_slug,
-        "tutorial",
-    )
-    .await
-    {
-        Ok(Some(p)) => p,
-        Ok(None) => return render_404(&state, &path).await,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let chapters = match db::list_tutorial_chapters(&state.db.read_pool, &tutorial.id).await {
-        Ok(v) => v,
-        Err(e) => return error_response(&state, &path, &e).await,
-    };
-    let Some(chapter) = chapters.iter().find(|c| c.slug == chapter_slug) else {
-        return render_404(&state, &path).await;
-    };
-    let cfg = state.settings.get();
-
-    // Obtener og_image desde og_image_id (prioridad) o featured_media_id
-    let og_image_url = seo::fetch_og_image_url(
-        &state.db.read_pool,
-        &cfg.general.site_url,
-        chapter.og_image_id.as_deref(),
-        chapter.featured_media_id.as_deref(),
-    )
-    .await;
-
-    // JSON-LD específico de chapter
-    let canonical_for_jsonld = seo::canonical_for(&cfg.general.site_url, &path);
-    let json_ld = seo::json_ld_for_chapter(
-        chapter,
-        &tutorial,
-        &cfg.general.site_url,
-        &cfg.general.author_name,
-        &canonical_for_jsonld,
-    );
-
-    // Resolver SEO con precedencia override > derivado
-    let site_config = seo::SiteSeoConfig {
-        site_url: cfg.general.site_url.clone(),
-        site_title: cfg.general.site_title.clone(),
-        site_description: cfg.general.site_description.clone(),
-    };
-    let resolved = seo::resolve_seo(chapter, &path, &site_config, None, og_image_url, json_ld);
-    let seo_ctx = seo_context(&cfg, &resolved.page_title);
-    let css_href = crate::css::active_href(&state.db.read_pool).await;
-
-    let ctx = json!({
-        "site_name": cfg.general.site_title,
-        "site_description": cfg.general.site_description,
-        "page_title": resolved.page_title,
-        "full_title": seo_ctx.full_title,
-        "google_site_verification": seo_ctx.google_site_verification,
-        "bing_site_verification": seo_ctx.bing_site_verification,
-        "umami_script_url": seo_ctx.umami_script_url,
-        "umami_website_id": seo_ctx.umami_website_id,
-        "meta_description": resolved.meta_description,
-        "canonical": resolved.canonical,
-        "og_type": resolved.og_type,
-        "og_title": resolved.og_title,
-        "og_description": resolved.og_description,
-        "og_image": resolved.og_image,
-        "json_ld": resolved.json_ld,
-        "robots_noindex": resolved.robots_noindex,
-        "css_active_href": css_href,
-        "post": {
-            "title": chapter.title,
-            "slug": chapter.slug,
-            "post_type": chapter.post_type,
-            "summary": chapter.summary,
-            "content_html": chapter.content_html,
-            "published_at": chapter.published_at,
-            "updated_at": chapter.updated_at,
-            "chapter_order": chapter.chapter_order,
-        },
-        "tutorial": {"title": tutorial.title, "slug": tutorial.slug},
-    });
-    match render_template(&state.templates.get(), "chapter.html", &ctx) {
-        Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(&state, &path, &e).await,
-    }
-}
-
-// ── Taxonomías ──────────────────────────────────────────────────────────────
-
-async fn taxonomy_response(
-    state: &Arc<AppState>,
-    taxonomy: &str,
-    slug: &str,
-    page: i64,
-) -> Response {
-    let path = format!("/{taxonomy}/{slug}/");
-    let term = match db::get_term_by_slug_and_taxonomy(&state.db.read_pool, slug, taxonomy).await {
-        Ok(Some(t)) => t,
-        Ok(None) => return render_404(state, &path).await,
-        Err(e) => return error_response(state, &path, &e).await,
-    };
-    let limit = per_page(state);
-    let page = page.max(1);
-    let offset = (page - 1) * limit;
-    let (posts, total) =
-        match db::list_posts_by_term(&state.db.read_pool, &term.id, limit, offset).await {
-            Ok(v) => v,
-            Err(e) => return error_response(state, &path, &e).await,
-        };
-    let total_pages = if total == 0 {
-        1
-    } else {
-        ((total + limit - 1) / limit).max(1)
-    };
-    let cfg = state.settings.get();
-    let canonical = seo::canonical_for(&cfg.general.site_url, &path);
-    let cards: Vec<Value> = posts.iter().map(|p| post_card(p, None)).collect();
-    let seo_ctx = seo_context(&cfg, &term.name);
-    let css_href = crate::css::active_href(&state.db.read_pool).await;
-    let ctx = json!({
-        "site_name": cfg.general.site_title,
-        "site_description": cfg.general.site_description,
-        "page_title": term.name.clone(),
-        "full_title": seo_ctx.full_title,
-        "google_site_verification": seo_ctx.google_site_verification,
-        "bing_site_verification": seo_ctx.bing_site_verification,
-        "umami_script_url": seo_ctx.umami_script_url,
-        "umami_website_id": seo_ctx.umami_website_id,
-        "meta_description": cfg.general.site_description,
-        "canonical": canonical,
-        "og_type": "website",
-        "og_title": term.name.clone(),
-        "og_description": cfg.general.site_description,
-        "json_ld": "",
-        "robots_noindex": false,
-        "css_active_href": css_href,
-        "term": {"name": term.name, "slug": term.slug, "taxonomy": term.taxonomy},
-        "posts": cards,
-        "page": page,
-        "total_pages": total_pages,
-    });
-    match render_template(&state.templates.get(), "taxonomy.html", &ctx) {
-        Ok(body) => html_response(body, StatusCode::OK),
-        Err(e) => error_response(state, &path, &e).await,
-    }
-}
-
-pub async fn category_detail(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-    Query(q): Query<PageQuery>,
-) -> Response {
-    taxonomy_response(&state, "category", &slug, q.page.unwrap_or(1)).await
-}
-
-pub async fn tag_detail(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-    Query(q): Query<PageQuery>,
-) -> Response {
-    taxonomy_response(&state, "tag", &slug, q.page.unwrap_or(1)).await
-}
-
-pub async fn series_detail(
-    State(state): State<Arc<AppState>>,
-    Path(slug): Path<String>,
-    Query(q): Query<PageQuery>,
-) -> Response {
-    taxonomy_response(&state, "series", &slug, q.page.unwrap_or(1)).await
 }
 
 /// Reserved single-segment slugs that must never be resolved as series/page via the generic handler.
@@ -1734,7 +1129,21 @@ async fn render_episode_detail(
         "comment_action": comment_action,
     });
 
-    match render_template(&state.templates.get(), "episode.html", &ctx) {
+    // Usar la plantilla del episodio (custom o `episode.html`) con fallback
+    // al embebido si no está disponible (ej. plantilla borrada de BD).
+    let requested = if episode.template_name.trim().is_empty() {
+        "episode.html"
+    } else {
+        episode.template_name.as_str()
+    };
+    let env = state.templates.get();
+    let result = render_template(&env, requested, &ctx);
+    let result = if result.is_err() && requested != "episode.html" {
+        render_template(&env, "episode.html", &ctx)
+    } else {
+        result
+    };
+    match result {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, path, &e).await,
     }
@@ -1799,7 +1208,21 @@ async fn render_static_page_detail(
         },
     });
 
-    match render_template(&state.templates.get(), "detail.html", &ctx) {
+    // Usar la plantilla personalizada de la página si está definida, sino
+    // `page.html`, con fallback al embebido si no está disponible (ej. borrada de BD).
+    let requested = if page.template.trim().is_empty() {
+        "page.html"
+    } else {
+        page.template.as_str()
+    };
+    let env = state.templates.get();
+    let result = render_template(&env, requested, &ctx);
+    let result = if result.is_err() && requested != "page.html" {
+        render_template(&env, "page.html", &ctx)
+    } else {
+        result
+    };
+    match result {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, path, &e).await,
     }
@@ -1910,45 +1333,4 @@ pub async fn serve_media(
     builder
         .body(axum::body::Body::from_stream(stream))
         .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::public::templates::build_environment;
-
-    #[test]
-    fn resolve_effective_template_uses_post_template_when_valid() {
-        let env = build_environment().unwrap();
-        assert_eq!(
-            resolve_effective_template(Some("podcast.html"), "detail.html", &env),
-            "podcast.html"
-        );
-    }
-
-    #[test]
-    fn resolve_effective_template_falls_back_when_unresolvable() {
-        let env = build_environment().unwrap();
-        assert_eq!(
-            resolve_effective_template(Some("no-existe.html"), "detail.html", &env),
-            "detail.html"
-        );
-    }
-
-    #[test]
-    fn resolve_effective_template_uses_default_when_none_or_empty() {
-        let env = build_environment().unwrap();
-        assert_eq!(
-            resolve_effective_template(None, "detail.html", &env),
-            "detail.html"
-        );
-        assert_eq!(
-            resolve_effective_template(Some(""), "detail.html", &env),
-            "detail.html"
-        );
-        assert_eq!(
-            resolve_effective_template(Some("   "), "detail.html", &env),
-            "detail.html"
-        );
-    }
 }

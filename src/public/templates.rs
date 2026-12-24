@@ -57,16 +57,10 @@ pub fn is_allowlisted(name: &str) -> bool {
 }
 
 /// Plantillas de detalle seleccionables como override por post
-/// (`posts.template_name`). Subconjunto cerrado de la allowlist: excluye
-/// `base.html`, `home.html`, `search.html`, `taxonomy.html` y `404.html`,
-/// que no son render de detalle de un post.
-pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] = &[
-    "detail.html",
-    "podcast.html",
-    "software.html",
-    "tutorial.html",
-    "chapter.html",
-];
+/// (`episodes.template_name`). Subconjunto cerrado de la allowlist: excluye
+/// `base.html`, `home.html`, `search.html`, `series.html`, `episode.html`, `page.html` y `404.html`,
+/// que no son render de detalle de un episodio.
+pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] = &["detail.html"];
 
 /// ¿Es `name` una plantilla de detalle seleccionable como `template_name`?
 /// Solo comprueba el subconjunto embebido; para el criterio completo
@@ -307,7 +301,7 @@ impl TemplateStore {
         crate::content::templates::current_overrides(&self.read_pool).await
     }
 
-    /// ¿Es `name` seleccionable como `template_name` de un post?
+    /// ¿Es `name` seleccionable como `template_name` de un episodio?
     /// Criterio completo (#73): subconjunto embebido de detalle
     /// ([`is_selectable_template`]) ∪ ad-hoc existente en BD.
     pub async fn is_selectable(&self, name: &str) -> AppResult<bool> {
@@ -379,23 +373,19 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_is_exactly_the_thirteen_embedded_templates() {
+    fn allowlist_is_exactly_the_seven_embedded_templates() {
         let names = embedded_template_names();
-        assert_eq!(names.len(), 13, "allowlist: {names:?}");
+        assert_eq!(names.len(), 9, "allowlist: {names:?}");
         for expected in [
             "404.html",
             "base.html",
-            "chapter.html",
             "contact.html",
             "detail.html",
             "episode.html",
             "home.html",
-            "podcast.html",
+            "page.html",
             "search.html",
             "series.html",
-            "software.html",
-            "taxonomy.html",
-            "tutorial.html",
         ] {
             assert!(names.iter().any(|n| n == expected), "falta {expected}");
             assert!(is_allowlisted(expected));
@@ -406,16 +396,7 @@ mod tests {
 
     #[test]
     fn selectable_detail_templates_are_exactly_the_detail_subset() {
-        assert_eq!(
-            SELECTABLE_DETAIL_TEMPLATES,
-            &[
-                "detail.html",
-                "podcast.html",
-                "software.html",
-                "tutorial.html",
-                "chapter.html",
-            ]
-        );
+        assert_eq!(SELECTABLE_DETAIL_TEMPLATES, &["detail.html",]);
         for name in SELECTABLE_DETAIL_TEMPLATES {
             assert!(is_selectable_template(name), "{name}");
             assert!(is_allowlisted(name), "{name}");
@@ -425,7 +406,10 @@ mod tests {
             "base.html",
             "home.html",
             "search.html",
-            "taxonomy.html",
+            "series.html",
+            "episode.html",
+            "page.html",
+            "contact.html",
             "404.html",
             "evil.html",
             "../base.html",

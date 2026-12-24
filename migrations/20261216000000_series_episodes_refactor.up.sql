@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS pages (
     seo_description TEXT,
     seo_json_ld TEXT,
     status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'archived')),
-    template TEXT NOT NULL DEFAULT 'page.html.j2',
+    template TEXT NOT NULL DEFAULT 'page.html',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -74,7 +74,7 @@ INSERT OR IGNORE INTO pages (slug, title, content_md, content_html, seo_title, s
 SELECT p.slug, p.title, p.content_md, p.content_html,
        p.meta_title, p.meta_description, NULL,
        CASE WHEN p.status IN ('draft','published','archived') THEN p.status ELSE 'published' END,
-       COALESCE(NULLIF(p.template_name, ''), 'page.html.j2'),
+       COALESCE(NULLIF(p.template_name, ''), 'page.html'),
        p.created_at, p.updated_at
 FROM posts p
 WHERE p.post_type = 'page';
@@ -371,7 +371,14 @@ CREATE TRIGGER IF NOT EXISTS episodes_fts_update AFTER UPDATE ON episodes BEGIN
     VALUES (new.id, new.series_id, new.id, new.number, new.season, new.title, new.content_html, new.meta);
 END;
 
--- ── 8. Backup legacy tables for DOWN, then drop originals ───────────────
+-- ── 8. episode_terms: relación episodios <-> términos ─────────────────
+CREATE TABLE IF NOT EXISTS episode_terms (
+    episode_id INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+    term_id TEXT NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    PRIMARY KEY (episode_id, term_id)
+);
+
+-- ── 9. Backup legacy tables for DOWN, then drop originals ───────────────
 DROP TABLE IF EXISTS _legacy_podcast_episodes;
 CREATE TABLE IF NOT EXISTS _legacy_podcast_episodes AS SELECT * FROM podcast_episodes;
 DROP TABLE IF EXISTS _legacy_redirects;

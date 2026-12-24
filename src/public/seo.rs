@@ -1,12 +1,12 @@
-//! SEO on-page y JSON-LD tipado por `post_type`.
+//! SEO on-page y JSON-LD para Model B (series/episodes/pages).
 //! Los valores de sitio/autor se fundamentan en `settings.general.*`.
 
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::content::models::Post;
-
-use super::db::{PodcastEpisodeRow, SoftwareProfileRow};
+use crate::models::episode::Episode;
+use crate::models::page::Page;
+use crate::models::series::{Series, SeriesType};
 
 /// Serializa JSON-LD y lo hace seguro para incrustar dentro de
 /// `<script type="application/ld+json">...</script>`.
@@ -15,6 +15,7 @@ use super::db::{PodcastEpisodeRow, SoftwareProfileRow};
 /// `</script><script>...` rompería el contexto del script y permitiría XSS.
 /// Escapamos esos bytes (y los separadores de línea Unicode U+2028/U+2029)
 /// a secuencias `\uXXXX`, que son JSON válido y no pueden cerrar la etiqueta.
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
 pub fn json_ld_to_html_string(value: &Value) -> String {
     let mut s = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
     if s.contains('<')
@@ -154,213 +155,45 @@ pub fn is_valid_umami_script_url(url: &str) -> bool {
     }
 }
 
-fn author_value(author_name: &str) -> Value {
-    let name = if author_name.trim().is_empty() {
-        "Autor"
-    } else {
-        author_name.trim()
-    };
-    json!({"@type": "Person", "name": name})
+/// Genera JSON-LD para un episodio según el tipo de serie.
+/// Delega en `crate::json_ld::generate_json_ld` (Model B source of truth).
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn json_ld_for_episode(series: &Series, episode: &Episode) -> String {
+    crate::json_ld::generate_json_ld(series, episode)
 }
 
-fn base_doc(
-    post: &Post,
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-    type_name: &str,
-    name_field: &str,
-) -> Value {
-    let mut doc = json!({
+/// Genera JSON-LD para una página (WebPage).
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn json_ld_for_page(page: &Page, site_url: &str) -> String {
+    let canonical = canonical_for(site_url, &format!("/{}/", page.slug));
+    let obj = json!({
         "@context": "https://schema.org",
-        "@type": type_name,
+        "@type": "WebPage",
+        "name": page.title,
+        "description": page.seo_description.clone().unwrap_or_default(),
         "url": canonical,
-        "author": author_value(author_name),
     });
-    doc[name_field] = Value::String(post.title.clone());
-    if let Some(date) = post.published_at.as_ref().or(Some(&post.created_at)) {
-        doc["datePublished"] = Value::String(date.clone());
-    }
-    if let Some(summary) = post.summary.as_ref().filter(|s| !s.trim().is_empty()) {
-        doc["description"] = Value::String(summary.clone());
-    }
-    // mainEntityOfPage ayuda a los validadores; URL absoluta.
-    doc["mainEntityOfPage"] = json!({"@type": "WebPage", "@id": canonical});
-    let _ = site_url; // site_url ya materializado en canonical
-    doc
+    json_ld_to_html_string(&obj)
 }
 
-pub fn json_ld_for_post(
-    post: &Post,
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-    image_url: Option<&str>,
-) -> String {
-    let (type_name, name_field, og_type) = match post.post_type.as_str() {
-        "post" => ("Article", "headline", "article"),
-        "page" => ("WebPage", "name", "website"),
-        "note" => ("NotePage", "name", "article"),
-        "tutorial" => ("HowTo", "name", "article"),
-        "chapter" => ("Chapter", "name", "article"),
-        "podcast" => ("PodcastEpisode", "name", "music.song"),
-        "software" => ("SoftwareApplication", "name", "website"),
-        _ => ("WebPage", "name", "website"),
-    };
-    let mut doc = base_doc(
-        post,
-        site_url,
-        author_name,
-        canonical,
-        type_name,
-        name_field,
-    );
-    if let Some(image) = image_url {
-        doc["image"] = Value::String(image.to_string());
-    }
-    let _ = og_type;
-    json_ld_to_html_string(&doc)
-}
-
-pub fn json_ld_for_podcast(
-    post: &Post,
-    episode: Option<&PodcastEpisodeRow>,
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-) -> String {
-    let mut doc = base_doc(
-        post,
-        site_url,
-        author_name,
-        canonical,
-        "PodcastEpisode",
-        "name",
-    );
-    if let Some(ep) = episode {
-        doc["associatedMedia"] = json!({
-            "@type": "MediaObject",
-            "contentUrl": ep.audio_url,
-            "encodingFormat": ep.audio_type,
-        });
-        if ep.duration_seconds > 0 {
-            doc["duration"] = Value::String(format!("PT{}S", ep.duration_seconds));
-        }
-        if let Some(n) = ep.episode_number {
-            doc["episodeNumber"] = json!(n);
-        }
-        if let Some(s) = ep.season_number {
-            doc["partOfSeason"] = json!({"@type": "PodcastSeason", "seasonNumber": s});
-        }
-    }
-    json_ld_to_html_string(&doc)
-}
-
-pub fn json_ld_for_software(
-    post: &Post,
-    profile: Option<&SoftwareProfileRow>,
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-) -> String {
-    let mut doc = base_doc(
-        post,
-        site_url,
-        author_name,
-        canonical,
-        "SoftwareApplication",
-        "name",
-    );
-    if let Some(sw) = profile {
-        doc["softwareVersion"] = Value::String(sw.version.clone());
-        if let Some(lic) = sw.license.as_ref() {
-            doc["license"] = Value::String(lic.clone());
-        }
-        if let Some(repo) = sw.repository_url.as_ref() {
-            doc["codeRepository"] = Value::String(repo.clone());
-        }
-        if let Some(dl) = sw.download_url.as_ref() {
-            doc["downloadUrl"] = Value::String(dl.clone());
-        }
-        doc["operatingSystem"] = Value::String(sw.platform.clone());
-    }
-    json_ld_to_html_string(&doc)
-}
-
-pub fn json_ld_for_tutorial_index(
-    tutorial: &Post,
-    chapters: &[Post],
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-) -> String {
-    let mut howto = base_doc(tutorial, site_url, author_name, canonical, "HowTo", "name");
-    let steps: Vec<Value> = chapters
-        .iter()
-        .map(|ch| {
-            let ch_url = canonical_for(
-                site_url,
-                &format!("/tutorial/{}/{}/", tutorial.slug, ch.slug),
-            );
-            json!({
-                "@type": "HowToStep",
-                "name": ch.title,
-                "url": ch_url,
-                "position": ch.chapter_order,
-            })
-        })
-        .collect();
-    if !steps.is_empty() {
-        howto["step"] = Value::Array(steps);
-    }
-
-    let chapter_nodes: Vec<Value> = chapters
-        .iter()
-        .map(|ch| {
-            let ch_url = canonical_for(
-                site_url,
-                &format!("/tutorial/{}/{}/", tutorial.slug, ch.slug),
-            );
-            let mut node = base_doc(ch, site_url, author_name, &ch_url, "Chapter", "name");
-            node["isPartOf"] = json!({"@type": "HowTo", "name": tutorial.title, "url": canonical});
-            node
-        })
-        .collect();
-
-    // @graph contiene HowTo + Chapter (satisface "HowTo and Chapter is present").
-    let mut graph = vec![howto];
-    graph.extend(chapter_nodes);
-    let doc = json!({
+/// Genera JSON-LD para la landing de una serie (ItemList).
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn json_ld_for_series(series: &Series, site_url: &str) -> String {
+    let canonical = canonical_for(site_url, &format!("/{}/", series.slug));
+    let obj = json!({
         "@context": "https://schema.org",
-        "@graph": graph,
+        "@type": "ItemList",
+        "name": series.title,
+        "description": series.description.clone().unwrap_or_default(),
+        "url": canonical,
+        "itemListElement": [],
     });
-    json_ld_to_html_string(&doc)
-}
-
-pub fn json_ld_for_chapter(
-    chapter: &Post,
-    tutorial: &Post,
-    site_url: &str,
-    author_name: &str,
-    canonical: &str,
-) -> String {
-    let mut doc = base_doc(chapter, site_url, author_name, canonical, "Chapter", "name");
-    let tutorial_url = canonical_for(site_url, &format!("/tutorial/{}/", tutorial.slug));
-    doc["isPartOf"] = json!({"@type": "HowTo", "name": tutorial.title, "url": tutorial_url});
-    doc["position"] = json!(chapter.chapter_order);
-    json_ld_to_html_string(&doc)
-}
-
-pub fn post_og_type(post_type: &str) -> &'static str {
-    match post_type {
-        "post" | "note" | "tutorial" | "chapter" => "article",
-        "podcast" => "music.song",
-        _ => "website",
-    }
+    json_ld_to_html_string(&obj)
 }
 
 /// SEO resuelto para plantillas: override > derivado.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
 pub struct ResolvedSeo {
     pub page_title: String,       // <title>
     pub meta_description: String, // <meta name="description">
@@ -378,6 +211,7 @@ pub struct ResolvedSeo {
 
 /// Configuración de sitio para derivar valores por defecto.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
 pub struct SiteSeoConfig {
     pub site_url: String,
     #[allow(dead_code)]
@@ -385,61 +219,67 @@ pub struct SiteSeoConfig {
     pub site_description: String,
 }
 
-/// Resuelve los valores SEO aplicando precedencia: override (campos del post) > derivado (config sitio + post).
-pub fn resolve_seo(
-    post: &Post,
+/// Resuelve los valores SEO para un episodio aplicando precedencia:
+/// override (campos del episodio/serie) > derivado (config sitio + episodio/serie).
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn resolve_seo_episode(
+    episode: &Episode,
+    series: &Series,
     path: &str,
     config: &SiteSeoConfig,
     featured_media_url: Option<String>,
-    og_image_from_media: Option<String>,
     json_ld: String,
 ) -> ResolvedSeo {
-    // page_title: override meta_title > post.title (la plantilla añade " - site_name")
-    let page_title = post
-        .meta_title
+    // page_title: override meta_title > episode.title (la plantilla añade " - site_name")
+    let page_title = episode
+        .seo_title
         .clone()
-        .unwrap_or_else(|| post.title.clone());
+        .unwrap_or_else(|| episode.title.clone());
 
-    // meta_description: override meta_description > post.summary > site_description
-    let meta_description = post
-        .meta_description
+    // meta_description: override meta_description > episode.excerpt > series.description > site_description
+    let meta_description = episode
+        .seo_description
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| post.summary.clone().filter(|s| !s.trim().is_empty()))
+        .or_else(|| episode.excerpt.clone().filter(|s| !s.trim().is_empty()))
+        .or_else(|| series.description.clone().filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| config.site_description.clone());
 
     // canonical: override canonical_url > canonical_for(site_url, path)
-    let canonical = post
+    let canonical = episode
         .canonical_url
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| canonical_for(&config.site_url, path));
 
-    // og_title: override og_title > post.title
-    let og_title = post
+    // og_title: override og_title > episode.title
+    let og_title = episode
         .og_title
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| post.title.clone());
+        .unwrap_or_else(|| episode.title.clone());
 
     // og_description: override og_description > meta_description (ya resuelto)
-    let og_description = post
+    let og_description = episode
         .og_description
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| meta_description.clone());
 
-    // og_image: override og_image_id (resuelto a URL) > featured_media_url
-    let og_image = og_image_from_media.or(featured_media_url);
+    // og_image: override og_image (resuelto a URL) > featured_media_url
+    let og_image = featured_media_url;
 
-    // og_type: según post_type
-    let og_type = post_og_type(&post.post_type);
+    // og_type: según series.r#type
+    let og_type = match series.r#type {
+        SeriesType::Post | SeriesType::Show => "article",
+        SeriesType::Podcast => "music.song",
+    };
 
     // robots_noindex: solo true si robots_noindex == 1
-    let robots_noindex = post.robots_noindex != 0;
+    let robots_noindex = episode.robots_noindex != 0;
 
     // focus_keyword: se pasa tal cual (reservado, no se usa en render)
-    let focus_keyword = post.focus_keyword.clone();
+    let focus_keyword = episode.focus_keyword.clone();
 
     ResolvedSeo {
         page_title,
@@ -455,16 +295,140 @@ pub fn resolve_seo(
     }
 }
 
-/// Obtiene la URL absoluta de la imagen OG desde og_image_id o featured_media_id.
+/// Resuelve los valores SEO para una página aplicando precedencia:
+/// override (campos de la página) > derivado (config sitio + página).
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn resolve_seo_page(
+    page: &Page,
+    path: &str,
+    config: &SiteSeoConfig,
+    featured_media_url: Option<String>,
+    json_ld: String,
+) -> ResolvedSeo {
+    // page_title: override meta_title > page.title
+    let page_title = page.seo_title.clone().unwrap_or_else(|| page.title.clone());
+
+    // meta_description: override meta_description > page.seo_description > site_description
+    let meta_description = page
+        .seo_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| config.site_description.clone());
+
+    // canonical: override canonical_url > canonical_for(site_url, path)
+    let canonical = page
+        .canonical_url
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| canonical_for(&config.site_url, path));
+
+    // og_title: override og_title > page.title
+    let og_title = page
+        .og_title
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| page.title.clone());
+
+    // og_description: override og_description > meta_description
+    let og_description = page
+        .og_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| meta_description.clone());
+
+    // og_image: override og_image > featured_media_url
+    let og_image = featured_media_url;
+
+    // og_type: website para páginas
+    let og_type = "website";
+
+    // robots_noindex: solo true si robots_noindex == 1
+    let robots_noindex = page.robots_noindex != 0;
+
+    // focus_keyword: reservado
+    let focus_keyword = page.focus_keyword.clone();
+
+    ResolvedSeo {
+        page_title,
+        meta_description,
+        canonical,
+        og_title,
+        og_description,
+        og_image,
+        og_type,
+        robots_noindex,
+        json_ld,
+        focus_keyword,
+    }
+}
+
+/// Resuelve los valores SEO para una landing de serie.
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
+pub fn resolve_seo_series(
+    series: &Series,
+    path: &str,
+    config: &SiteSeoConfig,
+    featured_media_url: Option<String>,
+    json_ld: String,
+) -> ResolvedSeo {
+    let page_title = series
+        .seo_title
+        .clone()
+        .unwrap_or_else(|| series.title.clone());
+
+    // meta_description: override meta_description > series.description > site_description
+    let meta_description = series
+        .seo_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| series.description.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| config.site_description.clone());
+
+    let canonical = series
+        .canonical_url
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| canonical_for(&config.site_url, path));
+
+    let og_title = series
+        .og_title
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| series.title.clone());
+
+    let og_description = series
+        .og_description
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| meta_description.clone());
+
+    let og_image = featured_media_url;
+    let og_type = "website";
+    let robots_noindex = series.robots_noindex != 0;
+    let focus_keyword = series.focus_keyword.clone();
+
+    ResolvedSeo {
+        page_title,
+        meta_description,
+        canonical,
+        og_title,
+        og_description,
+        og_image,
+        og_type,
+        robots_noindex,
+        json_ld,
+        focus_keyword,
+    }
+}
+
+/// Obtiene la URL absoluta de la imagen OG desde og_image_id.
+#[allow(dead_code)] // API pública de SEO (Model B): retenida para el render público.
 pub async fn fetch_og_image_url(
     pool: &sqlx::SqlitePool,
     site_url: &str,
     og_image_id: Option<&str>,
-    featured_media_id: Option<&str>,
 ) -> Option<String> {
-    // Prioridad: og_image_id > featured_media_id
-    let media_id = og_image_id.or(featured_media_id);
-    if let Some(id) = media_id {
+    if let Some(id) = og_image_id {
         let row = sqlx::query("SELECT filename FROM media_files WHERE id = ?")
             .bind(id)
             .fetch_optional(pool)
@@ -480,37 +444,98 @@ pub async fn fetch_og_image_url(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::models::Post;
+    use crate::models::episode::{Episode, EpisodeStatus};
+    use crate::models::meta::AudioMeta;
+    use crate::models::meta::EpisodeMeta;
+    use crate::models::page::{Page, PageStatus};
+    use crate::models::series::{Series, SeriesStatus, SeriesType};
+    use chrono::DateTime;
 
-    fn sample_post_with_seo() -> Post {
-        Post {
-            id: "01TEST".into(),
-            slug: "hola".into(),
-            post_type: "post".into(),
-            title: "Hola Mundo".into(),
-            summary: Some("Resumen del post".into()),
-            content_md: "md".into(),
-            content_html: "<p>md</p>".into(),
-            status: "published".into(),
-            visibility: "public".into(),
-            password_hash: None,
-            published_at: Some("2026-01-02 03:04:05".into()),
-            created_at: "2026-01-01 00:00:00".into(),
-            updated_at: "2026-01-01 00:00:00".into(),
-            tutorial_id: None,
-            featured_media_id: Some("media-123".into()),
-            external_id: None,
-            chapter_order: 0,
-            // SEO fields
-            meta_title: None,
-            meta_description: None,
+    fn sample_series(kind: SeriesType) -> Series {
+        Series {
+            id: 1,
+            slug: "mi-serie".to_string(),
+            r#type: kind,
+            title: "Mi Serie".to_string(),
+            description: Some("Descripción de la serie".to_string()),
+            description_html: None,
+            intro_content_md: None,
+            intro_content_html: None,
+            cover_image: None,
+            seo_title: None,
+            seo_description: None,
+            seo_json_ld: None,
             canonical_url: None,
             og_title: None,
             og_description: None,
-            og_image_id: None,
             robots_noindex: 0,
             focus_keyword: None,
-            template_name: None,
+            allow_comments_on_intro: false,
+            default_season: 1,
+            sort_order: 0,
+            status: SeriesStatus::Published,
+            created_at: "2026-01-01 00:00:00".to_string(),
+            updated_at: "2026-01-01 00:00:00".to_string(),
+        }
+    }
+
+    fn sample_episode() -> Episode {
+        Episode {
+            id: 10,
+            series_id: 1,
+            number: 3,
+            season: 1,
+            slug: "hola-mundo".to_string(),
+            title: "Hola Mundo".to_string(),
+            content_md: "# Hola".to_string(),
+            content_html: "<h1>Hola</h1>".to_string(),
+            excerpt: Some("Resumen del episodio".to_string()),
+            seo_title: None,
+            seo_description: None,
+            seo_json_ld: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            robots_noindex: 0,
+            focus_keyword: None,
+            status: EpisodeStatus::Published,
+            published_at: Some(
+                DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+            ),
+            scheduled_at: None,
+            meta: EpisodeMeta::default(),
+            sort_order: 0,
+            created_at: "2026-01-01 00:00:00".to_string(),
+            updated_at: "2026-01-01 00:00:00".to_string(),
+            template_name: "episode.html".to_string(),
+        }
+    }
+
+    fn sample_page() -> Page {
+        Page {
+            id: 20,
+            slug: "acerca-de".to_string(),
+            title: "Acerca de".to_string(),
+            content_md: "# Acerca de".to_string(),
+            content_html: "<h1>Acerca de</h1>".to_string(),
+            seo_title: None,
+            seo_description: Some("Página acerca de".to_string()),
+            seo_json_ld: None,
+            status: PageStatus::Published,
+            template: "page.html".to_string(),
+            created_at: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            updated_at: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            robots_noindex: 0,
+            focus_keyword: None,
         }
     }
 
@@ -523,43 +548,109 @@ mod tests {
     }
 
     #[test]
-    fn resolve_seo_uses_derived_when_no_overrides() {
-        let post = sample_post_with_seo();
-        let config = site_config();
-        let json_ld = "{}".to_string();
-
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, json_ld);
-
-        // page_title: solo title (la plantilla añade " - site_name")
-        assert_eq!(resolved.page_title, "Hola Mundo");
-        // meta_description: summary > site_description
-        assert_eq!(resolved.meta_description, "Resumen del post");
-        // canonical: derived
-        assert_eq!(resolved.canonical, "https://example.com/post/hola/");
-        // og_title: post.title
-        assert_eq!(resolved.og_title, "Hola Mundo");
-        // og_description: meta_description
-        assert_eq!(resolved.og_description, "Resumen del post");
-        // og_image: None (no featured_media_url passed)
-        assert_eq!(resolved.og_image, None);
-        // robots_noindex: false
-        assert!(!resolved.robots_noindex);
+    fn canonical_is_absolute_and_trailing_slashed() {
+        let c = canonical_for("https://example.com/", "/post/hola/");
+        assert_eq!(c, "https://example.com/post/hola/");
+        let c2 = canonical_for("https://example.com", "post/hola");
+        assert_eq!(c2, "https://example.com/post/hola/");
     }
 
     #[test]
-    fn resolve_seo_uses_overrides_when_present() {
-        let mut post = sample_post_with_seo();
-        post.meta_title = Some("Custom Title".into());
-        post.meta_description = Some("Custom description".into());
-        post.canonical_url = Some("https://custom.com/canonical/".into());
-        post.og_title = Some("Custom OG Title".into());
-        post.og_description = Some("Custom OG desc".into());
-        post.robots_noindex = 1;
+    fn json_ld_episode_post_is_blog_posting() {
+        let s = sample_series(SeriesType::Post);
+        let e = sample_episode();
+        let ld = json_ld_for_episode(&s, &e);
+        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
+        assert_eq!(v["@type"], "BlogPosting");
+        assert_eq!(v["@context"], "https://schema.org");
+        assert_eq!(v["url"], "/mi-serie/hola-mundo/");
+    }
 
+    #[test]
+    fn json_ld_episode_podcast_is_podcast_episode() {
+        let s = sample_series(SeriesType::Podcast);
+        let mut e = sample_episode();
+        e.meta.audio = Some(AudioMeta {
+            url: "https://cdn.example/ep.mp3".to_string(),
+            duration: Some(120),
+            guid: None,
+            size_bytes: None,
+            mime: Some("audio/mpeg".to_string()),
+        });
+        let ld = json_ld_for_episode(&s, &e);
+        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
+        assert_eq!(v["@type"], "PodcastEpisode");
+        assert_eq!(v["associatedMedia"]["@type"], "AudioObject");
+        assert_eq!(
+            v["associatedMedia"]["contentUrl"],
+            "https://cdn.example/ep.mp3"
+        );
+    }
+
+    #[test]
+    fn json_ld_episode_show_is_video_object() {
+        let s = sample_series(SeriesType::Show);
+        let e = sample_episode();
+        let ld = json_ld_for_episode(&s, &e);
+        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
+        assert_eq!(v["@type"], "VideoObject");
+    }
+
+    #[test]
+    fn json_ld_page_is_web_page() {
+        let p = sample_page();
+        let ld = json_ld_for_page(&p, "https://example.com");
+        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
+        assert_eq!(v["@type"], "WebPage");
+        assert_eq!(v["url"], "https://example.com/acerca-de/");
+    }
+
+    #[test]
+    fn json_ld_series_is_item_list() {
+        let s = sample_series(SeriesType::Post);
+        let ld = json_ld_for_series(&s, "https://example.com");
+        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
+        assert_eq!(v["@type"], "ItemList");
+        assert_eq!(v["name"], "Mi Serie");
+    }
+
+    #[test]
+    fn resolve_seo_episode_uses_derived_when_no_overrides() {
+        let e = sample_episode();
+        let s = sample_series(SeriesType::Post);
         let config = site_config();
         let json_ld = "{}".to_string();
 
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, json_ld);
+        let resolved = resolve_seo_episode(&e, &s, "/mi-serie/hola-mundo/", &config, None, json_ld);
+
+        assert_eq!(resolved.page_title, "Hola Mundo");
+        assert_eq!(resolved.meta_description, "Resumen del episodio");
+        assert_eq!(
+            resolved.canonical,
+            "https://example.com/mi-serie/hola-mundo/"
+        );
+        assert_eq!(resolved.og_title, "Hola Mundo");
+        assert_eq!(resolved.og_description, "Resumen del episodio");
+        assert_eq!(resolved.og_image, None);
+        assert!(!resolved.robots_noindex);
+        assert_eq!(resolved.og_type, "article");
+    }
+
+    #[test]
+    fn resolve_seo_episode_uses_overrides_when_present() {
+        let mut e = sample_episode();
+        e.seo_title = Some("Custom Title".into());
+        e.seo_description = Some("Custom description".into());
+        e.canonical_url = Some("https://custom.com/canonical/".into());
+        e.og_title = Some("Custom OG Title".into());
+        e.og_description = Some("Custom OG desc".into());
+        e.robots_noindex = 1;
+
+        let s = sample_series(SeriesType::Post);
+        let config = site_config();
+        let json_ld = "{}".to_string();
+
+        let resolved = resolve_seo_episode(&e, &s, "/mi-serie/hola-mundo/", &config, None, json_ld);
 
         assert_eq!(resolved.page_title, "Custom Title");
         assert_eq!(resolved.meta_description, "Custom description");
@@ -570,232 +661,63 @@ mod tests {
     }
 
     #[test]
-    fn resolve_seo_fallback_chain_for_meta_description() {
-        // 1. meta_description override
-        let mut post = sample_post_with_seo();
-        post.meta_description = Some("Override desc".into());
+    fn resolve_seo_page_uses_derived_when_no_overrides() {
+        let p = sample_page();
         let config = site_config();
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
-        assert_eq!(resolved.meta_description, "Override desc");
+        let json_ld = "{}".to_string();
 
-        // 2. summary (no meta_description)
-        post.meta_description = None;
-        post.summary = Some("Post summary".into());
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
-        assert_eq!(resolved.meta_description, "Post summary");
+        let resolved = resolve_seo_page(&p, "/acerca-de/", &config, None, json_ld);
 
-        // 3. site_description (no meta_description, no summary)
-        post.summary = None;
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
+        assert_eq!(resolved.page_title, "Acerca de");
+        assert_eq!(resolved.meta_description, "Página acerca de");
+        assert_eq!(resolved.canonical, "https://example.com/acerca-de/");
+        assert_eq!(resolved.og_title, "Acerca de");
+        assert_eq!(resolved.og_description, "Página acerca de");
+        assert_eq!(resolved.og_image, None);
+        assert!(!resolved.robots_noindex);
+        assert_eq!(resolved.og_type, "website");
+    }
+
+    #[test]
+    fn resolve_seo_series_uses_derived_when_no_overrides() {
+        let s = sample_series(SeriesType::Post);
+        let config = site_config();
+        let json_ld = "{}".to_string();
+
+        let resolved = resolve_seo_series(&s, "/mi-serie/", &config, None, json_ld);
+
+        assert_eq!(resolved.page_title, "Mi Serie");
+        assert_eq!(resolved.meta_description, "Descripción de la serie");
+        assert_eq!(resolved.canonical, "https://example.com/mi-serie/");
+        assert_eq!(resolved.og_title, "Mi Serie");
+        assert_eq!(resolved.og_description, "Descripción de la serie");
+        assert_eq!(resolved.og_image, None);
+        assert!(!resolved.robots_noindex);
+        assert_eq!(resolved.og_type, "website");
+    }
+
+    #[test]
+    fn resolve_seo_series_meta_description_falls_back_to_site_when_empty() {
+        let mut s = sample_series(SeriesType::Post);
+        s.description = Some("   ".into());
+        let config = site_config();
+        let json_ld = "{}".to_string();
+
+        let resolved = resolve_seo_series(&s, "/mi-serie/", &config, None, json_ld);
+
         assert_eq!(resolved.meta_description, "Descripción del sitio");
     }
 
     #[test]
-    fn resolve_seo_og_image_priority_og_image_id_over_featured() {
-        // This is tested via fetch_og_image_url in integration tests
-        // Here we just verify the priority logic in resolve_seo
-        let post = sample_post_with_seo();
+    fn resolve_seo_series_seo_description_overrides_series_description() {
+        let mut s = sample_series(SeriesType::Post);
+        s.seo_description = Some("SEO de la serie".into());
         let config = site_config();
+        let json_ld = "{}".to_string();
 
-        // og_image_from_media (from og_image_id) takes priority over featured_media_url
-        let resolved = resolve_seo(
-            &post,
-            "/post/hola/",
-            &config,
-            Some("https://example.com/media/featured.jpg".into()),
-            Some("https://example.com/media/og.jpg".into()),
-            "{}".into(),
-        );
-        assert_eq!(
-            resolved.og_image,
-            Some("https://example.com/media/og.jpg".into())
-        );
+        let resolved = resolve_seo_series(&s, "/mi-serie/", &config, None, json_ld);
 
-        // Only featured_media_url
-        let resolved = resolve_seo(
-            &post,
-            "/post/hola/",
-            &config,
-            Some("https://example.com/media/featured.jpg".into()),
-            None,
-            "{}".into(),
-        );
-        assert_eq!(
-            resolved.og_image,
-            Some("https://example.com/media/featured.jpg".into())
-        );
-
-        // Neither
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
-        assert_eq!(resolved.og_image, None);
-    }
-
-    #[test]
-    fn resolve_seo_robots_noindex_only_when_set() {
-        let mut post = sample_post_with_seo();
-        let config = site_config();
-
-        post.robots_noindex = 0;
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
-        assert!(!resolved.robots_noindex);
-
-        post.robots_noindex = 1;
-        let resolved = resolve_seo(&post, "/post/hola/", &config, None, None, "{}".into());
-        assert!(resolved.robots_noindex);
-    }
-
-    // Original JSON-LD tests
-    fn sample_post(post_type: &str) -> Post {
-        Post {
-            id: "01TEST".into(),
-            slug: "hola".into(),
-            post_type: post_type.into(),
-            title: "Hola".into(),
-            summary: Some("Resumen".into()),
-            content_md: "md".into(),
-            content_html: "<p>md</p>".into(),
-            status: "published".into(),
-            visibility: "public".into(),
-            password_hash: None,
-            published_at: Some("2026-01-02 03:04:05".into()),
-            created_at: "2026-01-01 00:00:00".into(),
-            updated_at: "2026-01-01 00:00:00".into(),
-            tutorial_id: None,
-            featured_media_id: None,
-            external_id: None,
-            chapter_order: 0,
-            // SEO fields
-            meta_title: None,
-            meta_description: None,
-            canonical_url: None,
-            og_title: None,
-            og_description: None,
-            og_image_id: None,
-            robots_noindex: 0,
-            focus_keyword: None,
-            template_name: None,
-        }
-    }
-
-    #[test]
-    fn canonical_is_absolute_and_trailing_slashed() {
-        let c = canonical_for("https://example.com/", "/post/hola/");
-        assert_eq!(c, "https://example.com/post/hola/");
-        let c2 = canonical_for("https://example.com", "post/hola");
-        assert_eq!(c2, "https://example.com/post/hola/");
-    }
-
-    #[test]
-    fn json_ld_post_is_article_with_required_fields() {
-        let post = sample_post("post");
-        let ld = json_ld_for_post(
-            &post,
-            "https://example.com",
-            "Lorenzo",
-            "https://example.com/post/hola/",
-            None,
-        );
-        let v: Value = serde_json::from_str(&ld).expect("JSON válido");
-        assert_eq!(v["@type"], "Article");
-        assert_eq!(v["headline"], "Hola");
-        assert_eq!(v["url"], "https://example.com/post/hola/");
-        assert_eq!(v["author"]["name"], "Lorenzo");
-        assert!(v.get("datePublished").is_some());
-    }
-
-    #[test]
-    fn json_ld_type_mapping_covers_all_post_types() {
-        let cases = [
-            ("post", "Article"),
-            ("page", "WebPage"),
-            ("note", "NotePage"),
-            ("tutorial", "HowTo"),
-            ("chapter", "Chapter"),
-            ("podcast", "PodcastEpisode"),
-            ("software", "SoftwareApplication"),
-        ];
-        for (pt, expected) in cases {
-            let post = sample_post(pt);
-            let ld = json_ld_for_post(
-                &post,
-                "https://example.com",
-                "A",
-                "https://example.com/x/",
-                None,
-            );
-            let v: Value = serde_json::from_str(&ld).unwrap();
-            assert_eq!(v["@type"], expected, "tipo para {pt}");
-        }
-    }
-
-    #[test]
-    fn json_ld_podcast_includes_media() {
-        let post = sample_post("podcast");
-        let ep = PodcastEpisodeRow {
-            audio_url: "https://cdn/ep.mp3".into(),
-            audio_type: "audio/mpeg".into(),
-            duration_seconds: 120,
-            episode_number: Some(1),
-            season_number: Some(2),
-            episode_type: "full".into(),
-            explicit: false,
-            guid: Some("g".into()),
-        };
-        let ld = json_ld_for_podcast(
-            &post,
-            Some(&ep),
-            "https://example.com",
-            "Lorenzo",
-            "https://example.com/podcast/hola/",
-        );
-        let v: Value = serde_json::from_str(&ld).unwrap();
-        assert_eq!(v["@type"], "PodcastEpisode");
-        assert_eq!(v["associatedMedia"]["contentUrl"], "https://cdn/ep.mp3");
-        assert_eq!(v["author"]["name"], "Lorenzo");
-    }
-
-    #[test]
-    fn json_ld_software_includes_version() {
-        let post = sample_post("software");
-        let sw = SoftwareProfileRow {
-            version: "1.0.0".into(),
-            license: Some("MIT".into()),
-            repository_url: Some("https://repo".into()),
-            download_url: None,
-            platform: "linux".into(),
-            architecture: "x86_64".into(),
-        };
-        let ld = json_ld_for_software(
-            &post,
-            Some(&sw),
-            "https://example.com",
-            "Lorenzo",
-            "https://example.com/software/hola/",
-        );
-        let v: Value = serde_json::from_str(&ld).unwrap();
-        assert_eq!(v["@type"], "SoftwareApplication");
-        assert_eq!(v["softwareVersion"], "1.0.0");
-        assert_eq!(v["codeRepository"], "https://repo");
-    }
-
-    #[test]
-    fn json_ld_tutorial_index_contains_howto_and_chapters() {
-        let tutorial = sample_post("tutorial");
-        let mut ch = sample_post("chapter");
-        ch.slug = "cap-1".into();
-        ch.title = "Cap 1".into();
-        ch.chapter_order = 1;
-        let ld = json_ld_for_tutorial_index(
-            &tutorial,
-            &[ch],
-            "https://example.com",
-            "Lorenzo",
-            "https://example.com/tutorial/hola/",
-        );
-        let v: Value = serde_json::from_str(&ld).unwrap();
-        let graph = v["@graph"].as_array().expect("graph");
-        assert!(graph.iter().any(|n| n["@type"] == "HowTo"));
-        assert!(graph.iter().any(|n| n["@type"] == "Chapter"));
+        assert_eq!(resolved.meta_description, "SEO de la serie");
     }
 
     #[test]
