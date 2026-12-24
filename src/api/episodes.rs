@@ -179,7 +179,7 @@ pub async fn create_episode(
         }
     }
     let input = NewEpisode {
-        series_id,
+        series_id: Some(series_id),
         number,
         season,
         slug,
@@ -272,13 +272,13 @@ pub async fn update_episode(
     let existing = episode_repo::get_by_id(&state.db.read_pool, &id.to_string()).await?;
 
     // --- Determinar la serie destino ---
-    let destination_series_id = payload.series_id.unwrap_or(existing.series_id);
+    let destination_series_id = payload.series_id.or(existing.series_id);
     let series = crate::content::series_repo::get_by_id(
         &state.db.read_pool,
-        &destination_series_id.to_string(),
+        &destination_series_id.unwrap_or(0).to_string(),
     )
     .await
-    .map_err(|_| AppError::NotFound(format!("serie {destination_series_id} no encontrada")))?;
+    .map_err(|_| AppError::NotFound(format!("serie {:?} no encontrada", destination_series_id)))?;
 
     // --- Validar slug reservado ---
     let slug = payload

@@ -3,7 +3,8 @@
 
 use skribo::content::repos::{
     create_episode, get_by_id_episode, get_by_number_episode, get_by_slug_episode,
-    list_by_series_episode, next_number_episode, publish_episode, search_fts_episode, NewEpisode,
+    list_by_series_episode, list_pages_without_series, next_number_episode, publish_episode,
+    search_fts_episode, NewEpisode,
 };
 use skribo::models::{EpisodeMeta, EpisodeStatus};
 use sqlx::SqlitePool;
@@ -50,7 +51,7 @@ async fn test_pool() -> (SqlitePool, TempDir) {
 
 fn new_episode(series_id: i64, number: i32, season: i16, slug: &str, title: &str) -> NewEpisode {
     NewEpisode {
-        series_id,
+        series_id: Some(series_id),
         number,
         season,
         slug: slug.to_string(),
@@ -77,7 +78,7 @@ async fn episode_repo_create_and_get() {
     let created = create_episode(&pool, &ep).await.unwrap();
     assert_eq!(created.title, "Pilot Episode");
     assert_eq!(created.number, 1);
-    assert_eq!(created.series_id, 1);
+    assert_eq!(created.series_id, Some(1));
 
     // Get by id
     let got = get_by_id_episode(&pool, &created.id.to_string())
@@ -219,4 +220,93 @@ async fn episode_repo_search_fts_preserves_meta() {
     assert_eq!(res.total, 1);
     assert_eq!(res.items.len(), 1);
     assert_eq!(res.items[0].episode.meta.gist_id.as_deref(), Some("abc123"));
+}
+
+// ─── PLAN-039: Page is Episode without series (series_id IS NULL) ──────────
+// RED phase: estos tests fallan porque `episodes.series_id` es NOT NULL y
+// `Episode::series_id` es `i64` (no `Option<i64>`).
+
+#[tokio::test]
+async fn episode_repo_create_episode_without_series() {
+    let (pool, _dir) = test_pool().await;
+
+    // Crear un episode sin serie (series_id = NULL): una "page"
+    let ep = new_episode_without_series("about", "About");
+    let created = create_episode(&pool, &ep).await.unwrap();
+
+    // Verificar que se persistió con series_id NULL
+    assert!(
+        created.series_id.is_none(),
+        "series_id debe ser None para una page"
+    );
+    assert_eq!(created.slug, "about");
+    assert_eq!(created.title, "About");
+
+    // Recuperar de la BD y verificar
+    let fetched = get_by_id_episode(&pool, &created.id.to_string())
+        .await
+        .unwrap();
+    assert!(
+        fetched.series_id.is_none(),
+        "series_id recuperado debe ser None"
+    );
+    assert_eq!(fetched.slug, "about");
+}
+
+#[tokio::test]
+async fn episode_repo_list_pages_without_series() {
+    let (pool, _dir) = test_pool().await;
+
+    let ep1 = new_episode_without_series("about", "About");
+    create_episode(&pool, &ep1).await.unwrap();
+    let ep2 = new_episode_without_series("contacto", "Contacto");
+    create_episode(&pool, &ep2).await.unwrap();
+
+    // Crear un episode normal en serie 1 para verificar que no aparece
+    let normal = new_episode(1, 1, 1, "normal-ep", "Normal Episode");
+    create_episode(&pool, &normal).await.unwrap();
+
+    // Listar solo episodes sin serie (pages)
+    let pages = list_pages_without_series(&pool).await.unwrap();
+    assert_eq!(
+        pages.len(),
+        2,
+        "debe haber exactamente 2 pages sin serie (excluye episodes con serie)"
+    );
+    assert!(pages.iter().all(|p| p.series_id.is_none()));
+}
+
+#[tokio::test]
+async fn episode_without_series_has_page_like_url() {
+    let ep = new_episode_without_series("about", "About");
+
+    // URL de una page sin serie: /about/ (slug directo, sin prefijo de serie)
+    let url = skribo::public::urls::page_public_url(&ep.slug);
+    assert_eq!(
+        url, "/about/",
+        "la URL de una page sin serie debe ser /<slug>/, sin prefijo de serie"
+    );
+}
+
+// Helper: construir un NewEpisode sin serie (series_id = None)
+fn new_episode_without_series(slug: &str, title: &str) -> NewEpisode {
+    NewEpisode {
+        series_id: None,
+        number: 0,
+        season: 1,
+        slug: slug.to_string(),
+        title: title.to_string(),
+        content_md: "# Page".to_string(),
+        content_html: "<p>Page</p>".to_string(),
+        excerpt: None,
+        seo_title: None,
+        seo_description: None,
+        seo_json_ld: None,
+        status: EpisodeStatus::Draft,
+        published_at: None,
+        scheduled_at: None,
+        meta: skribo::models::EpisodeMeta::default(),
+        sort_order: 0,
+        template_name: "page.html".to_string(),
+    }
 }
