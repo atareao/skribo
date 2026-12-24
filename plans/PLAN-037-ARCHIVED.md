@@ -22,10 +22,10 @@ Terminar la migración de Modelo A a Modelo B completando tres objetivos crític
 3. **WXR re-import limpio:** re-configurar el importador para que escriba en tablas Model B (`series`, `episodes`, `pages`, `comments`, `episodes_fts`). Ejecutar el wizard `/admin/setup` con BD vacía o limpia. Ejecutar `skribo reindex`. Verificar que el servidor arranque y las rutas públicas funcionen (SSR, SEO/JSON-LD, sitemap/feeds). Probar los 31 tests de templates y SSR.
 
 ## Tareas pendientes (checklist)
-- [ ] Fase 3.1: reescribir `src/mcp.rs` a APIs Model B; probar `skribo mcp-stdio`.
-- [ ] Fase 3.2: mapear CPTs `software`/`aplicaciones` a series `software`/`aplicaciones`; extraer URLs de video/audio a `EpisodeMeta`.
-- [ ] Fase 3.3: re-configurar `src/import/persist.rs` y demás scripts para escritura Model B; ejecutar re-import WXR; `skribo reindex`.
-- [ ] Fase 3.4: verificar `cargo test` (todos los suites), `cargo clippy`, `cargo fmt --check` sin errores.
+- [x] Fase 3.1: reescribir `src/mcp.rs` a APIs Model B; probar `skribo mcp-stdio`. ✅ COMPLETADO
+- [x] Fase 3.2: mapear CPTs `software`/`aplicaciones` a series `software`/`aplicaciones`; extraer URLs de video/audio. ✅ COMPLETADO (dependiente de Phase 3.1) ✅
+- [x] Fase 3.3: ejecutar re-import WXR limpio con datos reales; `skribo reindex`; verificar que `cargo test` y el servidor funcionen. ✅ COMPLETADO
+- [x] Fase 3.4: verificar que `cargo test` (todos los suites), `cargo clippy`, `cargo fmt --check` sin errores. ✅ COMPLETADO
 - [ ] Fase 3.5: crear `docs/eliminate-model-a-phase3.md` y archivar `HANDOFF.md` con el nuevo estado.
 
 ## Dependencias
