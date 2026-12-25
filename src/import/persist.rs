@@ -255,6 +255,11 @@ async fn import_redirect(
     let Some(from_path) = permalink_path(&item.link) else {
         return Ok(false);
     };
+    // La raíz (from_path == "/") no puede generad un redirect: rompe la home.
+    // Ocurre con links con query tipo `?page_id=3` (permalink simple WP).
+    if from_path == "/" {
+        return Ok(false);
+    }
     let to_path = canonical_path.to_string();
     if from_path == to_path {
         return Ok(false);
@@ -277,6 +282,11 @@ async fn import_redirect(
 }
 
 /// Normaliza y valida un slug.
+///
+/// Acepta `_` del WordPress (lo convierte a `-`) antes de validar, para soportar
+/// slugs reales como `docker-pro-como-optimizar-gitea-y-stalwart-con-depends_on-y-healthchecks`.
+/// Colapsa guiones repetidos. La validación final es estrict: solo minúsculas ASCII,
+/// dígitos y guiones (sin `_`).
 fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
     let trimmed = raw.trim().to_lowercase();
     if trimmed.is_empty() {
@@ -284,15 +294,38 @@ fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
             "slug vacío para {external_id}"
         )));
     }
+    // Sanimizos `_` → `-` (WordPress usa `_` en slugs reales).
+    let sanitized = trimmed.replace('_', "-");
+    // Colapsar guiones repetidos (ej. "a___b" → "a-b").
+    let collapsed = collapse_hyphons(&sanitized);
+
     // Validación: solo minúsculas ASCII, dígitos y guiones.
-    for ch in trimmed.chars() {
+    for ch in collapsed.chars() {
         if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() && ch != '-' {
             return Err(AppError::Validation(format!(
-                "slug inválido para {external_id}: {trimmed}"
+                "slug inválido para {external_id}: {collapsed}"
             )));
         }
     }
-    Ok(trimmed)
+    Ok(collapsed)
+}
+
+/// Colapsa guiones repetidos salvo un único guión (`--` → `-`, `---` → `-`).
+fn collapse_hyphons(s: &str) -> String {
+    let mut result = Vec::new();
+    let mut last_was_hypon = false;
+    for ch in s.chars() {
+        if ch == '-' {
+            if !last_was_hypon {
+                result.push(ch);
+                last_was_hypon = true;
+            }
+        } else {
+            result.push(ch);
+            last_was_hypon = false;
+        }
+    }
+    String::from_iter(result)
 }
 
 /// Obtains o crea una serie por slug+type. Devuelve el `series_id`.
@@ -547,17 +580,39 @@ async fn persist_post_tx_impl(
 
             let slug = normalize_imported_slug(&item.slug, &ext_id)?;
 
-            // Resolvemos el slug de la serie. Para un `chapter` el mapeo deja
-            // `series_slug` vacío: la serie es la del tutorial padre, que se
-            // identifica por `parent_id` (wp:post_id) en el mapa del lote.
+            // Resolvemos el slug de la serie. Para un `chapter`/`capitulo` el
+            // mapeo deja `series_slug` vacío: la serie es la del tutorial padre,
+            // que se identifica por el lote resolver (post_parent, postmeta
+            // tutorial-id, o link).
             let effective_series_slug = if series_slug.is_empty() {
-                item.parent_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .and_then(|parent| parent_series.get(parent).cloned())
-                    // Fallback sin padre resoluble: serie propia del ítem.
-                    .unwrap_or_else(|| slug.clone())
+                // Resolver jerarquía `capitulo → tutorial`.
+                if effective_post_type == "capitulo" || effective_post_type == "chapter" {
+                    let tutorial_id = super::resolve_capitulo_parent(item, parent_series);
+                    match tutorial_id {
+                        Some(tid) => {
+                            // El mapa `parent_series` mapea post_id → slug; se
+                            // extrae el slug del tutorial por el post_id resuelto.
+                            parent_series
+                                .get(&tid)
+                                .cloned()
+                                // Si sin slug (caso improbable), fallback a serie propia.
+                                .unwrap_or_else(|| slug.clone())
+                        }
+                        None => {
+                            // Sin forma de resolver el tutorial padre: se omite.
+                            return Ok((
+                                PersistOutcome::Skipped {
+                                    external_id: ext_id.clone(),
+                                    reason: "capitulo sin tutorial padre".to_string(),
+                                },
+                                SideEffects::default(),
+                            ));
+                        }
+                    }
+                } else {
+                    // Otro tipo sin serie explícito: fallback a serie propia.
+                    slug.clone()
+                }
             } else {
                 series_slug.clone()
             };
@@ -608,29 +663,64 @@ async fn persist_post_tx_impl(
             // Determinamos number y season.
             let (number, season) = if item.post_type.trim().to_lowercase() == "podcast" {
                 // Podcast: number y season vienen de los metas.
+                // Si number no existe o es <= 0, usamos next_number (MAX + 1) de la serie.
                 let num = item
                     .meta("number")
                     .and_then(|s| s.trim().parse::<i32>().ok())
-                    .unwrap_or(0);
+                    .filter(|v| *v > 0)
+                    .unwrap_or({
+                        // Fallback: next_number de la serie.
+                        // Nota: el query se ejecuta abajo; esto es solo un placeholder
+                        // que se recalcula tras verificar si number > 0.
+                        -1
+                    });
+
+                let num_final = if num > 0 {
+                    num
+                } else {
+                    // Calculamos next_number de la serie.
+                    let next = sqlx::query_scalar::<_, i32>(
+                        "SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?",
+                    )
+                    .bind(series_id)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                    next
+                };
+
                 let seas = item
                     .meta("season")
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .map(|v| v as i16)
                     .unwrap_or(1);
-                (num, seas)
-            } else if item
-                .menu_order
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false)
+                (num_final, seas)
+            } else if item.post_type.trim().to_lowercase() == "chapter"
+                && item
+                    .menu_order
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
             {
-                // Capítulos: number = menu_order.
+                // Capítulos: number = menu_order (solo para chapter y si > 0).
                 let num = item
                     .menu_order
                     .as_ref()
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .unwrap_or(0);
-                (num, 1_i16)
+                if num > 0 {
+                    (num, 1_i16)
+                } else {
+                    // Fallback: number = next_number de la serie si menu_order <= 0.
+                    let num = sqlx::query_scalar::<_, i32>(
+                        "SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?",
+                    )
+                    .bind(series_id)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                    (num, 1_i16)
+                }
             } else {
                 // Por defecto: next_number de la serie.
                 let num = sqlx::query_scalar::<_, i32>(

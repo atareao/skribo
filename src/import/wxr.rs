@@ -836,6 +836,33 @@ struct WxrItemBuilder {
 
 impl WxrItemBuilder {
     fn build(self) -> WxrItem {
+        // El fix: para los comments que no tienen un wp:comment_post_id explícito,
+        // se asigna el post_id del ítem (estándar WXR de WordPress no emite
+        // wp:comment_post_id; los comments son anidados dentro de su <item>).
+        let comments_with_inherited_post_id = self
+            .comments
+            .into_iter()
+            .map(|c| {
+                if c.post_id.trim().is_empty() {
+                    // El comment no tiene un post_id: le asignamos el del ítem.
+                    WxrComment {
+                        comment_id: c.comment_id,
+                        post_id: self.post_id.clone(),
+                        author_name: c.author_name,
+                        author_email: c.author_email,
+                        author_url: c.author_url,
+                        content: c.content,
+                        parent_id: c.parent_id,
+                        status: c.status,
+                        created_at: c.created_at,
+                    }
+                } else {
+                    // El comment ya tiene un post_id explícito: lo preserva.
+                    c
+                }
+            })
+            .collect::<Vec<_>>();
+
         WxrItem {
             post_id: self.post_id,
             post_type: self.post_type,
@@ -851,7 +878,7 @@ impl WxrItemBuilder {
             terms: self.terms,
             thumbnail_id: self.thumbnail_id,
             attachment_url: self.attachment_url,
-            comments: self.comments,
+            comments: comments_with_inherited_post_id,
         }
     }
 }

@@ -435,6 +435,21 @@ pub fn format_report(report: &ImportReport) -> String {
         "Redirecciones creadas: {}\n",
         report.redirects_created
     ));
+    out.push_str(&format!(
+        "Comentarios creados: {}\n",
+        report.comments_created
+    ));
+    out.push_str(&format!(
+        "Comentarios omitidos: {}\n",
+        report.comments_skipped
+    ));
+    out.push_str(&format!(
+        "Comentarios errores: {}\n",
+        report.comments_errors.len()
+    ));
+    for err in &report.comments_errors {
+        out.push_str(&format!("  - {}: {}\n", err.external_id, err.reason));
+    }
     out.push_str(&format!("Omitidos: {}\n", report.skipped.len()));
     for item in &report.skipped {
         out.push_str(&format!("  - {}: {}\n", item.external_id, item.reason));

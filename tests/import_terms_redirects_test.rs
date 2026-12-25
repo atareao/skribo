@@ -194,6 +194,54 @@ async fn crea_redirect_a_ruta_de_pagina() {
 }
 
 #[tokio::test]
+async fn no_crea_redirect_cuando_la_raiz_desde_page_id() {
+    let (_dir, db) = setup_db().await;
+    // Link con query ?page_id=3 (permalink simple de WP) → path raíz "/".
+    // NO debe crearse un redirect con from_path == "/" (romparía la home).
+    let mut it = item_with_terms(
+        "3",
+        "privacy-policy",
+        "https://wp.example/?page_id=3",
+        vec![],
+    );
+    it.post_type = "page".to_string();
+
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
+
+    assert_eq!(report.created, 1, "la página se crea igual");
+    assert_eq!(
+        report.redirects_created, 0,
+        "no debe crearse un redirect de la raíz"
+    );
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM redirects")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "no redirects de ningún tipo");
+}
+
+#[tokio::test]
+async fn si_crea_redirect_con_link_normal_a_ruta() {
+    let (_dir, db) = setup_db().await;
+    let mut it = item_with_terms("7", "foo", "https://wp.example/foo/bar/", vec![]);
+    it.post_type = "page".to_string();
+
+    let report = persist_posts_batch(&db, &[it], &empty_map()).await.unwrap();
+
+    assert_eq!(report.created, 1);
+    assert_eq!(
+        report.redirects_created, 1,
+        "link normal sí crea su redirect"
+    );
+    let row = sqlx::query("SELECT from_path FROM redirects")
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("from_path"), "/foo/bar/");
+}
+
+#[tokio::test]
 async fn no_crea_redirect_cuando_la_ruta_coincide() {
     let (_dir, db) = setup_db().await;
     // La ruta canónica de un post (serie blog) es /blog/<slug>/.
