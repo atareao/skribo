@@ -291,7 +291,7 @@ mod enabled {
             let rendered = crate::markdown::render_markdown(&self.content_md);
 
             Ok(episode_repo::NewEpisode {
-                series_id: self.series_id,
+                series_id: Some(self.series_id),
                 number,
                 season,
                 slug,

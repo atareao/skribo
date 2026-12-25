@@ -129,7 +129,7 @@ mod tests {
     fn sample_episode() -> Episode {
         Episode {
             id: 10,
-            series_id: 1,
+            series_id: Some(1),
             number: 3,
             season: 1,
             slug: "hola-mundo".to_string(),

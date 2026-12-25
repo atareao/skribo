@@ -16,9 +16,9 @@ pub use crate::content::series_repo::{
 pub use crate::content::episode_repo::{
     create as create_episode, delete as delete_episode, get_by_id as get_by_id_episode,
     get_by_number as get_by_number_episode, get_by_slug as get_by_slug_episode,
-    list_by_series as list_by_series_episode, next_number as next_number_episode,
-    publish as publish_episode, search_fts as search_fts_episode, update as update_episode,
-    EpisodeWithSeries, NewEpisode,
+    list_by_series as list_by_series_episode, list_pages_without_series,
+    next_number as next_number_episode, publish as publish_episode,
+    search_fts as search_fts_episode, update as update_episode, EpisodeWithSeries, NewEpisode,
 };
 
 // Page repo functions

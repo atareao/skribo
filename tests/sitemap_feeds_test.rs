@@ -100,7 +100,7 @@ async fn seed_episode(
     let ep = create_episode(
         &db.write_pool,
         &NewEpisode {
-            series_id,
+            series_id: Some(series_id),
             number,
             season: 1,
             slug: slug.to_string(),
@@ -237,7 +237,7 @@ async fn sitemap_series_child_lists_published_episodes() {
     let _draft = create_episode(
         &db.write_pool,
         &NewEpisode {
-            series_id: series.id,
+            series_id: Some(series.id),
             number: 2,
             season: 1,
             slug: "borrador".to_string(),
@@ -334,7 +334,7 @@ async fn rss_and_atom_feeds_list_latest_episodes_with_dates() {
     let _draft = create_episode(
         &db.write_pool,
         &NewEpisode {
-            series_id: series.id,
+            series_id: Some(series.id),
             number: 3,
             season: 1,
             slug: "ep-draft".to_string(),

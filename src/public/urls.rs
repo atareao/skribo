@@ -22,6 +22,14 @@ pub(crate) fn episode_public_url(
     format!("/{series_slug}/{id}/")
 }
 
+/// Canonical public URL for a page (episode without series).
+///
+/// Formula: `/<slug>/` where `slug` is the episode slug (no series prefix).
+#[allow(dead_code)]
+pub fn page_public_url(episode_slug: &str) -> String {
+    format!("/{}/", episode_slug.trim_matches('/'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::episode_public_url;

@@ -64,7 +64,7 @@ fn new_episode(
     content_html: &str,
 ) -> skribo::content::repos::NewEpisode {
     skribo::content::repos::NewEpisode {
-        series_id,
+        series_id: Some(series_id),
         number,
         season,
         slug: slug.to_string(),
@@ -217,7 +217,7 @@ async fn search_fts_returns_unified_results_with_series_context() {
         assert!(!item.series_slug.is_empty());
         assert!(!item.series_title.is_empty());
         assert!(!item.r#type.is_empty());
-        assert!(item.episode.series_id > 0);
+        assert!(item.episode.series_id.is_some());
         assert!(item.episode.number > 0);
         assert!(item.episode.season >= 1);
         assert!(!item.episode.title.is_empty());
@@ -229,7 +229,7 @@ async fn search_fts_returns_unified_results_with_series_context() {
         .iter()
         .find(|i| i.r#type == "podcast")
         .expect("podcast item present");
-    assert_eq!(podcast_item.episode.series_id, podcast.id);
+    assert_eq!(podcast_item.episode.series_id, Some(podcast.id));
     assert_eq!(podcast_item.series_slug, "atareao");
     assert_eq!(podcast_item.series_title, "Atareao con Linux");
     assert_eq!(podcast_item.episode.number, 42);

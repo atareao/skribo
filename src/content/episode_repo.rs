@@ -44,7 +44,7 @@ fn episode_meta_to_json(meta: &EpisodeMeta) -> String {
 /// Payload para creación/actualización de episodio.
 #[derive(Debug, Clone, Default)]
 pub struct NewEpisode {
-    pub series_id: i64,
+    pub series_id: Option<i64>,
     pub number: i32,
     pub season: i16,
     pub slug: String,
@@ -108,7 +108,73 @@ pub async fn create(pool: &SqlitePool, input: &NewEpisode) -> AppResult<Episode>
     if let Err(e) = result {
         return Err(map_db_error(e));
     }
-    get_by_slug(pool, input.series_id, &input.slug).await
+    // Return the created episode by id (we don't know it yet from the above query,
+    // so we need to fetch it - for episodes with series_id, we can use slug lookup)
+    if let Some(sid) = input.series_id {
+        get_by_slug(pool, sid, &input.slug).await
+    } else {
+        // For episodes without series, we need to fetch by a different method
+        // We'll fetch the most recent one with this slug and no series
+        get_by_slug_without_series(pool, &input.slug).await
+    }
+}
+
+/// Get episode by slug when series_id is NULL (for pages).
+pub async fn get_by_slug_without_series(pool: &SqlitePool, slug: &str) -> AppResult<Episode> {
+    let sql = format!(
+        "SELECT {} FROM episodes WHERE series_id IS NULL AND slug = ?",
+        EPISODE_COLUMNS
+    );
+    let row = sqlx::query(&sql)
+        .bind(slug)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?;
+    match row {
+        Some(r) => {
+            let status_str: String = r.try_get("status").unwrap_or_default();
+            let episode_status: EpisodeStatus = status_str.parse().unwrap_or(EpisodeStatus::Draft);
+            let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
+            Ok(Episode {
+                id: r.try_get("id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
+                number: r.try_get("number").unwrap_or(1),
+                season: r.try_get("season").unwrap_or(1),
+                slug: r.try_get("slug").unwrap_or_default(),
+                title: r.try_get("title").unwrap_or_default(),
+                content_md: r.try_get("content_md").unwrap_or_default(),
+                content_html: r.try_get("content_html").unwrap_or_default(),
+                excerpt: r.try_get("excerpt").ok().flatten(),
+                seo_title: r.try_get("seo_title").ok().flatten(),
+                seo_description: r.try_get("seo_description").ok().flatten(),
+                seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
+                status: episode_status,
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                meta: json_to_episode_meta(&meta_str),
+                sort_order: r.try_get("sort_order").unwrap_or(0),
+                created_at: r.try_get("created_at").unwrap_or_default(),
+                updated_at: r.try_get("updated_at").unwrap_or_default(),
+                canonical_url: r.try_get("canonical_url").ok().flatten(),
+                og_title: r.try_get("og_title").ok().flatten(),
+                og_description: r.try_get("og_description").ok().flatten(),
+                robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
+                focus_keyword: r.try_get("focus_keyword").ok().flatten(),
+                template_name: r
+                    .try_get("template_name")
+                    .unwrap_or("episode.html".to_string()),
+            })
+        }
+        None => Err(AppError::NotFound(format!(
+            "episode with slug {slug} and no series no encontrado"
+        ))),
+    }
 }
 
 // Obtiene un episodio por ID.
@@ -126,7 +192,7 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             Ok(Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),
@@ -183,7 +249,7 @@ pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppRe
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             Ok(Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),
@@ -242,7 +308,7 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             Ok(Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),
@@ -314,7 +380,7 @@ pub async fn list_by_series(
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             Ok(Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),
@@ -474,6 +540,60 @@ pub async fn next_number(pool: &SqlitePool, series_id: i64) -> AppResult<i32> {
     Ok(result)
 }
 
+/// Lista todas las episodes sin serie (pages).
+pub async fn list_pages_without_series(pool: &SqlitePool) -> AppResult<Vec<Episode>> {
+    let sql = format!(
+        "SELECT {} FROM episodes WHERE series_id IS NULL ORDER BY updated_at DESC",
+        EPISODE_COLUMNS
+    );
+    let rows = sqlx::query(&sql)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::Database)?;
+    rows.into_iter()
+        .map(|r| {
+            let status_str: String = r.try_get("status").unwrap_or_default();
+            let episode_status: EpisodeStatus = status_str.parse().unwrap_or(EpisodeStatus::Draft);
+            let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
+            Ok(Episode {
+                id: r.try_get("id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
+                number: r.try_get("number").unwrap_or(1),
+                season: r.try_get("season").unwrap_or(1),
+                slug: r.try_get("slug").unwrap_or_default(),
+                title: r.try_get("title").unwrap_or_default(),
+                content_md: r.try_get("content_md").unwrap_or_default(),
+                content_html: r.try_get("content_html").unwrap_or_default(),
+                excerpt: r.try_get("excerpt").ok().flatten(),
+                seo_title: r.try_get("seo_title").ok().flatten(),
+                seo_description: r.try_get("seo_description").ok().flatten(),
+                seo_json_ld: r.try_get("seo_json_ld").ok().flatten(),
+                status: episode_status,
+                published_at: r
+                    .try_get("published_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                scheduled_at: r
+                    .try_get("scheduled_at")
+                    .ok()
+                    .map(|dt: chrono::DateTime<chrono::Utc>| dt),
+                meta: json_to_episode_meta(&meta_str),
+                sort_order: r.try_get("sort_order").unwrap_or(0),
+                created_at: r.try_get("created_at").unwrap_or_default(),
+                updated_at: r.try_get("updated_at").unwrap_or_default(),
+                canonical_url: r.try_get("canonical_url").ok().flatten(),
+                og_title: r.try_get("og_title").ok().flatten(),
+                og_description: r.try_get("og_description").ok().flatten(),
+                robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
+                focus_keyword: r.try_get("focus_keyword").ok().flatten(),
+                template_name: r
+                    .try_get("template_name")
+                    .unwrap_or("episode.html".to_string()),
+            })
+        })
+        .collect::<AppResult<Vec<Episode>>>()
+}
+
 /// Lista los episodios publicados más recientes (cross-series), con contexto de serie.
 /// Solo incluye episodios publicados con `published_at` no nulo de series publicadas.
 pub async fn list_recent_published(
@@ -519,7 +639,7 @@ pub async fn list_recent_published(
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             let episode = Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),
@@ -618,7 +738,7 @@ pub async fn search_fts(
             let meta_str: String = r.try_get("meta").unwrap_or_else(|_| "{}".to_string());
             let episode = Episode {
                 id: r.try_get("id").unwrap_or(0),
-                series_id: r.try_get("series_id").unwrap_or(0),
+                series_id: r.try_get::<Option<i64>, _>("series_id").unwrap_or(None),
                 number: r.try_get("number").unwrap_or(1),
                 season: r.try_get("season").unwrap_or(1),
                 slug: r.try_get("slug").unwrap_or_default(),

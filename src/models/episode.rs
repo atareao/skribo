@@ -45,7 +45,7 @@ impl FromStr for EpisodeStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Episode {
     pub id: i64,
-    pub series_id: i64,
+    pub series_id: Option<i64>,
     pub number: i32,
     pub season: i16,
     pub slug: String,
