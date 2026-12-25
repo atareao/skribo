@@ -37,6 +37,7 @@ fn item_with_terms(post_id: &str, slug: &str, link: &str, terms: Vec<WxrTerm>) -
         terms,
         thumbnail_id: None,
         attachment_url: None,
+        comments: Vec::new(),
     }
 }
 

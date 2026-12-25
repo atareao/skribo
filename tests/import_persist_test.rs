@@ -37,6 +37,7 @@ fn item(post_id: &str, post_type: &str, slug: &str, title: &str) -> WxrItem {
         terms: Vec::new(),
         thumbnail_id: None,
         attachment_url: None,
+        comments: Vec::new(),
     }
 }
 

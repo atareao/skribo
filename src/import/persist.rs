@@ -19,7 +19,7 @@ use crate::models::series::{SeriesStatus, SeriesType};
 use crate::models::EpisodeStatus;
 
 use super::content::ConvertedContent;
-use super::{WxrItem, WxrTerm};
+use super::{WxrComment, WxrItem, WxrTerm};
 
 /// Resultado de persistir un único ítem WXR al Modelo B.
 #[derive(Debug, Clone)]
@@ -62,6 +62,12 @@ pub struct BatchReport {
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
+    /// Comments nuevos insertados en `comments`.
+    pub comments_created: usize,
+    /// Comments omitidos (trash `post-trashed` o ya existentes: idempotencia).
+    pub comments_skipped: usize,
+    /// Errores por comment (episode_id sin resolver, insert falló, ...).
+    pub comments_errors: Vec<ItemError>,
     /// Errores por ítem (conversión de contenido, slug inválido, ...).
     pub errors: Vec<ItemError>,
 }
@@ -513,6 +519,21 @@ async fn persist_post_tx_impl(
                 .unwrap_or_else(|| item.post_type.trim().to_lowercase());
             if effective_post_type == "tutorial" && !series_slug.is_empty() {
                 let series_title = series_title.unwrap_or_else(|| series_slug.clone());
+                // Ver si la serie ya existe pa' abras; no la cria otra vez.
+                let existing_series = sqlx::query("SELECT id FROM series WHERE slug = ?")
+                    .bind(&series_slug)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                if let Some(row) = existing_series {
+                    return Ok((
+                        PersistOutcome::AlreadyImported {
+                            external_id: ext_id.clone(),
+                            id: row.try_get::<i64, _>("id").unwrap_or(0),
+                        },
+                        SideEffects::default(),
+                    ));
+                }
                 let series_id = ensure_series(tx, &series_slug, series_type, &series_title).await?;
                 return Ok((
                     PersistOutcome::Created {
@@ -729,6 +750,118 @@ pub async fn persist_post(
     Ok(outcome)
 }
 
+/// Mapea el `<wp:comment_approved>` crudo de WordPress al estado de la tabla
+/// `comments`. Devuelve `None` para los estados que se omitan (`post-trashed`).
+fn map_comment_status(approved: &str) -> Option<&'static str> {
+    match approved.trim() {
+        "1" => Some("approved"),
+        "0" => Some("pending"),
+        "spam" => Some("spam"),
+        _ => None, // `post-trashed` (y otros): se omitan.
+    }
+}
+
+/// Persistencia de los comments de un lote WXR dentro de la transacción.
+///
+/// `episode_map` mapea el `wp:post_id` del ítem commentado al `episode.id`.
+/// Idempotencia: se omite los comments con `episode_id`+`author_name`+`created_at`
+/// ya existentes. Devuelve `(created, skipped, errors)`.
+pub async fn persist_comments_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    comments: &[WxrComment],
+    episode_map: &HashMap<String, i64>,
+) -> AppResult<(usize, usize, Vec<ItemError>)> {
+    let mut created = 0usize;
+    let mut skipped = 0usize;
+    let mut errors: Vec<ItemError> = Vec::new();
+
+    for comment in comments {
+        // El episode_id del ítem commentado: se resuelve por el mapa.
+        let episode_id = episode_map.get(comment.post_id.trim()).cloned();
+        let episode_id = match episode_id {
+            Some(id) => id,
+            None => {
+                // Ítem commentado sin episodio del lote (p. ej. skip): se
+                // omite el comment con error.
+                skipped += 1;
+                errors.push(ItemError {
+                    external_id: format!("wp:{}", comment.post_id.trim()),
+                    reason: "episode_id sin resuelto del comment".to_string(),
+                });
+                continue;
+            }
+        };
+
+        // El estado `post-trashed` (y otros no mapeables) se omite.
+        let status = match map_comment_status(&comment.status) {
+            Some(s) => s,
+            None => {
+                skipped += 1;
+                continue;
+            }
+        };
+
+        // Idempotencia: si ya existe (episode_id, author_name, created_at), omitimos.
+        let existing = sqlx::query(
+            "SELECT id FROM comments WHERE episode_id = ? AND author_name = ? \
+             AND created_at = ?",
+        )
+        .bind(episode_id)
+        .bind(&comment.author_name)
+        .bind(&comment.created_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(AppError::Database)?;
+        if existing.is_some() {
+            skipped += 1;
+            continue;
+        }
+
+        // content_html: se precompila con el pipeline de Markdown (ammonia
+        // saneado). El contenido del comment es HTML crudo de WordPress, que se
+        // pasa por la sanitización del pipeline.
+        let content_html = crate::markdown::render_markdown(&comment.content).html;
+
+        let result = sqlx::query(
+            "INSERT INTO comments (episode_id, parent_id, author_name, author_email, \
+             author_url, content_md, content_html, status, created_at, updated_at) \
+             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(episode_id)
+        .bind(&comment.author_name)
+        .bind(
+            comment
+                .author_email
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(
+            comment
+                .author_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(&comment.content)
+        .bind(&content_html)
+        .bind(status)
+        .bind(&comment.created_at)
+        .bind(now_utc())
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::Database)?;
+
+        if result.rows_affected() == 1 {
+            created += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+
+    Ok((created, skipped, errors))
+}
+
 fn report_from_import(r: super::run::ImportReport) -> BatchReport {
     BatchReport {
         created: r.items_imported,
@@ -739,6 +872,9 @@ fn report_from_import(r: super::run::ImportReport) -> BatchReport {
         media_missing: r.media_missing,
         terms_created: r.terms_created,
         redirects_created: r.redirects_created,
+        comments_created: r.comments_created,
+        comments_skipped: r.comments_skipped,
+        comments_errors: r.comments_errors,
         errors: r.errors,
     }
 }
@@ -754,6 +890,17 @@ pub async fn persist_posts_batch(
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(report_from_import(report))
+}
+
+/// Alias de [`persist_posts_batch`]: los comments del lote se insertan dentro
+/// de la propia transacción del núcleo (`run::import_items`), así que no hace
+/// falta un wrapper distinto; se conserva el nombre para los tests.
+pub async fn persist_posts_batch_with_comments(
+    db: &crate::db::Database,
+    items: &[WxrItem],
+    custom_map: &HashMap<String, String>,
+) -> AppResult<BatchReport> {
+    persist_posts_batch(db, items, custom_map).await
 }
 
 /// Persiste un lote importando también los medios adjuntos, delegando en el
