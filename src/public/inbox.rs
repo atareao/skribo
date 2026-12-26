@@ -299,7 +299,6 @@ fn is_reserved_slug(slug: &str) -> bool {
             | "post"
             | "note"
             | "tutorial"
-            | "podcast"
             | "software"
             | "category"
             | "tag"
@@ -368,4 +367,29 @@ fn extract_note(activity: &InboxActivity) -> Option<EffectiveNote<'_>> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_reserved_slug;
+
+    /// issue #115 (fix-podcast-reserved-slug): "podcast" NO debe estar en la
+    /// lista de slugs reservados — una serie publicada con slug "podcast" debe
+    /// poder resolverse por el resolutor genérico. RED hasta que se retire.
+    #[test]
+    fn podcast_slug_is_not_reserved() {
+        assert!(
+            !is_reserved_slug("podcast"),
+            "\"podcast\" must not be a reserved slug (issue #115)"
+        );
+    }
+
+    /// "search" sí debe permanecer reservado (ruta literal /search/).
+    #[test]
+    fn search_slug_remains_reserved() {
+        assert!(
+            is_reserved_slug("search"),
+            "\"search\" must remain a reserved slug"
+        );
+    }
 }
