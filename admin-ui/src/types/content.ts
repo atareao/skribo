@@ -184,6 +184,10 @@ export interface Series {
   intro_content_html?: string | null;
   allow_comments_on_intro: boolean;
   default_season: number;
+  /** Plantilla de la landing de serie (nombre de plantilla embebida o ad-hoc). */
+  template: string;
+  /** Plantilla para episodios nuevos de esta serie; null = automática. */
+  episode_template: string | null;
   status: SeriesStatus;
   sort_order?: number;
   created_at?: string;
@@ -204,6 +208,10 @@ export interface NewSeriesPayload {
   intro_content_html?: string | null;
   allow_comments_on_intro?: boolean;
   default_season?: number;
+  /** Plantilla de la landing de serie; null = automática. */
+  template?: string | null;
+  /** Plantilla para episodios nuevos; null = automática. */
+  episode_template?: string | null;
   status: string;
 }
 
@@ -234,6 +242,8 @@ export interface Episode {
   seo_description?: string | null;
   seo_json_ld?: string | null;
   status: EpisodeStatus;
+  /** Plantilla del episodio; null/ausente = automática. */
+  template?: string | null;
   published_at?: string | null;
   scheduled_at?: string | null;
   meta?: Record<string, unknown> | null;
@@ -258,6 +268,8 @@ export interface NewEpisodePayload {
   series_id?: number | null;
   scheduled_at?: string | null;
   meta?: Record<string, unknown> | null;
+  /** Plantilla del episodio; null/ausente = automática. */
+  template?: string | null;
 }
 
 export interface ListEpisodesResponse {

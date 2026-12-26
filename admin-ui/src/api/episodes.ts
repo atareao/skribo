@@ -25,7 +25,7 @@ export async function listEpisodesBySeries(seriesId: number, params: { limit?: n
   return resp.json() as Promise<ListEpisodesResponse>;
 }
 
-export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: Record<string, unknown> | null }): Promise<Episode> {
+export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: Record<string, unknown> | null; template?: string | null }): Promise<Episode> {
   const resp = await fetch(`/api/admin/series/${seriesId}/episodes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

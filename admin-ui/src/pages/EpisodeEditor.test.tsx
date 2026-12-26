@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -16,6 +16,8 @@ function makeSeries(overrides: Partial<Series> = {}): Series {
     allow_comments_on_intro: true,
     default_season: 1,
     status: 'active',
+    template: 'series.html',
+    episode_template: null,
     ...overrides,
   };
 }
@@ -83,6 +85,55 @@ function setupFetch(
     }
     if (method === 'GET' && url.startsWith('/api/admin/series')) {
       return jsonResponse({ items: [makeSeries()], total: 1, limit: 200, offset: 0 });
+    }
+    if (method === 'GET' && url.startsWith('/api/admin/templates')) {
+      return jsonResponse({
+        items: [
+          {
+            name: 'detail.html',
+            modified: false,
+            version: 1,
+            updated_at: null,
+            is_default: false,
+            is_custom: false,
+            selectable: true,
+            selectable_series: false,
+          },
+          {
+            name: 'post.html',
+            modified: false,
+            version: 1,
+            updated_at: null,
+            is_default: false,
+            is_custom: false,
+            selectable: true,
+            selectable_series: false,
+          },
+          {
+            name: 'series.html',
+            modified: false,
+            version: 1,
+            updated_at: null,
+            is_default: false,
+            is_custom: false,
+            selectable: false,
+            selectable_series: true,
+          },
+          {
+            name: 'episode.html',
+            modified: false,
+            version: 1,
+            updated_at: null,
+            is_default: false,
+            is_custom: false,
+            selectable: false,
+            selectable_series: false,
+          },
+        ],
+        total: 4,
+        limit: 200,
+        offset: 0,
+      });
     }
     if (method === 'PUT' && url.startsWith('/api/admin/episodes/')) {
       if (opts.putResponse) {
@@ -418,5 +469,62 @@ describe('EpisodeEditor: edición de episodio por :id', () => {
 
     // El catch de handleSave lanza message.error con err.message (cuerpo del 400)
     expect(await screen.findByText(/scheduled_at es obligatorio/)).toBeInTheDocument();
+  });
+
+  it('muestra el selector de plantilla con solo las seleccionables', async () => {
+    setupFetch();
+    await loadEditor();
+
+    const select = await screen.findByRole('combobox', { name: /^plantilla$/i });
+    expect(select).toBeInTheDocument();
+
+    // Abre el desplegable y comprueba las opciones visibles.
+    fireEvent.mouseDown(select);
+    // AntD marca con title tanto el valor seleccionado como la opción del
+    // desplegable: por eso findAllByTitle (puede haber ambos).
+    expect((await screen.findAllByTitle('Automática (por defecto)')).length).toBeGreaterThan(0);
+    expect(await screen.findByTitle('detail.html')).toBeInTheDocument();
+    expect(await screen.findByTitle('post.html')).toBeInTheDocument();
+    // No seleccionables: se filtran.
+    expect(screen.queryByTitle('episode.html')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('series.html')).not.toBeInTheDocument();
+  });
+
+  it('editar episodio con template detail.html lo envía en el PUT', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch({ episode: makeEpisode({ template: 'detail.html' }) });
+    await loadEditor();
+
+    // El selector refleja la plantilla cargada del episodio.
+    expect(await screen.findByTitle('detail.html')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    expect(put?.body).toMatchObject({ template: 'detail.html' });
+  });
+
+  it('cambiar la plantilla a automática envía template null', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch({ episode: makeEpisode({ template: 'detail.html' }) });
+    await loadEditor();
+
+    // Abre el selector y elige «Automática (por defecto)».
+    const select = await screen.findByRole('combobox', { name: /^plantilla$/i });
+    fireEvent.mouseDown(select);
+    fireEvent.click(await screen.findByTitle('Automática (por defecto)'));
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5')).toBe(true);
+    });
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/5');
+    expect(put?.body).toMatchObject({ template: null });
   });
 });

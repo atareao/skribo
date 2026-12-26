@@ -42,12 +42,14 @@ function boolOrFalse(value: unknown): boolean {
 }
 
 const DEFAULT_SELECTABLE = new Set([
-  'detail.html',
+  'post.html',
   'podcast.html',
-  'software.html',
-  'tutorial.html',
-  'chapter.html',
+  'show.html',
+  'detail.html',
 ]);
+
+/** Subconjunto seleccionable como plantilla de landing de serie. */
+const DEFAULT_SELECTABLE_SERIES = new Set(['series.html']);
 
 function normalizeSummary(value: unknown): TemplateSummary | null {
   if (!isRecord(value) || typeof value.name !== 'string') return null;
@@ -59,6 +61,10 @@ function normalizeSummary(value: unknown): TemplateSummary | null {
         : true;
   const isCustom = typeof value.is_custom === 'boolean' ? value.is_custom : !isDefault;
   const selectable = typeof value.selectable === 'boolean' ? value.selectable : DEFAULT_SELECTABLE.has(value.name);
+  const selectable_series =
+    typeof value.selectable_series === 'boolean'
+      ? value.selectable_series
+      : DEFAULT_SELECTABLE_SERIES.has(value.name);
   return {
     name: value.name,
     modified: boolOrFalse(value.modified ?? value.is_modified),
@@ -67,6 +73,7 @@ function normalizeSummary(value: unknown): TemplateSummary | null {
     is_default: isDefault,
     is_custom: isCustom,
     selectable,
+    selectable_series,
   };
 }
 
@@ -82,6 +89,10 @@ function normalizeDetail(value: unknown): TemplateDetail {
         : true;
   const isCustom = typeof value.is_custom === 'boolean' ? value.is_custom : !isDefault;
   const selectable = typeof value.selectable === 'boolean' ? value.selectable : DEFAULT_SELECTABLE.has(value.name);
+  const selectable_series =
+    typeof value.selectable_series === 'boolean'
+      ? value.selectable_series
+      : DEFAULT_SELECTABLE_SERIES.has(value.name);
   return {
     name: value.name,
     source: stringOr(value.source, ''),
@@ -92,6 +103,7 @@ function normalizeDetail(value: unknown): TemplateDetail {
     is_default: isDefault,
     is_custom: isCustom,
     selectable,
+    selectable_series,
   };
 }
 
