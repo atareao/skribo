@@ -56,9 +56,8 @@ fn capitulo_con_parent_resuelto_mapea_a_episodio_del_tutorial() {
     // Acá, devuelve Episode con series_slug vacío (se resuelve en persistencia).
     match target {
         ImportTarget::Episode { series_slug, .. } => {
-            assert_eq!(
+            assert!(
                 series_slug.is_empty(),
-                true,
                 "series_slug se resuelve en persistencia"
             );
         }
@@ -82,9 +81,8 @@ fn capitulo_con_tutorial_id_meta_resuelve_el_tutorial() {
     // persistencia. Acá, Episode con series_slug vacío.
     match target {
         ImportTarget::Episode { series_slug, .. } => {
-            assert_eq!(
+            assert!(
                 series_slug.is_empty(),
-                true,
                 "series_slug se resuelve en persistencia"
             );
         }
@@ -108,9 +106,8 @@ fn capitulo_con_link_resuelve_el_tutorial() {
     // Acá, Episode con series_slug vacío.
     match target {
         ImportTarget::Episode { series_slug, .. } => {
-            assert_eq!(
+            assert!(
                 series_slug.is_empty(),
-                true,
                 "series_slug se resuelve en persistencia"
             );
         }
@@ -135,9 +132,8 @@ fn capitulo_sin_tutorial_padre_se_omite() {
     // tutorial se resuelve, la persistencia decide si se omito o no).
     match target {
         ImportTarget::Episode { series_slug, .. } => {
-            assert_eq!(
+            assert!(
                 series_slug.is_empty(),
-                true,
                 "series_slug se resuelve en persistencia"
             );
         }

@@ -575,6 +575,7 @@ mod tests {
         format!("skribo_session={value}")
     }
 
+    #[cfg(feature = "mcp")]
     async fn create_test_series(state: &Arc<AppState>) -> i64 {
         use crate::content::series_repo;
         use crate::models::SeriesType;
