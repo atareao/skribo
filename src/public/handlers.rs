@@ -249,7 +249,6 @@ fn is_reserved_slug(slug: &str) -> bool {
             | "post"
             | "note"
             | "tutorial"
-            | "podcast"
             | "software"
             | "category"
             | "tag"
