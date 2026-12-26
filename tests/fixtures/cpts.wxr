@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+  xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <title>Blog de CPTs reales</title>
+    <link>https://atareao.es/</link>
+    <description>Fixture de CPTs capitulo/aplicacion con nombres reales</description>
+    <item>
+      <title>Mi Primer Tutorial</title>
+      <link>https://atareao.es/tutorial/mi-primer-tutorial/</link>
+      <pubDate>Wed, 01 Jan 2020 08:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=401</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Contenido del tutorial.</p>]]></content:encoded>
+      <wp:post_name>mi-primer-tutorial</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>tutorial</wp:post_type>
+      <wp:post_id>401</wp:post_id>
+      <wp:post_date>2020-01-01 08:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 08:00:00</wp:post_date_gmt>
+    </item>
+    <item>
+      <title>Capitulo con parent resuelto</title>
+      <link>https://atareao.es/tutorial/mi-primer-tutorial/capitulo-parent-resuelto/</link>
+      <pubDate>Wed, 01 Jan 2020 09:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=402</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Capítulo con parent 401.</p>]]></content:encoded>
+      <wp:post_name>capitulo-parent-resuelto</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>401</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>capitulo</wp:post_type>
+      <wp:post_id>402</wp:post_id>
+      <wp:post_date>2020-01-01 09:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 09:00:00</wp:post_date_gmt>
+    </item>
+    <item>
+      <title>Capitulo con tutorial-id meta</title>
+      <link>https://atareao.es/tutorial/mi-primer-tutorial/capitulo-meta-resuelto/</link>
+      <pubDate>Wed, 01 Jan 2020 10:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=403</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Capítulo resuelto por el postmeta tutorial-id.</p>]]></content:encoded>
+      <wp:post_name>capitulo-meta-resuelto</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>capitulo</wp:post_type>
+      <wp:post_id>403</wp:post_id>
+      <wp:post_date>2020-01-01 10:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 10:00:00</wp:post_date_gmt>
+      <wp:postmeta>
+        <wp:meta_key>tutorial-id</wp:meta_key>
+        <wp:meta_value><![CDATA[401]]></wp:meta_value>
+      </wp:postmeta>
+    </item>
+    <item>
+      <title>Capitulo con link resuelto</title>
+      <link>https://atareao.es/tutorial/mi-primer-tutorial/capitulo-link-resuelto/</link>
+      <pubDate>Wed, 01 Jan 2020 11:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=404</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Capítulo resuelto por el link del tutorial.</p>]]></content:encoded>
+      <wp:post_name>capitulo-link-resuelto</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>capitulo</wp:post_type>
+      <wp:post_id>404</wp:post_id>
+      <wp:post_date>2020-01-01 11:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 11:00:00</wp:post_date_gmt>
+    </item>
+    <item>
+      <title>Capitulo sin tutorial padre</title>
+      <link>https://atareao.es/capitulo-sin-ttutorial/</link>
+      <pubDate>Wed, 01 Jan 2020 12:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=405</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Capítulo sin tutorial padre resoluble.</p>]]></content:encoded>
+      <wp:post_name>capitulo-sin-tutorial</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>capitulo</wp:post_type>
+      <wp:post_id>405</wp:post_id>
+      <wp:post_date>2020-01-01 12:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 12:00:00</wp:post_date_gmt>
+    </item>
+    <item>
+      <title>Primer aplicacion</title>
+      <link>https://atareao.es/aplicacion/primer-aplicacion/</link>
+      <pubDate>Wed, 01 Jan 2020 13:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?p=406</guid>
+      <description></description>
+      <content:encoded><![CDATA[<p>Aplicación de prueba.</p>]]></content:encoded>
+      <wp:post_name>primer-aplicacion</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>aplicacion</wp:post_type>
+      <wp:post_id>406</wp:post_id>
+      <wp:post_date>2020-01-01 13:00:00</wp:post_date>
+      <wp:post_date_gmt>2020-01-01 13:00:00</wp:post_date_gmt>
+    </item>
+    <item>
+      <title>Capitulo draft con slug vacío</title>
+      <link>https://atareao.es</link>
+      <pubDate>0000-00-00 00:00:00</pubDate>
+      <dc:creator><![CDATA[admin]]></dc:creator>
+      <guid isPermaLink="false">https://atareao.es/?post_type=capitulo&amp;p=407</guid>
+      <description></description>
+      <content:encoded><![CDATA[]]></content:encoded>
+      <wp:post_name></wp:post_name>
+      <wp:status>draft</wp:status>
+      <wp:post_parent>0</wp:post_parent>
+      <wp:menu_order>0</wp:menu_order>
+      <wp:post_type>capitulo</wp:post_type>
+      <wp:post_id>407</wp:post_id>
+      <wp:post_date>0000-00-00 00:00:00</wp:post_date>
+      <wp:post_date_gmt>0000-00-00 00:00:00</wp:post_date_gmt>
+    </item>
+  </channel>
+</rss>

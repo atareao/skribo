@@ -19,7 +19,7 @@ use crate::models::series::{SeriesStatus, SeriesType};
 use crate::models::EpisodeStatus;
 
 use super::content::ConvertedContent;
-use super::{WxrItem, WxrTerm};
+use super::{WxrComment, WxrItem, WxrTerm};
 
 /// Resultado de persistir un único ítem WXR al Modelo B.
 #[derive(Debug, Clone)]
@@ -62,6 +62,12 @@ pub struct BatchReport {
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
+    /// Comments nuevos insertados en `comments`.
+    pub comments_created: usize,
+    /// Comments omitidos (trash `post-trashed` o ya existentes: idempotencia).
+    pub comments_skipped: usize,
+    /// Errores por comment (episode_id sin resolver, insert falló, ...).
+    pub comments_errors: Vec<ItemError>,
     /// Errores por ítem (conversión de contenido, slug inválido, ...).
     pub errors: Vec<ItemError>,
 }
@@ -249,6 +255,11 @@ async fn import_redirect(
     let Some(from_path) = permalink_path(&item.link) else {
         return Ok(false);
     };
+    // La raíz (from_path == "/") no puede generad un redirect: rompe la home.
+    // Ocurre con links con query tipo `?page_id=3` (permalink simple WP).
+    if from_path == "/" {
+        return Ok(false);
+    }
     let to_path = canonical_path.to_string();
     if from_path == to_path {
         return Ok(false);
@@ -271,6 +282,11 @@ async fn import_redirect(
 }
 
 /// Normaliza y valida un slug.
+///
+/// Acepta `_` del WordPress (lo convierte a `-`) antes de validar, para soportar
+/// slugs reales como `docker-pro-como-optimizar-gitea-y-stalwart-con-depends_on-y-healthchecks`.
+/// Colapsa guiones repetidos. La validación final es estrict: solo minúsculas ASCII,
+/// dígitos y guiones (sin `_`).
 fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
     let trimmed = raw.trim().to_lowercase();
     if trimmed.is_empty() {
@@ -278,15 +294,38 @@ fn normalize_imported_slug(raw: &str, external_id: &str) -> AppResult<String> {
             "slug vacío para {external_id}"
         )));
     }
+    // Sanimizos `_` → `-` (WordPress usa `_` en slugs reales).
+    let sanitized = trimmed.replace('_', "-");
+    // Colapsar guiones repetidos (ej. "a___b" → "a-b").
+    let collapsed = collapse_hyphons(&sanitized);
+
     // Validación: solo minúsculas ASCII, dígitos y guiones.
-    for ch in trimmed.chars() {
+    for ch in collapsed.chars() {
         if !ch.is_ascii_lowercase() && !ch.is_ascii_digit() && ch != '-' {
             return Err(AppError::Validation(format!(
-                "slug inválido para {external_id}: {trimmed}"
+                "slug inválido para {external_id}: {collapsed}"
             )));
         }
     }
-    Ok(trimmed)
+    Ok(collapsed)
+}
+
+/// Colapsa guiones repetidos salvo un único guión (`--` → `-`, `---` → `-`).
+fn collapse_hyphons(s: &str) -> String {
+    let mut result = Vec::new();
+    let mut last_was_hypon = false;
+    for ch in s.chars() {
+        if ch == '-' {
+            if !last_was_hypon {
+                result.push(ch);
+                last_was_hypon = true;
+            }
+        } else {
+            result.push(ch);
+            last_was_hypon = false;
+        }
+    }
+    String::from_iter(result)
 }
 
 /// Obtains o crea una serie por slug+type. Devuelve el `series_id`.
@@ -513,6 +552,21 @@ async fn persist_post_tx_impl(
                 .unwrap_or_else(|| item.post_type.trim().to_lowercase());
             if effective_post_type == "tutorial" && !series_slug.is_empty() {
                 let series_title = series_title.unwrap_or_else(|| series_slug.clone());
+                // Ver si la serie ya existe pa' abras; no la cria otra vez.
+                let existing_series = sqlx::query("SELECT id FROM series WHERE slug = ?")
+                    .bind(&series_slug)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                if let Some(row) = existing_series {
+                    return Ok((
+                        PersistOutcome::AlreadyImported {
+                            external_id: ext_id.clone(),
+                            id: row.try_get::<i64, _>("id").unwrap_or(0),
+                        },
+                        SideEffects::default(),
+                    ));
+                }
                 let series_id = ensure_series(tx, &series_slug, series_type, &series_title).await?;
                 return Ok((
                     PersistOutcome::Created {
@@ -526,17 +580,39 @@ async fn persist_post_tx_impl(
 
             let slug = normalize_imported_slug(&item.slug, &ext_id)?;
 
-            // Resolvemos el slug de la serie. Para un `chapter` el mapeo deja
-            // `series_slug` vacío: la serie es la del tutorial padre, que se
-            // identifica por `parent_id` (wp:post_id) en el mapa del lote.
+            // Resolvemos el slug de la serie. Para un `chapter`/`capitulo` el
+            // mapeo deja `series_slug` vacío: la serie es la del tutorial padre,
+            // que se identifica por el lote resolver (post_parent, postmeta
+            // tutorial-id, o link).
             let effective_series_slug = if series_slug.is_empty() {
-                item.parent_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .and_then(|parent| parent_series.get(parent).cloned())
-                    // Fallback sin padre resoluble: serie propia del ítem.
-                    .unwrap_or_else(|| slug.clone())
+                // Resolver jerarquía `capitulo → tutorial`.
+                if effective_post_type == "capitulo" || effective_post_type == "chapter" {
+                    let tutorial_id = super::resolve_capitulo_parent(item, parent_series);
+                    match tutorial_id {
+                        Some(tid) => {
+                            // El mapa `parent_series` mapea post_id → slug; se
+                            // extrae el slug del tutorial por el post_id resuelto.
+                            parent_series
+                                .get(&tid)
+                                .cloned()
+                                // Si sin slug (caso improbable), fallback a serie propia.
+                                .unwrap_or_else(|| slug.clone())
+                        }
+                        None => {
+                            // Sin forma de resolver el tutorial padre: se omite.
+                            return Ok((
+                                PersistOutcome::Skipped {
+                                    external_id: ext_id.clone(),
+                                    reason: "capitulo sin tutorial padre".to_string(),
+                                },
+                                SideEffects::default(),
+                            ));
+                        }
+                    }
+                } else {
+                    // Otro tipo sin serie explícito: fallback a serie propia.
+                    slug.clone()
+                }
             } else {
                 series_slug.clone()
             };
@@ -587,29 +663,64 @@ async fn persist_post_tx_impl(
             // Determinamos number y season.
             let (number, season) = if item.post_type.trim().to_lowercase() == "podcast" {
                 // Podcast: number y season vienen de los metas.
+                // Si number no existe o es <= 0, usamos next_number (MAX + 1) de la serie.
                 let num = item
                     .meta("number")
                     .and_then(|s| s.trim().parse::<i32>().ok())
-                    .unwrap_or(0);
+                    .filter(|v| *v > 0)
+                    .unwrap_or({
+                        // Fallback: next_number de la serie.
+                        // Nota: el query se ejecuta abajo; esto es solo un placeholder
+                        // que se recalcula tras verificar si number > 0.
+                        -1
+                    });
+
+                let num_final = if num > 0 {
+                    num
+                } else {
+                    // Calculamos next_number de la serie.
+                    let next = sqlx::query_scalar::<_, i32>(
+                        "SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?",
+                    )
+                    .bind(series_id)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                    next
+                };
+
                 let seas = item
                     .meta("season")
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .map(|v| v as i16)
                     .unwrap_or(1);
-                (num, seas)
-            } else if item
-                .menu_order
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false)
+                (num_final, seas)
+            } else if item.post_type.trim().to_lowercase() == "chapter"
+                && item
+                    .menu_order
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
             {
-                // Capítulos: number = menu_order.
+                // Capítulos: number = menu_order (solo para chapter y si > 0).
                 let num = item
                     .menu_order
                     .as_ref()
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .unwrap_or(0);
-                (num, 1_i16)
+                if num > 0 {
+                    (num, 1_i16)
+                } else {
+                    // Fallback: number = next_number de la serie si menu_order <= 0.
+                    let num = sqlx::query_scalar::<_, i32>(
+                        "SELECT COALESCE(MAX(number), 0) + 1 FROM episodes WHERE series_id = ?",
+                    )
+                    .bind(series_id)
+                    .fetch_one(&mut **tx)
+                    .await
+                    .map_err(AppError::Database)?;
+                    (num, 1_i16)
+                }
             } else {
                 // Por defecto: next_number de la serie.
                 let num = sqlx::query_scalar::<_, i32>(
@@ -729,6 +840,118 @@ pub async fn persist_post(
     Ok(outcome)
 }
 
+/// Mapea el `<wp:comment_approved>` crudo de WordPress al estado de la tabla
+/// `comments`. Devuelve `None` para los estados que se omitan (`post-trashed`).
+fn map_comment_status(approved: &str) -> Option<&'static str> {
+    match approved.trim() {
+        "1" => Some("approved"),
+        "0" => Some("pending"),
+        "spam" => Some("spam"),
+        _ => None, // `post-trashed` (y otros): se omitan.
+    }
+}
+
+/// Persistencia de los comments de un lote WXR dentro de la transacción.
+///
+/// `episode_map` mapea el `wp:post_id` del ítem commentado al `episode.id`.
+/// Idempotencia: se omite los comments con `episode_id`+`author_name`+`created_at`
+/// ya existentes. Devuelve `(created, skipped, errors)`.
+pub async fn persist_comments_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    comments: &[WxrComment],
+    episode_map: &HashMap<String, i64>,
+) -> AppResult<(usize, usize, Vec<ItemError>)> {
+    let mut created = 0usize;
+    let mut skipped = 0usize;
+    let mut errors: Vec<ItemError> = Vec::new();
+
+    for comment in comments {
+        // El episode_id del ítem commentado: se resuelve por el mapa.
+        let episode_id = episode_map.get(comment.post_id.trim()).cloned();
+        let episode_id = match episode_id {
+            Some(id) => id,
+            None => {
+                // Ítem commentado sin episodio del lote (p. ej. skip): se
+                // omite el comment con error.
+                skipped += 1;
+                errors.push(ItemError {
+                    external_id: format!("wp:{}", comment.post_id.trim()),
+                    reason: "episode_id sin resuelto del comment".to_string(),
+                });
+                continue;
+            }
+        };
+
+        // El estado `post-trashed` (y otros no mapeables) se omite.
+        let status = match map_comment_status(&comment.status) {
+            Some(s) => s,
+            None => {
+                skipped += 1;
+                continue;
+            }
+        };
+
+        // Idempotencia: si ya existe (episode_id, author_name, created_at), omitimos.
+        let existing = sqlx::query(
+            "SELECT id FROM comments WHERE episode_id = ? AND author_name = ? \
+             AND created_at = ?",
+        )
+        .bind(episode_id)
+        .bind(&comment.author_name)
+        .bind(&comment.created_at)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(AppError::Database)?;
+        if existing.is_some() {
+            skipped += 1;
+            continue;
+        }
+
+        // content_html: se precompila con el pipeline de Markdown (ammonia
+        // saneado). El contenido del comment es HTML crudo de WordPress, que se
+        // pasa por la sanitización del pipeline.
+        let content_html = crate::markdown::render_markdown(&comment.content).html;
+
+        let result = sqlx::query(
+            "INSERT INTO comments (episode_id, parent_id, author_name, author_email, \
+             author_url, content_md, content_html, status, created_at, updated_at) \
+             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(episode_id)
+        .bind(&comment.author_name)
+        .bind(
+            comment
+                .author_email
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(
+            comment
+                .author_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        )
+        .bind(&comment.content)
+        .bind(&content_html)
+        .bind(status)
+        .bind(&comment.created_at)
+        .bind(now_utc())
+        .execute(&mut **tx)
+        .await
+        .map_err(AppError::Database)?;
+
+        if result.rows_affected() == 1 {
+            created += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+
+    Ok((created, skipped, errors))
+}
+
 fn report_from_import(r: super::run::ImportReport) -> BatchReport {
     BatchReport {
         created: r.items_imported,
@@ -739,6 +962,9 @@ fn report_from_import(r: super::run::ImportReport) -> BatchReport {
         media_missing: r.media_missing,
         terms_created: r.terms_created,
         redirects_created: r.redirects_created,
+        comments_created: r.comments_created,
+        comments_skipped: r.comments_skipped,
+        comments_errors: r.comments_errors,
         errors: r.errors,
     }
 }
@@ -754,6 +980,17 @@ pub async fn persist_posts_batch(
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(report_from_import(report))
+}
+
+/// Alias de [`persist_posts_batch`]: los comments del lote se insertan dentro
+/// de la propia transacción del núcleo (`run::import_items`), así que no hace
+/// falta un wrapper distinto; se conserva el nombre para los tests.
+pub async fn persist_posts_batch_with_comments(
+    db: &crate::db::Database,
+    items: &[WxrItem],
+    custom_map: &HashMap<String, String>,
+) -> AppResult<BatchReport> {
+    persist_posts_batch(db, items, custom_map).await
 }
 
 /// Persiste un lote importando también los medios adjuntos, delegando en el

@@ -284,6 +284,7 @@ mod tests {
             terms: Vec::new(),
             thumbnail_id: None,
             attachment_url: None,
+            comments: Vec::new(),
         }
     }
 

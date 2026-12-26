@@ -18,9 +18,11 @@ use crate::import::media::{
     self, MediaImportConfig, MediaImportOutcome, MissingMedia, REASON_MEDIA_DIR_NOT_PROVIDED,
     REASON_NOT_FOUND,
 };
-use crate::import::persist::{persist_post_tx_impl_public, PersistOutcome, SkippedItem};
+use crate::import::persist::{
+    persist_comments_tx, persist_post_tx_impl_public, PersistOutcome, SkippedItem,
+};
 use crate::import::wxr::parse_wxr_file;
-use crate::import::{ImportError, ImportOptions, WxrItem};
+use crate::import::{ImportError, ImportOptions, WxrComment, WxrItem};
 
 /// Tamaño máximo de lote para acotar el working set post-parseo.
 ///
@@ -52,6 +54,12 @@ pub struct ImportReport {
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
+    /// Comments nuevos insertados en `comments`.
+    pub comments_created: usize,
+    /// Comments omitidos (trash `post-trashed` o ya existentes: idempotencia).
+    pub comments_skipped: usize,
+    /// Errores por comment (episode_id sin resolver, insert falló, ...).
+    pub comments_errors: Vec<ItemError>,
     /// Ítems omitidos con motivo (papelera, colisión de slug, ...).
     pub skipped: Vec<SkippedItem>,
     /// Errores por ítem (slug inválido, conversión, ...).
@@ -162,6 +170,8 @@ where
     // fase de medios (la destacada puede referenciar un adjunto posterior).
     // La fase de posts drena en lotes acotados (ver IMPORT_CHUNK_SIZE).
     let mut items: Vec<WxrItem> = items.into_iter().collect();
+    // Recolectamos los comments del lote (antes del drenado).
+    let items_comments: Vec<WxrComment> = items.iter().flat_map(|it| it.comments.clone()).collect();
     let mut report = ImportReport {
         dry_run,
         ..ImportReport::default()
@@ -266,9 +276,10 @@ where
         }
     }
 
-    // Build parent_series map: tutorial wp:post_id -> series slug (tutorial's slug)
-    // This is needed for chapters to resolve their parent tutorial's series.
-    let parent_series: HashMap<String, String> = items
+    // Index del tutorial del lote: wp:post_id -> slug de la serie del tutorial.
+    // Se usa para resolver la jerarquía `capitulo → tutorial` (por post_parent,
+    // por el postmeta tutorial-id, o por el link del tutorial).
+    let tutorials: HashMap<String, String> = items
         .iter()
         .filter(|item| item.post_type.trim().to_lowercase() == "tutorial")
         .map(|item| {
@@ -282,6 +293,9 @@ where
     // 2) Posts/términos/redirects en una única transacción. En dry-run se
     //    hace rollback explícito para no escribir nada.
     let mut tx = db.write_pool.begin().await?;
+    // episode_map: wp:post_id -> episode.id, para persist_comments. Se puebla
+    // con los episodios se crean o los ya importados.
+    let mut episode_map: HashMap<String, i64> = HashMap::new();
     while !items.is_empty() {
         let drain_to = items.len().min(IMPORT_CHUNK_SIZE);
         let chunk: Vec<WxrItem> = items.drain(..drain_to).collect();
@@ -311,7 +325,7 @@ where
                 &converted,
                 custom_map,
                 featured_media_id,
-                &parent_series,
+                &tutorials,
             )
             .await
             {
@@ -321,9 +335,13 @@ where
                         report.redirects_created += 1;
                     }
                     match outcome {
-                        PersistOutcome::Created { .. } => report.items_imported += 1,
-                        PersistOutcome::AlreadyImported { .. } => {
+                        PersistOutcome::Created { id, .. } => {
+                            report.items_imported += 1;
+                            episode_map.insert(item.post_id.trim().to_string(), id);
+                        }
+                        PersistOutcome::AlreadyImported { id, .. } => {
                             report.items_already_imported += 1;
+                            episode_map.insert(item.post_id.trim().to_string(), id);
                         }
                         PersistOutcome::Skipped {
                             external_id,
@@ -345,6 +363,17 @@ where
             }
         }
         // `chunk` se suelta aquí, liberando content_html_raw de este lote.
+    }
+
+    // 3) Comments: tras de persistir los episodios, inserta los comments del
+    //    lote en la tabla `comments` (idempotente). El episode_map mapea el
+    //    wp:post_id del ítem commentado al episode.id.
+    if !dry_run && !items_comments.is_empty() {
+        let (created, skipped, errors) =
+            persist_comments_tx(&mut tx, &items_comments, &episode_map).await?;
+        report.comments_created += created;
+        report.comments_skipped += skipped;
+        report.comments_errors.extend(errors);
     }
 
     if dry_run {
@@ -406,6 +435,21 @@ pub fn format_report(report: &ImportReport) -> String {
         "Redirecciones creadas: {}\n",
         report.redirects_created
     ));
+    out.push_str(&format!(
+        "Comentarios creados: {}\n",
+        report.comments_created
+    ));
+    out.push_str(&format!(
+        "Comentarios omitidos: {}\n",
+        report.comments_skipped
+    ));
+    out.push_str(&format!(
+        "Comentarios errores: {}\n",
+        report.comments_errors.len()
+    ));
+    for err in &report.comments_errors {
+        out.push_str(&format!("  - {}: {}\n", err.external_id, err.reason));
+    }
     out.push_str(&format!("Omitidos: {}\n", report.skipped.len()));
     for item in &report.skipped {
         out.push_str(&format!("  - {}: {}\n", item.external_id, item.reason));
@@ -746,6 +790,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "702".to_string(),
@@ -762,6 +807,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "703".to_string(),
@@ -778,6 +824,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
         ];
 
@@ -822,6 +869,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "702".to_string(),
@@ -838,6 +886,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "703".to_string(),
@@ -854,6 +903,7 @@ mod tests {
                 parent_id: None,
                 menu_order: None,
                 postmeta: Vec::new(),
+                comments: Vec::new(),
             },
         ];
 

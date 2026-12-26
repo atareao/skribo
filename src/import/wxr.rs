@@ -14,7 +14,7 @@ use crate::models::meta::VideoPlatform;
 use crate::models::EpisodeStatus;
 use crate::models::SeriesType;
 
-use super::{ImportError, WxrItem, WxrTerm};
+use super::{ImportError, WxrComment, WxrItem, WxrTerm};
 
 /// Resultado del mapeo de estado de WordPress al Modelo B.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,7 +405,7 @@ pub fn series_for_item(item: &WxrItem) -> Option<(String, SeriesType, String)> {
             SeriesType::Show,
             item.title.clone(),
         )),
-        "chapter" => {
+        "chapter" | "capitulo" => {
             // Los capítulos pertenecen a la serie del tutorial padre; el slug
             // de la serie lo resuelve posteriormente (por parent_id). Aquí
             // devuelve None porque no podemos saber el tutorial slug sin el
@@ -417,7 +417,7 @@ pub fn series_for_item(item: &WxrItem) -> Option<(String, SeriesType, String)> {
             SeriesType::Show,
             "Software".to_string(),
         )),
-        "aplicaciones" => Some((
+        "aplicacion" | "aplicaciones" => Some((
             "aplicaciones".to_string(),
             SeriesType::Show,
             "Aplicaciones".to_string(),
@@ -472,6 +472,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
     let mut in_meta_key = false;
     let mut in_meta_value = false;
     let mut meta_text = String::new();
+    // Estado para <wp:comment>.
+    let mut in_comment = false;
+    let mut current_comment: Option<WxrCommentBuilder> = None;
 
     loop {
         match xml.read_event_into(&mut buf)? {
@@ -481,7 +484,28 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                 if name_ref == b"item" && current.is_none() {
                     current = Some(WxrItemBuilder::default());
                 } else if current.is_some() {
-                    if in_postmeta {
+                    if in_comment {
+                        if let Some(cb) = current_comment.as_mut() {
+                            match name_ref {
+                                b"wp:comment_id" => cb.id = cb.collect(&mut field_text),
+                                b"wp:comment_post_id" => cb.post_id = cb.collect(&mut field_text),
+                                b"wp:comment_author" => {
+                                    cb.author_name = cb.collect(&mut field_text)
+                                }
+                                b"wp:comment_author_email" => {
+                                    cb.author_email = cb.collect_opt(&mut field_text)
+                                }
+                                b"wp:comment_author_url" => {
+                                    cb.author_url = cb.collect_opt(&mut field_text)
+                                }
+                                b"wp:comment_content" => cb.content = cb.collect(&mut field_text),
+                                b"wp:comment_parent" => cb.parent = cb.collect_opt(&mut field_text),
+                                b"wp:comment_approved" => cb.approved = cb.collect(&mut field_text),
+                                b"wp:comment_date" => cb.date = cb.collect(&mut field_text),
+                                _ => {}
+                            }
+                        }
+                    } else if in_postmeta {
                         match name_ref {
                             b"wp:meta_key" => {
                                 in_meta_key = true;
@@ -495,6 +519,11 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                         }
                     } else {
                         match name_ref {
+                            b"wp:comment" => {
+                                in_comment = true;
+                                current_comment = Some(WxrCommentBuilder::default());
+                                field_text.clear();
+                            }
                             b"wp:postmeta" => {
                                 in_postmeta = true;
                                 meta_key = None;
@@ -566,7 +595,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
             }
             Event::Text(ref e) => {
                 let text = e.unescape().map_err(ImportError::Xml)?;
-                if in_meta_key || in_meta_value {
+                if in_comment {
+                    field_text.push_str(&text);
+                } else if in_meta_key || in_meta_value {
                     meta_text.push_str(&text);
                 } else if current_field.is_some() {
                     field_text.push_str(&text);
@@ -576,7 +607,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                 // En quick-xml 0.36 el decode de BytesCData es crate-private;
                 // el contenido CDATA no tiene escapes XML, así que UTF-8 directo es seguro.
                 let text = String::from_utf8_lossy(e.as_ref()).into_owned();
-                if in_meta_key || in_meta_value {
+                if in_comment {
+                    field_text.push_str(&text);
+                } else if in_meta_key || in_meta_value {
                     meta_text.push_str(&text);
                 } else if current_field.is_some() {
                     field_text.push_str(&text);
@@ -594,8 +627,37 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                     in_postmeta = false;
                     in_meta_key = false;
                     in_meta_value = false;
+                    in_comment = false;
+                    current_comment = None;
                 } else if let Some(item) = current.as_mut() {
-                    if in_postmeta {
+                    if in_comment {
+                        if name_ref == b"wp:comment" {
+                            if let Some(cb) = current_comment.take() {
+                                if cb.approved.trim() != "post-trashed" {
+                                    item.comments.push(cb.build());
+                                }
+                            }
+                            in_comment = false;
+                            field_text.clear();
+                        } else if let Some(cb) = current_comment.as_mut() {
+                            match name_ref {
+                                b"wp:comment_id" => cb.id = cb.take(&mut field_text),
+                                b"wp:comment_post_id" => cb.post_id = cb.take(&mut field_text),
+                                b"wp:comment_author" => cb.author_name = cb.take(&mut field_text),
+                                b"wp:comment_author_email" => {
+                                    cb.author_email = cb.take_opt(&mut field_text)
+                                }
+                                b"wp:comment_author_url" => {
+                                    cb.author_url = cb.take_opt(&mut field_text)
+                                }
+                                b"wp:comment_content" => cb.content = cb.take(&mut field_text),
+                                b"wp:comment_parent" => cb.parent = cb.take_opt(&mut field_text),
+                                b"wp:comment_approved" => cb.approved = cb.take(&mut field_text),
+                                b"wp:comment_date" => cb.date = cb.take(&mut field_text),
+                                _ => {}
+                            }
+                        }
+                    } else if in_postmeta {
                         match name_ref {
                             b"wp:meta_key" => {
                                 in_meta_key = false;
@@ -769,10 +831,38 @@ struct WxrItemBuilder {
     terms: Vec<WxrTerm>,
     thumbnail_id: Option<String>,
     attachment_url: Option<String>,
+    comments: Vec<WxrComment>,
 }
 
 impl WxrItemBuilder {
     fn build(self) -> WxrItem {
+        // El fix: para los comments que no tienen un wp:comment_post_id explícito,
+        // se asigna el post_id del ítem (estándar WXR de WordPress no emite
+        // wp:comment_post_id; los comments son anidados dentro de su <item>).
+        let comments_with_inherited_post_id = self
+            .comments
+            .into_iter()
+            .map(|c| {
+                if c.post_id.trim().is_empty() {
+                    // El comment no tiene un post_id: le asignamos el del ítem.
+                    WxrComment {
+                        comment_id: c.comment_id,
+                        post_id: self.post_id.clone(),
+                        author_name: c.author_name,
+                        author_email: c.author_email,
+                        author_url: c.author_url,
+                        content: c.content,
+                        parent_id: c.parent_id,
+                        status: c.status,
+                        created_at: c.created_at,
+                    }
+                } else {
+                    // El comment ya tiene un post_id explícito: lo preserva.
+                    c
+                }
+            })
+            .collect::<Vec<_>>();
+
         WxrItem {
             post_id: self.post_id,
             post_type: self.post_type,
@@ -788,6 +878,69 @@ impl WxrItemBuilder {
             terms: self.terms,
             thumbnail_id: self.thumbnail_id,
             attachment_url: self.attachment_url,
+            comments: comments_with_inherited_post_id,
+        }
+    }
+}
+
+/// Acumulador temporal de los campos de un `<wp:comment>` del WXR.
+#[derive(Debug, Default)]
+struct WxrCommentBuilder {
+    id: String,
+    post_id: String,
+    author_name: String,
+    author_email: Option<String>,
+    author_url: Option<String>,
+    content: String,
+    parent: Option<String>,
+    approved: String,
+    date: String,
+}
+
+impl WxrCommentBuilder {
+    /// Acaptura el texto actual y lo limpia, devolven como `String`.
+    fn take(&mut self, text: &mut String) -> String {
+        let v = std::mem::take(text).trim().to_string();
+        v
+    }
+
+    /// Como `Option<String>`: `None` si vacío.
+    fn take_opt(&mut self, text: &mut String) -> Option<String> {
+        let v = self.take(text);
+        if v.is_empty() {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    /// Alias de [`take`] para el rama de `Start` (consistencia de nombres).
+    fn collect(&mut self, text: &mut String) -> String {
+        self.take(text)
+    }
+
+    /// Alias de [`take_opt`].
+    fn collect_opt(&mut self, text: &mut String) -> Option<String> {
+        self.take_opt(text)
+    }
+
+    fn build(self) -> WxrComment {
+        // `wp:comment_parent=0` significa "sin padre" (no hilo): lo nullificamos.
+        let parent = match self.parent.as_deref().map(str::trim) {
+            Some(v) if v.is_empty() || v == "0" => None,
+            Some(v) => Some(v.to_string()),
+            None => None,
+        };
+        WxrComment {
+            comment_id: self.id.trim().to_string(),
+            post_id: self.post_id.trim().to_string(),
+            author_name: self.author_name.trim().to_string(),
+            author_email: self.author_email,
+            author_url: self.author_url,
+            content: self.content,
+            parent_id: parent,
+            status: self.approved.trim().to_string(),
+            created_at: self.date.trim().to_string(),
         }
     }
 }

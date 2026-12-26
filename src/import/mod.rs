@@ -102,6 +102,8 @@ pub struct WxrItem {
     pub thumbnail_id: Option<String>,
     /// URL del adjunto (`wp:attachment_url`), para ítems `attachment`.
     pub attachment_url: Option<String>,
+    /// Comments del ítem (`<wp:comment>`), parseados por el parser del WXR.
+    pub comments: Vec<WxrComment>,
 }
 
 /// Meta key/value crudo de un `wp:postmeta` del WXR.
@@ -109,6 +111,32 @@ pub struct WxrItem {
 pub struct WxrMeta {
     pub key: String,
     pub value: String,
+}
+
+/// Comment de un ítem WXR (`<wp:comment>`), con los campos crudos de WordPress.
+///
+/// La persistencia en la tabla `comments` se realiza aparte (`persist_comments`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WxrComment {
+    /// `wp:comment_id`: identificador externo del comment.
+    pub comment_id: String,
+    /// `wp:comment_post_id`: FK al ítem commentado (`wp:post_id` del item).
+    pub post_id: String,
+    /// `wp:comment_author`: nombre del autor.
+    pub author_name: String,
+    /// `wp:comment_author_email`.
+    pub author_email: Option<String>,
+    /// `wp:comment_author_url`.
+    pub author_url: Option<String>,
+    /// `wp:comment_content`: contenido Markdown/HTML.
+    pub content: String,
+    /// `wp:comment_parent`: id del comment padre (hilos), `None` si `0`.
+    pub parent_id: Option<String>,
+    /// `wp:comment_approved`: `1` (aprobado), `0` (pendiente), `spam`,
+    /// `post-trashed` (omitir).
+    pub status: String,
+    /// `wp:comment_date`: fecha de creación, texto crudo.
+    pub created_at: String,
 }
 
 impl WxrItem {
@@ -168,6 +196,15 @@ pub fn map_wxr_item_for_model_b(
         return ImportTarget::Page;
     }
 
+    // Drafts (y el resto) con slug vacío (p. ej. los `auto-draft` del WordPress
+    // real con `wp:post_name` vacío) no tienen slug que se normaliza: los
+    // omitamos con motivo "slug vacío" para no abortar la importación.
+    if item.slug.trim().is_empty() {
+        return ImportTarget::Skip {
+            reason: "slug vacío".to_string(),
+        };
+    }
+
     // El resto → episode de una serie.
     let post_type_for_map = if effective_type != item.post_type.trim().to_lowercase() {
         effective_type.clone()
@@ -192,6 +229,7 @@ pub fn map_wxr_item_for_model_b(
         terms: item.terms.clone(),
         thumbnail_id: item.thumbnail_id.clone(),
         attachment_url: item.attachment_url.clone(),
+        comments: item.comments.clone(),
     };
 
     if let Some((slug, series_type, title)) = wxr::series_for_item(&effective_item) {
@@ -200,15 +238,85 @@ pub fn map_wxr_item_for_model_b(
             series_type,
             series_title: if title.is_empty() { None } else { Some(title) },
         }
-    } else {
-        // Chapter sin contexto: lo mapeamos a Episode de la serie show
-        // (el slug de la serie lo resuelve por parent_id en la capa de
-        // persistencia).
+    } else if effective_type == "capitulo" || effective_type == "chapter" {
+        // Capítulos (y chapter legacy) pertenecen a la serie del tutorial padre.
+        // El lote index (parent_series) la resuelve por post_parent, postmeta
+        // tutorial-id, o link del tutorial; si no se resuelve, la persistencia
+        // la decide si se crea como episodio o se omite.
         ImportTarget::Episode {
             series_slug: String::new(), // Se resuelve en persistencia.
             series_type: crate::models::SeriesType::Show,
             series_title: None,
         }
+    } else {
+        // Otro tipo sin serie resuelta: lo mapeamos a Episode de la serie show.
+        ImportTarget::Episode {
+            series_slug: String::new(), // Se resuelve en persistencia.
+            series_type: crate::models::SeriesType::Show,
+            series_title: None,
+        }
+    }
+}
+
+/// Contexto del lote para resolver la jerarquía `capitulo → tutorial`.
+///
+/// Las claves son los `wp:post_id` del tutorials del lote; los valores el
+/// slug de la serie del tutorial (igual al slug del ítem tutorial). Se usa por
+/// resolver del postmeta `tutorial-id` y del `wp:post_parent`.
+pub type TutorialIndex = HashMap<String, String>;
+
+/// Resolven el tutorial `wp:post_id` del capitulo (o `None` si sin padre).
+///
+/// Orden: `wp:post_parent` (si > 0), postmeta `tutorial-id` (si no vacío),
+/// segmento del `<link>` del tutorial (`/tutorial/<slug>/`). Devolven el
+/// `post_id` del tutorial del lote que coincide el slug; `None` si no se
+/// resuelve (el ítem se omita con motivo "capitulo sin tutorial padre").
+pub fn resolve_capitulo_parent(item: &WxrItem, tutorials: &TutorialIndex) -> Option<String> {
+    // 1. `wp:post_parent` > 0.
+    if let Some(parent) = item
+        .parent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && *p != "0")
+    {
+        if tutorials.contains_key(parent) {
+            return Some(parent.to_string());
+        }
+    }
+    // 2. Postmeta `tutorial-id`.
+    if let Some(tid) = item
+        .meta("tutorial-id")
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        if tutorials.contains_key(tid) {
+            return Some(tid.to_string());
+        }
+    }
+    // 3. Segment `/tutorial/<slug>/` del link del capitulo.
+    if let Some(slug) = tutorial_slug_from_link(&item.link) {
+        for (id, ts) in tutorials.iter() {
+            if *ts == slug {
+                return Some(id.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Extrae el slug del tutorial del segmento `/tutorial/<slug>/` de un URL.
+fn tutorial_slug_from_link(link: &str) -> Option<String> {
+    let prefix = "/tutorial/";
+    let idx = link.find(prefix)?;
+    let start = idx + prefix.len();
+    let rest = &link[start..];
+    let end = rest.find('/').unwrap_or(rest.len());
+    let slug = &rest[..end];
+    if slug.is_empty() {
+        None
+    } else {
+        Some(slug.to_string())
     }
 }
 
