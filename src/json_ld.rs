@@ -123,6 +123,8 @@ mod tests {
             status: SeriesStatus::Published,
             created_at: "2026-01-01 00:00:00".to_string(),
             updated_at: "2026-01-01 00:00:00".to_string(),
+            template: "series.html".to_string(),
+            episode_template: None,
         }
     }
 
@@ -152,7 +154,7 @@ mod tests {
             sort_order: 0,
             created_at: "2026-01-01 00:00:00".to_string(),
             updated_at: "2026-01-01 00:00:00".to_string(),
-            template_name: "episode.html".to_string(),
+            template: None,
         }
     }
 

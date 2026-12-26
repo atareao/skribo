@@ -52,6 +52,8 @@ fn new_series(slug: &str, r#type: SeriesType, title: &str) -> NewSeries {
         allow_comments_on_intro: false,
         default_season: 1,
         status: SeriesStatus::Published,
+        template: None,
+        episode_template: None,
     }
 }
 
@@ -80,7 +82,7 @@ fn new_episode(
         scheduled_at: None,
         meta: skribo::models::EpisodeMeta::default(),
         sort_order: 0,
-        template_name: "episode.html".to_string(),
+        template: None,
     }
 }
 

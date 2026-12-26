@@ -839,7 +839,25 @@ async fn render_series_landing(
         "comment_action": series_comment_action,
     });
 
-    match render_template(&state.templates.get(), "series.html", &ctx) {
+    // Landing de serie (#116): usa series.template con fallback a series.html.
+    let env = state.templates.get();
+    let requested = if series.template.trim().is_empty() {
+        "series.html"
+    } else {
+        series.template.as_str()
+    };
+    let result = render_template(&env, requested, &ctx);
+    let result = if result.is_err() && requested != "series.html" {
+        warn!(
+            template = requested,
+            series_id = series.id,
+            "plantilla de landing no disponible; fallback a series.html"
+        );
+        render_template(&env, "series.html", &ctx)
+    } else {
+        result
+    };
+    match result {
         Ok(body) => html_response(body, StatusCode::OK),
         Err(e) => error_response(state, path, &e).await,
     }
@@ -1128,18 +1146,55 @@ async fn render_episode_detail(
         "comment_action": comment_action,
     });
 
-    // Usar la plantilla del episodio (custom o `episode.html`) con fallback
-    // al embebido si no está disponible (ej. plantilla borrada de BD).
-    let requested = if episode.template_name.trim().is_empty() {
-        "episode.html"
-    } else {
-        episode.template_name.as_str()
-    };
+    // Cascada de plantilla (#116): episode.template → series.episode_template
+    // → default por tipo de serie. Episodio sin serie → `episode.html`.
+    // Fallback si la pedida no existe/falla: default del tipo → `episode.html`.
     let env = state.templates.get();
-    let result = render_template(&env, requested, &ctx);
-    let result = if result.is_err() && requested != "episode.html" {
+    let result = if episode.series_id.is_none() {
+        // Sin serie no se evalúa la cascada por tipo.
         render_template(&env, "episode.html", &ctx)
     } else {
+        let type_default = match series.r#type {
+            crate::models::series::SeriesType::Post => "post.html",
+            crate::models::series::SeriesType::Podcast => "podcast.html",
+            crate::models::series::SeriesType::Show => "show.html",
+        };
+        let requested: &str = episode
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .or_else(|| {
+                series
+                    .episode_template
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+            })
+            .unwrap_or(type_default);
+
+        let result = render_template(&env, requested, &ctx);
+        // Fallback 1: default del tipo; fallback 2: episode.html.
+        let result = if result.is_err() && requested != type_default {
+            warn!(
+                template = requested,
+                episode_id = episode.id,
+                "plantilla de episodio no disponible; fallback al default del tipo"
+            );
+            render_template(&env, type_default, &ctx)
+        } else {
+            result
+        };
+        let result = if result.is_err() && requested != "episode.html" {
+            warn!(
+                template = requested,
+                episode_id = episode.id,
+                "default del tipo no disponible; fallback final a episode.html"
+            );
+            render_template(&env, "episode.html", &ctx)
+        } else {
+            result
+        };
         result
     };
     match result {

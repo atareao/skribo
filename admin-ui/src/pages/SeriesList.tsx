@@ -20,9 +20,12 @@ import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader.tsx';
 import SeriesTypeSelector from '../components/SeriesTypeSelector';
 import type { SeriesKind } from '../components/SeriesTypeSelector';
+import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeries, useCreateSeries, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
 import type { NewSeriesPayload, Series, SeriesStatus, SeriesType } from '../types/content';
+import { listTemplates } from '../api/templates.ts';
+import type { TemplateSummary } from '../types/templates.ts';
 
 function SeriesTypeField(props: { value?: SeriesKind; onChange?: (type: SeriesKind) => void }) {
   return <SeriesTypeSelector value={props.value ?? 'post'} onChange={props.onChange ?? (() => undefined)} />;
@@ -65,6 +68,8 @@ interface SeriesFormValues {
   title: string;
   description?: string;
   status: SeriesStatus;
+  template: string;
+  episode_template: string | null;
 }
 
 function toPayload(values: SeriesFormValues): NewSeriesPayload {
@@ -74,6 +79,8 @@ function toPayload(values: SeriesFormValues): NewSeriesPayload {
     title: values.title.trim(),
     description: values.description?.trim() || null,
     status: values.status,
+    template: values.template ?? 'series.html',
+    episode_template: values.episode_template ?? null,
   };
 }
 
@@ -89,6 +96,34 @@ export function SeriesList() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Series | null>(null);
   const [form] = Form.useForm<SeriesFormValues>();
+
+  // Plantillas disponibles para los selects de plantilla.
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTemplates() {
+      setTemplatesLoading(true);
+      setTemplatesError(null);
+      try {
+        // Sin limit el backend aplica su default (20) y el selector
+        // quedaría truncado si hubiera más plantillas: pedir un límite
+        // amplio explícito para ofrecerlas todas.
+        const { items } = await listTemplates({ limit: 200 });
+        if (!cancelled) setTemplates(items);
+      } catch {
+        if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');
+      } finally {
+        if (!cancelled) setTemplatesLoading(false);
+      }
+    }
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const offset = (page - 1) * pageSize;
   const { data, isLoading, error } = useSeries({
@@ -120,6 +155,8 @@ export function SeriesList() {
       title: '',
       description: '',
       status: 'active',
+      template: 'series.html',
+      episode_template: null,
     });
     setFormOpen(true);
   }, [form]);
@@ -135,6 +172,8 @@ export function SeriesList() {
         title: record.title,
         description: record.description ?? '',
         status: record.status,
+        template: record.template ?? 'series.html',
+        episode_template: record.episode_template ?? null,
       });
       setFormOpen(true);
     },
@@ -296,6 +335,74 @@ export function SeriesList() {
           ]}
         />
       </Form.Item>
+      <FormField
+        label="Plantilla de la landing"
+        htmlFor="series-template"
+        extra={
+          templatesError ? (
+            <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+          ) : (
+            <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+              Plantilla HTML para la página de inicio de la serie.
+            </div>
+          )
+        }
+      >
+        <Form.Item name="template" noStyle>
+          <Select
+            id="series-template"
+            aria-label="Plantilla de la landing"
+            loading={templatesLoading}
+            options={[
+              ...templates
+                .filter((t) => t.selectable_series === true)
+                .map((t) => ({ value: t.name, label: t.name })),
+              // Si el valor guardado no está en la lista seleccionable, conservarlo.
+              ...(form.getFieldValue('template') &&
+              !templates.some((t) => t.selectable_series === true && t.name === form.getFieldValue('template'))
+                ? [{ value: form.getFieldValue('template'), label: `${form.getFieldValue('template')} (guardada)` }]
+                : []),
+            ]}
+          />
+        </Form.Item>
+      </FormField>
+      <FormField
+        label="Plantilla por defecto de episodios"
+        htmlFor="series-episode-template"
+        extra={
+          templatesError ? (
+            <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+          ) : (
+            <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+              Plantilla para los episodios nuevos de esta serie. «Automática» usa la del tipo.
+            </div>
+          )
+        }
+      >
+        <Form.Item
+          name="episode_template"
+          noStyle
+          getValueProps={(v: string | null) => ({ value: v ?? '__automatic__' })}
+          getValueFromEvent={(v: string | null | undefined) => (v === '__automatic__' ? null : (v ?? null))}
+        >
+          <Select
+            id="series-episode-template"
+            aria-label="Plantilla por defecto de episodios"
+            loading={templatesLoading}
+            options={[
+              { value: '__automatic__', label: 'Automática por tipo de serie' },
+              ...templates
+                .filter((t) => t.selectable === true)
+                .map((t) => ({ value: t.name, label: t.name })),
+              // Si el valor guardado no está en la lista seleccionable, conservarlo.
+              ...(form.getFieldValue('episode_template') &&
+              !templates.some((t) => t.selectable === true && t.name === form.getFieldValue('episode_template'))
+                ? [{ value: form.getFieldValue('episode_template'), label: `${form.getFieldValue('episode_template')} (guardada)` }]
+                : []),
+            ]}
+          />
+        </Form.Item>
+      </FormField>
     </Form>
   );
 

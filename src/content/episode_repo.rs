@@ -18,7 +18,7 @@ const EPISODE_COLUMNS: &str = "id, series_id, number, season, slug, title,
     content_md, content_html, excerpt, seo_title, seo_description,
     seo_json_ld, status, published_at, scheduled_at, meta, sort_order,
     created_at, updated_at, canonical_url, og_title, og_description,
-    robots_noindex, focus_keyword, template_name";
+    robots_noindex, focus_keyword, template";
 
 // Columnas para query FTS (seleccionamos solo las columnas basicas de episodes
 // para evitar conflictos de nombre con las columnas FTS).
@@ -26,7 +26,7 @@ const EPISODE_COLUMNS_P: &str = "e.id, e.series_id, e.number, e.season, e.slug, 
     e.content_md, e.content_html, e.excerpt, e.seo_title, e.seo_description,
     e.seo_json_ld, e.status, e.published_at, e.scheduled_at, e.meta, e.sort_order,
     e.created_at, e.updated_at, e.canonical_url, e.og_title, e.og_description,
-    e.robots_noindex, e.focus_keyword, e.template_name";
+    e.robots_noindex, e.focus_keyword, e.template";
 
 // Convierte una cadena JSON a EpisodeMeta.
 fn json_to_episode_meta(json: &str) -> EpisodeMeta {
@@ -60,7 +60,8 @@ pub struct NewEpisode {
     pub scheduled_at: Option<chrono::DateTime<chrono::Utc>>,
     pub meta: EpisodeMeta,
     pub sort_order: i32,
-    pub template_name: String,
+    /// Plantilla del episodio (#116): `None` = automático (cascada).
+    pub template: Option<String>,
 }
 
 // Crea un episodio.
@@ -71,7 +72,7 @@ pub async fn create(pool: &SqlitePool, input: &NewEpisode) -> AppResult<Episode>
         "INSERT INTO episodes (series_id, number, season, slug, title, content_md,
             content_html, excerpt, seo_title, seo_description, seo_json_ld,
             status, published_at, scheduled_at, meta, sort_order,
-            created_at, updated_at, template_name)
+            created_at, updated_at, template)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(input.series_id)
@@ -102,7 +103,7 @@ pub async fn create(pool: &SqlitePool, input: &NewEpisode) -> AppResult<Episode>
     .bind(input.sort_order)
     .bind(&now)
     .bind(&now)
-    .bind(&input.template_name)
+    .bind(input.template.as_deref())
     .execute(pool)
     .await;
     if let Err(e) = result {
@@ -166,9 +167,7 @@ pub async fn get_by_slug_without_series(pool: &SqlitePool, slug: &str) -> AppRes
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -221,9 +220,7 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         }
         None => Err(AppError::NotFound(format!("episode {id} no encontrado"))),
@@ -278,9 +275,7 @@ pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppRe
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -337,9 +332,7 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -409,9 +402,7 @@ pub async fn list_by_series(
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         })
         .collect::<AppResult<Vec<Episode>>>()
@@ -427,7 +418,7 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewEpisode) -> AppResul
             title = ?, content_md = ?, content_html = ?, excerpt = ?,
             seo_title = ?, seo_description = ?, seo_json_ld = ?,
             status = ?, published_at = ?, scheduled_at = ?,
-            meta = ?, sort_order = ?, updated_at = ?, template_name = ? WHERE id = ?",
+            meta = ?, sort_order = ?, updated_at = ?, template = ? WHERE id = ?",
     )
     .bind(input.series_id)
     .bind(input.number)
@@ -458,7 +449,7 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewEpisode) -> AppResul
     .bind(&meta_json)
     .bind(input.sort_order)
     .bind(&now)
-    .bind(&input.template_name)
+    .bind(input.template.as_deref())
     .bind(id)
     .execute(pool)
     .await;
@@ -586,9 +577,7 @@ pub async fn list_pages_without_series(pool: &SqlitePool) -> AppResult<Vec<Episo
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         })
         .collect::<AppResult<Vec<Episode>>>()
@@ -668,9 +657,7 @@ pub async fn list_recent_published(
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             };
             EpisodeWithSeries {
                 episode,
@@ -767,9 +754,7 @@ pub async fn search_fts(
                 og_description: r.try_get("og_description").ok().flatten(),
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
-                template_name: r
-                    .try_get("template_name")
-                    .unwrap_or("episode.html".to_string()),
+                template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             };
             EpisodeWithSeries {
                 episode,

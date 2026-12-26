@@ -67,7 +67,7 @@ fn new_episode(series_id: i64, number: i32, season: i16, slug: &str, title: &str
         scheduled_at: None,
         meta: skribo::models::EpisodeMeta::default(),
         sort_order: 0,
-        template_name: "episode.html".to_string(),
+        template: None,
     }
 }
 
@@ -307,6 +307,6 @@ fn new_episode_without_series(slug: &str, title: &str) -> NewEpisode {
         scheduled_at: None,
         meta: skribo::models::EpisodeMeta::default(),
         sort_order: 0,
-        template_name: "page.html".to_string(),
+        template: Some("page.html".to_string()),
     }
 }

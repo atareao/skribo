@@ -24,11 +24,14 @@ import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import CommentThread from '../components/CommentThread';
 import type { CommentAction } from '../components/CommentThread';
+import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
 import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import { listTemplates } from '../api/templates.ts';
+import type { TemplateSummary } from '../types/templates.ts';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -38,6 +41,8 @@ interface SeriesGeneralForm {
   description?: string;
   status: SeriesStatus;
   sort_order?: number | null;
+  template: string;
+  episode_template: string | null;
 }
 
 interface EpisodeFormValues {
@@ -65,6 +70,8 @@ function toSeriesPayload(
     allow_comments_on_intro?: boolean;
     default_season?: number;
     status: string;
+    template: string;
+    episode_template: string | null;
   },
   patch: Partial<NewSeriesPayload>,
 ): NewSeriesPayload {
@@ -83,6 +90,8 @@ function toSeriesPayload(
     allow_comments_on_intro: patch.allow_comments_on_intro ?? base.allow_comments_on_intro ?? true,
     default_season: patch.default_season ?? base.default_season ?? 1,
     status: patch.status ?? base.status,
+    template: patch.template ?? base.template ?? 'series.html',
+    episode_template: patch.episode_template ?? base.episode_template ?? null,
   };
 }
 
@@ -111,6 +120,34 @@ export function SeriesDetail() {
   const [introMd, setIntroMd] = useState('');
   const [introDirty, setIntroDirty] = useState(false);
 
+  // Plantillas disponibles para los selects de plantilla.
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTemplates() {
+      setTemplatesLoading(true);
+      setTemplatesError(null);
+      try {
+        // Sin limit el backend aplica su default (20) y el selector
+        // quedaría truncado si hubiera más plantillas: pedir un límite
+        // amplio explícito para ofrecerlas todas.
+        const { items } = await listTemplates({ limit: 200 });
+        if (!cancelled) setTemplates(items);
+      } catch {
+        if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');
+      } finally {
+        if (!cancelled) setTemplatesLoading(false);
+      }
+    }
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Episodio: modal/drawer de creación
   const [episodeFormOpen, setEpisodeFormOpen] = useState(false);
   const [episodeForm] = Form.useForm<EpisodeFormValues>();
@@ -127,6 +164,8 @@ export function SeriesDetail() {
         description: series.description ?? '',
         status: series.status,
         sort_order: series.sort_order ?? 0,
+        template: series.template ?? 'series.html',
+        episode_template: series.episode_template ?? null,
       });
       setIntroMd(series.intro_content_md ?? '');
       setIntroDirty(false);
@@ -190,6 +229,8 @@ export function SeriesDetail() {
         title: values.title.trim(),
         description: values.description?.trim() || null,
         status: values.status,
+        template: values.template ?? 'series.html',
+        episode_template: values.episode_template ?? null,
         // sort_order no forma parte de NewSeriesPayload; se gestiona via reorder endpoint.
       });
       await updateSeries.mutateAsync({ id: String(series.id), payload });
@@ -374,6 +415,74 @@ export function SeriesDetail() {
           <Form.Item label="Orden (sort_order)" name="sort_order" extra="Valor informativo; el reordenado global se gestiona desde el listado de series.">
             <InputNumber min={0} style={{ width: isMobile ? '100%' : 200 }} />
           </Form.Item>
+          <FormField
+            label="Plantilla de la landing"
+            htmlFor="series-template"
+            extra={
+              templatesError ? (
+                <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+              ) : (
+                <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+                  Plantilla HTML para la página de inicio de la serie.
+                </div>
+              )
+            }
+          >
+            <Form.Item name="template" noStyle>
+              <Select
+                id="series-template"
+                aria-label="Plantilla de la landing"
+                loading={templatesLoading}
+                options={[
+                  ...templates
+                    .filter((t) => t.selectable_series === true)
+                    .map((t) => ({ value: t.name, label: t.name })),
+                  // Si el valor guardado no está en la lista seleccionable, conservarlo.
+                  ...(generalForm.getFieldValue('template') &&
+                  !templates.some((t) => t.selectable_series === true && t.name === generalForm.getFieldValue('template'))
+                    ? [{ value: generalForm.getFieldValue('template'), label: `${generalForm.getFieldValue('template')} (guardada)` }]
+                    : []),
+                ]}
+              />
+            </Form.Item>
+          </FormField>
+          <FormField
+            label="Plantilla por defecto de episodios"
+            htmlFor="series-episode-template"
+            extra={
+              templatesError ? (
+                <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+              ) : (
+                <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+                  Plantilla para los episodios nuevos de esta serie. «Automática» usa la del tipo.
+                </div>
+              )
+            }
+          >
+            <Form.Item
+              name="episode_template"
+              noStyle
+              getValueProps={(v: string | null) => ({ value: v ?? '__automatic__' })}
+              getValueFromEvent={(v: string | null | undefined) => (v === '__automatic__' ? null : (v ?? null))}
+            >
+              <Select
+                id="series-episode-template"
+                aria-label="Plantilla por defecto de episodios"
+                loading={templatesLoading}
+                options={[
+                  { value: '__automatic__', label: 'Automática por tipo de serie' },
+                  ...templates
+                    .filter((t) => t.selectable === true)
+                    .map((t) => ({ value: t.name, label: t.name })),
+                  // Si el valor guardado no está en la lista seleccionable, conservarlo.
+                  ...(generalForm.getFieldValue('episode_template') &&
+                  !templates.some((t) => t.selectable === true && t.name === generalForm.getFieldValue('episode_template'))
+                    ? [{ value: generalForm.getFieldValue('episode_template'), label: `${generalForm.getFieldValue('episode_template')} (guardada)` }]
+                    : []),
+                ]}
+              />
+            </Form.Item>
+          </FormField>
           <Button type="primary" onClick={() => void handleSaveGeneral()} loading={updateSeries.isPending}>
             Guardar cambios
           </Button>

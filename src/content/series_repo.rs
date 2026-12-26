@@ -25,13 +25,17 @@ pub struct NewSeries {
     pub allow_comments_on_intro: bool,
     pub default_season: i16,
     pub status: SeriesStatus,
+    /// Plantilla de la landing (`None` → `'series.html'` en create).
+    pub template: Option<String>,
+    /// Plantilla por defecto de los episodios (`None` → NULL/auto).
+    pub episode_template: Option<String>,
 }
 
 /// Query para columnas de serie.
 const SERIES_COLUMNS: &str = "id, slug, type, title, description, description_html,
     cover_image, seo_title, seo_description, seo_json_ld, intro_content_md,
     intro_content_html, allow_comments_on_intro, default_season, sort_order,
-    status, created_at, updated_at";
+    status, created_at, updated_at, template, episode_template";
 
 // Normaliza y valida un slug de serie.
 pub fn normalize_series_slug(raw: &str) -> AppResult<String> {
@@ -80,8 +84,8 @@ pub async fn create(pool: &SqlitePool, input: &NewSeries) -> AppResult<Series> {
         "INSERT INTO series (slug, type, title, description, description_html,
             cover_image, seo_title, seo_description, seo_json_ld, intro_content_md,
             intro_content_html, allow_comments_on_intro, default_season, sort_order,
-            status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            status, created_at, updated_at, template, episode_template)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&slug)
     .bind(input.r#type.to_string().as_str())
@@ -100,6 +104,14 @@ pub async fn create(pool: &SqlitePool, input: &NewSeries) -> AppResult<Series> {
     .bind(input.status.to_string())
     .bind(&now)
     .bind(&now)
+    .bind(
+        input
+            .template
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("series.html"),
+    )
+    .bind(input.episode_template.as_deref())
     .execute(pool)
     .await;
 
@@ -196,6 +208,8 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
             description_html = ?, cover_image = ?, seo_title = ?, seo_description = ?,
             seo_json_ld = ?, intro_content_md = ?, intro_content_html = ?,
             allow_comments_on_intro = ?, default_season = ?, status = ?,
+            template = COALESCE(NULLIF(?, ''), 'series.html'),
+            episode_template = ?,
             updated_at = ? WHERE id = ?",
     )
     .bind(&slug)
@@ -212,6 +226,8 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
     .bind(input.allow_comments_on_intro)
     .bind(input.default_season)
     .bind(input.status.to_string())
+    .bind(input.template.as_deref().unwrap_or(""))
+    .bind(input.episode_template.as_deref())
     .bind(&now)
     .bind(id)
     .execute(pool)
@@ -287,6 +303,12 @@ fn map_series_row(row: &sqlx::sqlite::SqliteRow) -> Series {
         og_description: row.try_get("og_description").ok().flatten(),
         robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
         focus_keyword: row.try_get("focus_keyword").ok().flatten(),
+        template: row
+            .try_get::<Option<String>, _>("template")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "series.html".to_string()),
+        episode_template: row.try_get("episode_template").ok().flatten(),
     }
 }
 

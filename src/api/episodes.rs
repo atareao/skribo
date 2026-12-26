@@ -15,6 +15,18 @@ use crate::models::episode::EpisodeStatus;
 use crate::models::meta::EpisodeMeta;
 use crate::web::AppState;
 
+/// Deserializador para `Option<Option<T>>`: distingue campo ausente (`None`
+/// del outer) de JSON `null` explícito (`Some(None)`). Sin él, serde colapsa
+/// ambos casos en `None` y un PUT con `"template": null` se interpretaría
+/// como "conservar" (#116).
+fn deserialize_double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct ListEpisodesParams {
     pub status: Option<String>,
@@ -63,8 +75,33 @@ pub struct NewEpisodePayload {
     pub scheduled_at: Option<String>,
     pub series_id: Option<i64>,
     pub meta: Option<serde_json::Value>,
-    #[serde(default)]
-    pub template: Option<String>,
+    /// Plantilla del episodio (#116): ausente conserva en update; null/"" →
+    /// NULL (automático); valor explícito debe ser seleccionable.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub template: Option<Option<String>>,
+}
+
+/// Resuelve el campo `template` del payload de episodio (#116).
+/// `None` (ausente) → `None` = conservar (update) / automático (create);
+/// `Some(None)` o `Some(Some(""))` → NULL (automático); valor explícito
+/// debe ser seleccionable como `episodes.template`.
+async fn resolve_episode_template(
+    state: &Arc<AppState>,
+    raw: Option<Option<String>>,
+) -> AppResult<Option<Option<String>>> {
+    match raw {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(t)) if t.trim().is_empty() => Ok(Some(None)),
+        Some(Some(t)) => {
+            if !state.templates.is_selectable(&t).await? {
+                return Err(AppError::Validation(format!(
+                    "template inválido o no seleccionable: {t}"
+                )));
+            }
+            Ok(Some(Some(t)))
+        }
+    }
 }
 
 fn slugify(title: &str) -> String {
@@ -163,21 +200,11 @@ pub async fn create_episode(
     let rendered = crate::markdown::render_markdown(&payload.content_md);
     let content_html = payload.content_html.unwrap_or(rendered.html);
 
-    let template_name = payload
-        .template
-        .clone()
-        .unwrap_or_else(|| "episode.html".to_string());
-    // Validar que el template_name es una plantilla seleccionable (embebido
-    // de detalle o ad-hoc existente en BD). `episode.html` es el default embebido,
-    // siempre válido. Rechaza 400 si no.
-    if template_name != "episode.html" && !template_name.trim().is_empty() {
-        let selectable = state.templates.is_selectable(&template_name).await?;
-        if !selectable {
-            return Err(AppError::Validation(format!(
-                "template inválido o no seleccionable: {template_name}"
-            )));
-        }
-    }
+    // Plantilla (#116): ausente/null/"" → automático (NULL en BD); valor
+    // explícito debe ser seleccionable como episodes.template.
+    let template = resolve_episode_template(&state, payload.template)
+        .await?
+        .unwrap_or_default();
     let input = NewEpisode {
         series_id: Some(series_id),
         number,
@@ -195,7 +222,7 @@ pub async fn create_episode(
         scheduled_at: None,
         meta,
         sort_order: 0,
-        template_name,
+        template,
     };
 
     let created = episode_repo::create(&state.db.write_pool, &input).await?;
@@ -393,22 +420,13 @@ pub async fn update_episode(
             effective_published_at
         };
 
-    // --- Construir NewEpisode con los valores finales ---
-    let template_name = payload
-        .template
-        .clone()
-        .unwrap_or_else(|| existing.template_name.clone());
-    // Validar que el template_name es una plantilla seleccionable (embebido
-    // de detalle o ad-hoc existente en BD). `episode.html` es el default embebido,
-    // siempre válido. Rechaza 400 si no.
-    if template_name != "episode.html" && !template_name.trim().is_empty() {
-        let selectable = state.templates.is_selectable(&template_name).await?;
-        if !selectable {
-            return Err(AppError::Validation(format!(
-                "template inválido o no seleccionable: {template_name}"
-            )));
-        }
-    }
+    // --- Plantilla (#116): ausente conserva la actual; null/"" limpia (auto);
+    // valor explícito debe ser seleccionable como episodes.template.
+    let template = match resolve_episode_template(&state, payload.template).await? {
+        // Campo ausente → conservar la plantilla actual.
+        None => existing.template.clone(),
+        Some(inner) => inner,
+    };
     let input = NewEpisode {
         series_id: destination_series_id,
         number: payload.number.unwrap_or(existing.number),
@@ -429,7 +447,7 @@ pub async fn update_episode(
         scheduled_at: effective_scheduled_at,
         meta,
         sort_order: existing.sort_order,
-        template_name,
+        template,
     };
 
     let updated = episode_repo::update(&state.db.write_pool, &id.to_string(), &input).await?;

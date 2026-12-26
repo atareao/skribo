@@ -4,14 +4,16 @@ import type { TemplateDetail, TemplateSummary, TemplateVersion } from '../types/
 export const TEMPLATE_NAMES = [
   '404.html',
   'base.html',
-  'chapter.html',
+  'contact.html',
   'detail.html',
+  'episode.html',
   'home.html',
+  'page.html',
   'podcast.html',
+  'post.html',
   'search.html',
-  'software.html',
-  'taxonomy.html',
-  'tutorial.html',
+  'series.html',
+  'show.html',
 ] as const;
 
 export const BASE_EMBEDDED = 'BASE_ORIGINAL';
@@ -55,13 +57,8 @@ export function setupFetch(options: MockOptions = {}) {
   const details: Record<string, TemplateDetail> = {};
   const versions: Record<string, TemplateVersion[]> = {};
 
-  const DETAIL_SELECTABLE = new Set([
-    'detail.html',
-    'podcast.html',
-    'software.html',
-    'tutorial.html',
-    'chapter.html',
-  ]);
+  const DETAIL_SELECTABLE = new Set(['detail.html', 'podcast.html', 'post.html', 'show.html']);
+  const SERIES_SELECTABLE = new Set(['series.html']);
   for (const name of TEMPLATE_NAMES) {
     const modified = name === 'base.html';
     summaries[name] = {
@@ -72,6 +69,7 @@ export function setupFetch(options: MockOptions = {}) {
       is_default: true,
       is_custom: false,
       selectable: DETAIL_SELECTABLE.has(name),
+      selectable_series: SERIES_SELECTABLE.has(name),
     };
     details[name] = {
       name,
@@ -83,6 +81,7 @@ export function setupFetch(options: MockOptions = {}) {
       is_default: true,
       is_custom: false,
       selectable: DETAIL_SELECTABLE.has(name),
+      selectable_series: SERIES_SELECTABLE.has(name),
     };
     versions[name] = modified
       ? [
@@ -115,6 +114,7 @@ export function setupFetch(options: MockOptions = {}) {
       is_default: false,
       is_custom: true,
       selectable: true,
+      selectable_series: true,
     };
     details[name] = {
       name,
@@ -126,6 +126,7 @@ export function setupFetch(options: MockOptions = {}) {
       is_default: false,
       is_custom: true,
       selectable: true,
+      selectable_series: true,
     };
     versions[name] = [
       {
@@ -210,6 +211,7 @@ export function setupFetch(options: MockOptions = {}) {
         is_default: false,
         is_custom: true,
         selectable: true,
+        selectable_series: true,
       };
       details[name] = {
         name,
@@ -221,6 +223,7 @@ export function setupFetch(options: MockOptions = {}) {
         is_default: false,
         is_custom: true,
         selectable: true,
+        selectable_series: true,
       };
       versions[name] = [
         {
