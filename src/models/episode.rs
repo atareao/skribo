@@ -68,5 +68,7 @@ pub struct Episode {
     pub og_description: Option<String>,
     pub robots_noindex: i32,
     pub focus_keyword: Option<String>,
-    pub template_name: String,
+    /// Plantilla del episodio (cascada #116): `None` = automático
+    /// (`series.episode_template` → default por tipo de serie).
+    pub template: Option<String>,
 }

@@ -121,7 +121,7 @@ async fn test_list_templates_returns_embedded_without_override() {
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
     let items = json["items"].as_array().unwrap();
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 12);
     for item in items {
         assert!(!item["has_override"].as_bool().unwrap_or(false), "{item}");
         assert!(item["current_version"].is_null(), "{item}");
@@ -147,11 +147,11 @@ async fn test_list_templates_pagination_defaults_return_all_and_total() {
     let response = server.get("/api/admin/templates").await;
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
-    assert_eq!(json["total"].as_i64().unwrap(), 9, "{json}");
+    assert_eq!(json["total"].as_i64().unwrap(), 12, "{json}");
     assert_eq!(json["limit"].as_i64().unwrap(), 20, "{json}");
     assert_eq!(json["offset"].as_i64().unwrap(), 0, "{json}");
     let names = template_names(&json);
-    assert_eq!(names.len(), 9, "{json}");
+    assert_eq!(names.len(), 12, "{json}");
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted, "orden estable por name ASC: {names:?}");
@@ -163,7 +163,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     let first = server.get("/api/admin/templates?limit=2&offset=0").await;
     first.assert_status_ok();
     let first_json: serde_json::Value = first.json();
-    assert_eq!(first_json["total"].as_i64().unwrap(), 9, "{first_json}");
+    assert_eq!(first_json["total"].as_i64().unwrap(), 12, "{first_json}");
     assert_eq!(first_json["limit"].as_i64().unwrap(), 2, "{first_json}");
     assert_eq!(first_json["offset"].as_i64().unwrap(), 0, "{first_json}");
     let first_names = template_names(&first_json);
@@ -171,7 +171,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     let second = server.get("/api/admin/templates?limit=2&offset=2").await;
     second.assert_status_ok();
     let second_json: serde_json::Value = second.json();
-    assert_eq!(second_json["total"].as_i64().unwrap(), 9, "{second_json}");
+    assert_eq!(second_json["total"].as_i64().unwrap(), 12, "{second_json}");
     assert_eq!(second_json["limit"].as_i64().unwrap(), 2, "{second_json}");
     assert_eq!(second_json["offset"].as_i64().unwrap(), 2, "{second_json}");
     let second_names = template_names(&second_json);
@@ -182,14 +182,14 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     );
     let mut all = first_names;
     all.extend(second_names);
-    for offset in [4, 6, 8] {
+    for offset in [4, 6, 8, 10] {
         let url = format!("/api/admin/templates?limit=2&offset={}", offset);
         let page = server.get(&url).await;
         page.assert_status_ok();
         let page_json: serde_json::Value = page.json();
-        assert_eq!(page_json["total"].as_i64().unwrap(), 9, "{page_json}");
+        assert_eq!(page_json["total"].as_i64().unwrap(), 12, "{page_json}");
         let page_names = template_names(&page_json);
-        let expected_len = if offset == 8 { 1 } else { 2 };
+        let expected_len = 2;
         assert_eq!(page_names.len(), expected_len, "{page_json}");
         assert!(
             page_names.iter().all(|n| !all.contains(n)),
@@ -198,7 +198,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
         );
         all.extend(page_names);
     }
-    assert_eq!(all.len(), 9, "las paginas suman el total: {all:?}");
+    assert_eq!(all.len(), 12, "las paginas suman el total: {all:?}");
     let full = server.get("/api/admin/templates").await;
     full.assert_status_ok();
     let full_json: serde_json::Value = full.json();
@@ -227,11 +227,11 @@ async fn test_list_templates_pagination_clamps_anomalous_values() {
         );
         assert_eq!(
             json["total"].as_i64().unwrap(),
-            9,
+            12,
             "limit={}: {{json}}",
             limit
         );
-        assert_eq!(template_names(&json).len(), 9, "limit={}: {{json}}", limit);
+        assert_eq!(template_names(&json).len(), 12, "limit={}: {{json}}", limit);
     }
     let response = server.get("/api/admin/templates?limit=5000&offset=0").await;
     response.assert_status_ok();
@@ -241,16 +241,16 @@ async fn test_list_templates_pagination_clamps_anomalous_values() {
         100,
         "limit ecoado acotado a 100: {{json}}"
     );
-    assert_eq!(json["total"].as_i64().unwrap(), 9, "{{json}}");
-    assert_eq!(template_names(&json).len(), 9, "{{json}}");
+    assert_eq!(json["total"].as_i64().unwrap(), 12, "{{json}}");
+    assert_eq!(template_names(&json).len(), 12, "{{json}}");
     let response = server.get("/api/admin/templates?offset=-3").await;
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
     assert_eq!(json["offset"].as_i64().unwrap(), 0, "{{json}}");
     assert_eq!(json["limit"].as_i64().unwrap(), 20, "{{json}}");
-    assert_eq!(json["total"].as_i64().unwrap(), 9, "{{json}}");
+    assert_eq!(json["total"].as_i64().unwrap(), 12, "{{json}}");
     let names = template_names(&json);
-    assert_eq!(names.len(), 9, "{{json}}");
+    assert_eq!(names.len(), 12, "{{json}}");
     assert_eq!(
         names.first().map(String::as_str),
         Some("404.html"),
@@ -584,7 +584,7 @@ async fn test_create_custom_template_appears_in_list_and_preview_works() {
     list.assert_status_ok();
     let ljson: serde_json::Value = list.json();
     let items = ljson["items"].as_array().unwrap();
-    assert_eq!(items.len(), 10, "9 embebidas + 1 ad-hoc: {{ljson}}");
+    assert_eq!(items.len(), 13, "12 embebidas + 1 ad-hoc: {{ljson}}");
     let landing = items
         .iter()
         .find(|i| i["name"].as_str().unwrap() == "landing.html")
@@ -697,7 +697,7 @@ async fn test_create_custom_template_invalid_name_is_400_and_not_persisted() {
     }
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
-    assert_eq!(ljson["items"].as_array().unwrap().len(), 9);
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 12);
 }
 
 #[tokio::test]
@@ -748,7 +748,7 @@ async fn test_create_custom_template_invalid_source_is_400_and_not_persisted() {
         .assert_status_not_found();
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
-    assert_eq!(ljson["items"].as_array().unwrap().len(), 9);
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 12);
 }
 
 #[tokio::test]
@@ -764,7 +764,7 @@ async fn test_delete_custom_template_removes_it_and_preview_404() {
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
     let items = ljson["items"].as_array().unwrap();
-    assert_eq!(items.len(), 9);
+    assert_eq!(items.len(), 12);
     assert!(!items
         .iter()
         .any(|i| i["name"].as_str().unwrap() == "landing.html"));
@@ -852,7 +852,7 @@ Texto",
         .await;
     assert_eq!(created.status_code(), 201, "body: {}", created.text());
     let cjson: serde_json::Value = created.json();
-    assert_eq!(cjson["template_name"].as_str().unwrap(), "landing.html");
+    assert_eq!(cjson["template"].as_str().unwrap(), "landing.html");
     let ep_url = format!("/{}/mi-landing/", series_slug);
     let episode = server.get(&ep_url).await;
     episode.assert_status_ok();
@@ -958,7 +958,11 @@ async fn test_create_custom_template_extending_later_custom_is_active() {
     list.assert_status_ok();
     let ljson: serde_json::Value = list.json();
     let items = ljson["items"].as_array().unwrap();
-    assert_eq!(items.len(), 11, "9 embebidas + layout + landing: {{ljson}}");
+    assert_eq!(
+        items.len(),
+        14,
+        "12 embebidas + layout + landing: {{ljson}}"
+    );
     assert!(items
         .iter()
         .any(|i| i["name"].as_str().unwrap() == "layout.html"));
@@ -1031,5 +1035,148 @@ async fn test_create_custom_concurrent_same_name_one_201_one_409() {
         codes.contains(&201) && codes.contains(&409),
         "esperado un 201 y un 409, fueron: {:?}",
         codes
+    );
+}
+
+// -------------------------------------------------------
+// Issue #116 (series-template-cascade): flags selectable /
+// selectable_series en list y detail. Fase RED: los flags aún
+// no existen en la serialización, estos tests fallarán hasta GREEN.
+// -------------------------------------------------------
+
+/// Extrae el item del listado por nombre (busca en todas las páginas).
+async fn find_template_item(server: &TestServer, name: &str) -> serde_json::Value {
+    let mut offset = 0i64;
+    loop {
+        let res = server
+            .get(&format!("/api/admin/templates?limit=100&offset={offset}"))
+            .await;
+        assert_eq!(res.status_code(), 200, "list templates: {}", res.text());
+        let body: serde_json::Value = res.json();
+        if let Some(items) = body["items"].as_array() {
+            for item in items {
+                if item["name"] == name {
+                    return item.clone();
+                }
+            }
+            if (offset + 100) as usize >= body["total"].as_u64().unwrap_or(0) as usize {
+                panic!("plantilla {name} no encontrada en el listado");
+            }
+        } else {
+            panic!("respuesta de list sin items: {body}");
+        }
+        offset += 100;
+    }
+}
+
+#[tokio::test]
+async fn test_list_templates_selectable_flags() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    // series.html: no seleccionable como template de post, sí como plantilla de serie.
+    let series_item = find_template_item(&server, "series.html").await;
+    assert_eq!(
+        series_item["selectable"], false,
+        "series.html selectable esperado false: {series_item}"
+    );
+    assert_eq!(
+        series_item["selectable_series"], true,
+        "series.html selectable_series esperado true: {series_item}"
+    );
+
+    // Seleccionables como detalle de post/podcast/show.
+    for name in ["post.html", "podcast.html", "show.html", "detail.html"] {
+        let item = find_template_item(&server, name).await;
+        assert_eq!(
+            item["selectable"], true,
+            "{name} selectable esperado true: {item}"
+        );
+        assert_eq!(
+            item["selectable_series"], false,
+            "{name} selectable_series esperado false: {item}"
+        );
+    }
+
+    // episode.html: ni una cosa ni otra.
+    let ep_item = find_template_item(&server, "episode.html").await;
+    assert_eq!(
+        ep_item["selectable"], false,
+        "episode.html selectable esperado false: {ep_item}"
+    );
+    assert_eq!(
+        ep_item["selectable_series"], false,
+        "episode.html selectable_series esperado false: {ep_item}"
+    );
+}
+
+#[tokio::test]
+async fn test_template_detail_selectable_flags() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    for (name, selectable, selectable_series) in [
+        ("series.html", false, true),
+        ("post.html", true, false),
+        ("podcast.html", true, false),
+        ("show.html", true, false),
+        ("detail.html", true, false),
+        ("episode.html", false, false),
+    ] {
+        let res = server.get(&format!("/api/admin/templates/{name}")).await;
+        assert_eq!(res.status_code(), 200, "detail {name}: {}", res.text());
+        let detail: serde_json::Value = res.json();
+        assert_eq!(
+            detail["selectable"], selectable,
+            "{name} detail selectable esperado {selectable}: {detail}"
+        );
+        assert_eq!(
+            detail["selectable_series"], selectable_series,
+            "{name} detail selectable_series esperado {selectable_series}: {detail}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_custom_template_selectable_flags() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    // Plantilla ad-hoc: seleccionable como detalle Y como plantilla de serie.
+    let created = server
+        .post("/api/admin/templates")
+        .json(&serde_json::json!({
+            "name": "mi-custom.html",
+            "source": "<h1>{{ post_title }}</h1>",
+        }))
+        .await;
+    assert!(
+        created.status_code().is_success(),
+        "create custom template: {}",
+        created.text()
+    );
+
+    let item = find_template_item(&server, "mi-custom.html").await;
+    assert_eq!(
+        item["selectable"], true,
+        "custom selectable esperado true: {item}"
+    );
+    assert_eq!(
+        item["selectable_series"], true,
+        "custom selectable_series esperado true: {item}"
+    );
+
+    let detail = server.get("/api/admin/templates/mi-custom.html").await;
+    assert_eq!(
+        detail.status_code(),
+        200,
+        "detail custom: {}",
+        detail.text()
+    );
+    let detail: serde_json::Value = detail.json();
+    assert_eq!(
+        detail["selectable"], true,
+        "custom detail selectable esperado true: {detail}"
+    );
+    assert_eq!(
+        detail["selectable_series"], true,
+        "custom detail selectable_series esperado true: {detail}"
     );
 }

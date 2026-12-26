@@ -594,6 +594,8 @@ mod tests {
             allow_comments_on_intro: false,
             default_season: 1,
             status: crate::models::series::SeriesStatus::Published,
+            template: None,
+            episode_template: None,
         };
         let series = series_repo::create(&state.db.write_pool, &new_series)
             .await

@@ -56,17 +56,31 @@ pub fn is_allowlisted(name: &str) -> bool {
     TemplateAssets::get(name).is_some()
 }
 
-/// Plantillas de detalle seleccionables como override por post
-/// (`episodes.template_name`). Subconjunto cerrado de la allowlist: excluye
-/// `base.html`, `home.html`, `search.html`, `series.html`, `episode.html`, `page.html` y `404.html`,
+/// Plantillas de detalle seleccionables como override por episodio/post
+/// (`episodes.template`). Subconjunto cerrado de la allowlist: excluye
+/// `base.html`, `home.html`, `search.html`, `series.html`, `episode.html`
+/// (solo fallback de render), `page.html`, `contact.html` y `404.html`,
 /// que no son render de detalle de un episodio.
-pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] = &["detail.html"];
+pub const SELECTABLE_DETAIL_TEMPLATES: &[&str] =
+    &["post.html", "podcast.html", "show.html", "detail.html"];
 
-/// ¿Es `name` una plantilla de detalle seleccionable como `template_name`?
+/// ¿Es `name` una plantilla de detalle seleccionable como `episodes.template`?
 /// Solo comprueba el subconjunto embebido; para el criterio completo
 /// (subconjunto ∪ ad-hoc existente) véase [`TemplateStore::is_selectable`].
 pub fn is_selectable_template(name: &str) -> bool {
     SELECTABLE_DETAIL_TEMPLATES.contains(&name)
+}
+
+/// Plantillas de landing seleccionables como `series.template`. Subconjunto
+/// cerrado de la allowlist: solo `series.html` (las demás embebidas no son
+/// render de landing de serie).
+pub const SELECTABLE_SERIES_TEMPLATES: &[&str] = &["series.html"];
+
+/// ¿Es `name` una plantilla seleccionable como `series.template`?
+/// Solo comprueba el subconjunto embebido; para el criterio completo
+/// (subconjunto ∪ ad-hoc existente) véase [`TemplateStore::is_selectable_series`].
+pub fn is_selectable_series_template(name: &str) -> bool {
+    SELECTABLE_SERIES_TEMPLATES.contains(&name)
 }
 
 /// ¿Es `name` un nombre válido para una plantilla ad-hoc nueva?
@@ -301,11 +315,21 @@ impl TemplateStore {
         crate::content::templates::current_overrides(&self.read_pool).await
     }
 
-    /// ¿Es `name` seleccionable como `template_name` de un episodio?
-    /// Criterio completo (#73): subconjunto embebido de detalle
+    /// ¿Es `name` seleccionable como `episodes.template` de un episodio?
+    /// Criterio completo (#73, #116): subconjunto embebido de detalle
     /// ([`is_selectable_template`]) ∪ ad-hoc existente en BD.
     pub async fn is_selectable(&self, name: &str) -> AppResult<bool> {
         if is_selectable_template(name) {
+            return Ok(true);
+        }
+        crate::content::templates::exists_custom_template(&self.read_pool, name).await
+    }
+
+    /// ¿Es `name` seleccionable como `series.template` (landing de serie)?
+    /// Criterio completo (#116): subconjunto embebido
+    /// ([`is_selectable_series_template`]) ∪ ad-hoc existente en BD.
+    pub async fn is_selectable_series(&self, name: &str) -> AppResult<bool> {
+        if is_selectable_series_template(name) {
             return Ok(true);
         }
         crate::content::templates::exists_custom_template(&self.read_pool, name).await
@@ -373,9 +397,9 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_is_exactly_the_seven_embedded_templates() {
+    fn allowlist_is_exactly_the_twelve_embedded_templates() {
         let names = embedded_template_names();
-        assert_eq!(names.len(), 9, "allowlist: {names:?}");
+        assert_eq!(names.len(), 12, "allowlist: {names:?}");
         for expected in [
             "404.html",
             "base.html",
@@ -384,8 +408,11 @@ mod tests {
             "episode.html",
             "home.html",
             "page.html",
+            "podcast.html",
+            "post.html",
             "search.html",
             "series.html",
+            "show.html",
         ] {
             assert!(names.iter().any(|n| n == expected), "falta {expected}");
             assert!(is_allowlisted(expected));
@@ -396,12 +423,15 @@ mod tests {
 
     #[test]
     fn selectable_detail_templates_are_exactly_the_detail_subset() {
-        assert_eq!(SELECTABLE_DETAIL_TEMPLATES, &["detail.html",]);
+        assert_eq!(
+            SELECTABLE_DETAIL_TEMPLATES,
+            &["post.html", "podcast.html", "show.html", "detail.html"]
+        );
         for name in SELECTABLE_DETAIL_TEMPLATES {
             assert!(is_selectable_template(name), "{name}");
             assert!(is_allowlisted(name), "{name}");
         }
-        // No son render de detalle: nunca seleccionables como template_name.
+        // No son render de detalle: nunca seleccionables como episodes.template.
         for excluded in [
             "base.html",
             "home.html",
@@ -416,6 +446,33 @@ mod tests {
             "",
         ] {
             assert!(!is_selectable_template(excluded), "{excluded}");
+        }
+    }
+
+    #[test]
+    fn selectable_series_templates_are_exactly_the_series_subset() {
+        assert_eq!(SELECTABLE_SERIES_TEMPLATES, &["series.html"]);
+        for name in SELECTABLE_SERIES_TEMPLATES {
+            assert!(is_selectable_series_template(name), "{name}");
+            assert!(is_allowlisted(name), "{name}");
+        }
+        // No son render de landing de serie: nunca seleccionables como series.template.
+        for excluded in [
+            "base.html",
+            "home.html",
+            "search.html",
+            "post.html",
+            "podcast.html",
+            "show.html",
+            "detail.html",
+            "episode.html",
+            "page.html",
+            "contact.html",
+            "404.html",
+            "evil.html",
+            "",
+        ] {
+            assert!(!is_selectable_series_template(excluded), "{excluded}");
         }
     }
 
@@ -565,6 +622,11 @@ mod tests {
         assert!(store.is_selectable("detail.html").await.unwrap());
         assert!(!store.is_selectable("home.html").await.unwrap());
         assert!(!store.is_selectable("ghost.html").await.unwrap());
+        // #116: ad-hoc seleccionable también como plantilla de serie.
+        assert!(store.is_selectable_series("landing.html").await.unwrap());
+        assert!(store.is_selectable_series("series.html").await.unwrap());
+        assert!(!store.is_selectable_series("podcast.html").await.unwrap());
+        assert!(!store.is_selectable_series("episode.html").await.unwrap());
         assert!(
             crate::content::templates::exists_custom_template(&db.read_pool, "landing.html")
                 .await

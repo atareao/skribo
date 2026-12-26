@@ -96,4 +96,8 @@ pub struct Series {
     pub og_description: Option<String>,
     pub robots_noindex: i32,
     pub focus_keyword: Option<String>,
+    /// Plantilla de la landing de la serie (default `'series.html'`).
+    pub template: String,
+    /// Plantilla por defecto de los episodios de la serie; `None` = automático.
+    pub episode_template: Option<String>,
 }
