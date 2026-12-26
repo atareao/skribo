@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use skribo::db::Database;
 use skribo::import::persist::persist_posts_batch_with_comments;
-use skribo::import::{WxrItem, WxrMeta};
+use skribo::import::WxrItem;
 use sqlx::Row;
 
 async fn setup_db() -> (tempfile::TempDir, Database) {
@@ -36,13 +36,6 @@ fn item(post_id: &str, post_type: &str, slug: &str, title: &str) -> WxrItem {
         thumbnail_id: None,
         attachment_url: None,
         comments: Vec::new(),
-    }
-}
-
-fn meta(key: &str, value: &str) -> WxrMeta {
-    WxrMeta {
-        key: key.to_string(),
-        value: value.to_string(),
     }
 }
 
@@ -99,7 +92,7 @@ async fn reimportar_el_mismo_wxr_no_duplica_episodios_ni_comments() {
 async fn comments_se_persisten_y_reimportar_no_duplica() {
     let (_dir, db) = setup_db().await;
 
-    let mut tutorial = item("900", "tutorial", "mi-tutorial-reimportar", "Mi tutorial");
+    let tutorial = item("900", "tutorial", "mi-tutorial-reimportar", "Mi tutorial");
     let mut cap = item(
         "901",
         "capitulo",

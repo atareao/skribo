@@ -99,6 +99,7 @@ async fn ensure_series_with_template(
         .unwrap()
 }
 
+#[allow(clippy::too_many_arguments)] // helper de test; agrupar args sería invasivo
 async fn seed_episode_with_template(
     db: &Database,
     series_id: i64,
@@ -463,7 +464,7 @@ async fn fallback_to_episode_html_when_type_default_unavailable() {
 
 #[tokio::test]
 async fn episode_without_series_uses_episode_html() {
-    let (server, _dir, db) = create_test_server().await;
+    let (_server, _dir, db) = create_test_server().await;
 
     // Insert episode without series (series_id IS NULL)
     sqlx::query(

@@ -19,16 +19,6 @@ async fn apply_migrations(pool: &Pool<sqlx::Sqlite>, names: &[&str]) {
     }
 }
 
-async fn table_exists(pool: &Pool<sqlx::Sqlite>, name: &str) -> bool {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
-            .bind(name)
-            .fetch_optional(pool)
-            .await
-            .expect("query sqlite_master");
-    row.is_some()
-}
-
 async fn index_exists(pool: &Pool<sqlx::Sqlite>, name: &str) -> bool {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT name FROM sqlite_master WHERE type='index' AND name = ?")
