@@ -26,42 +26,42 @@ podcast ya importados.
 
 ### Fase 0 — Export WXR completo (script ad-hoc, fuera del repo)
 
-- [ ] Script `/tmp/opencode/export_all_wxr.py`: parte del export base de wprs, añade
+- [x] Script `/tmp/opencode/export_all_wxr.py`: parte del export base de wprs, añade
       los `<item>` de los CPTs con sus `postmeta` (JSON → PHP serialize) y todos los
       `<wp:comment>` + `<wp:commentmeta>`; reescribe `http://localhost:8081` →
       `https://atareao.es`.
-- [ ] Resolver el tutoríal padre de los `capitulo` (en la BD tienen `post_parent=0`).
-- [ ] Validar con `xmllint --noout`; contar ítems por `wp:post_type` y comentarios.
-- [ ] Salida en `/tmp/opencode/skribo-export-complete.xml`.
+- [x] Resolver el tutoríal padre de los `capitulo` (en la BD tienen `post_parent=0`).
+- [x] Validar con `xmllint --noout`; contar ítems por `wp:post_type` y comentarios.
+- [x] Salida en `/tmp/opencode/skribo-export-complete.xml`.
 
 ### Fase 1 — SDD (OpenSpec)
 
-- [ ] `openspec new change import-wxr-comments-cpts` con:
+- [x] `openspec new change import-wxr-comments-cpts` con:
       - Contratos: extensión de `WxrItem` con comentarios, cambios en `series_for_item`
         (`aplicacion` → serie «aplicaciones», `capitulo` → capítulo del tutorial padre),
         persistencia en `comments` y en `episodes`.
       - Escenarios BDD: import de CPTs, import de comentarios (approved/pending/spam,
         jerarquía `parent_id`), idempotencia por slug reejecutando el import.
-- [ ] **Parar y esperar aprobación del usuario.**
+- [x] **Parar y esperar aprobación del usuario.**
 
 ### Fase 2 — TDD (Red-Green-Refactor)
 
-- [ ] Tests de parseo de `<wp:comment>` en `src/import/wxr.rs`.
-- [ ] Tests de mapeo `aplicacion` / `capitulo` en `series_for_item`.
-- [ ] Tests de persistencia de comentarios e idempotencia del import.
-- [ ] `cargo test --all-features` · `cargo clippy --all-features -- -D warnings` · `cargo fmt --check`.
+- [x] Tests de parseo de `<wp:comment>` en `src/import/wxr.rs`.
+- [x] Tests de mapeo `aplicacion` / `capitulo` en `series_for_item`.
+- [x] Tests de persistencia de comentarios e idempotencia del import.
+- [x] `cargo test --all-features` · `cargo clippy --all-features -- -D warnings` · `cargo fmt --check`.
 
 ### Fase 3 — Import real
 
-- [ ] Backup: `cp /data/skribo.db /tmp/opencode/skribo.db.bak`.
-- [ ] Ejecutar el import con el WXR completo sobre `/data/skribo.db`.
-- [ ] Verificar que NO se duplican los 859 podcast ya importados ni los comentarios.
-- [ ] Comprobar rutas públicas y SEO (invariante del repo).
+- [x] Backup: `cp /data/skribo.db /tmp/opencode/skribo.db.bak`.
+- [x] Ejecutar el import con el WXR completo sobre `/data/skribo.db`.
+- [x] Verificar que NO se duplican los 859 podcast ya importados ni los comentarios.
+- [x] Comprobar rutas públicas y SEO (invariante del repo).
 
 ### Fase 4 — Cierre
 
-- [ ] `docs/importacion-atareao.md`.
-- [ ] PR a `development`, commits con gitmoji, archivar plan como
+- [x] `docs/importacion-atareao.md`.
+- [x] PR a `development`, commits con gitmoji, archivar plan como
       `plans/PLAN-040-ARCHIVED.md`.
 
 ## Riesgos

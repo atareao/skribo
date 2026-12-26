@@ -1,6 +1,6 @@
 # Spec Delta: Import WXR Comments y CPTs con Nombres Reales
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Mapeo de WXR al Modelo B
 El importador SHALL mapear cada `wp:post_type` a una serie (contenedor) y/o a episodios, y NO SHALL escribir en la tabla `posts` ni en `podcast_episodes`/`software_profiles`. Reglas:
@@ -114,10 +114,8 @@ Importación completa:
   - `comments_created = 100`
   - `comments_skipped = 0` (si no hay trash ni dobles)
 
-## ADDED Requirements
-
 ### Requirement: Struct WxrComment para parsear comments
-Añadir el struct `WxrComment` en `src/import/mod.rs` o `src/import/wxr.rs`:
+El sistema SHALL definir el struct `WxrComment` en `src/import/mod.rs` o `src/import/wxr.rs`:
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,8 +136,15 @@ Extender `WxrItem` con el campo `comments: Vec<WxrComment>`.
 
 El parser en `WxrItemBuilder` debe reconocer `<wp:comment>` entries del WXR y parsear los campos.
 
+
+#### Scenario: Parser materializa WxrComment en el ítem
+- **GIVEN** un WXR con un `<wp:comment>` dentro de un `<item>`
+- **WHEN** se parsea el WXR
+- **THEN** el `WxrItem` resultante contiene un `WxrComment` con `author_name`, `content`, `status` y `created_at`
+- **AND** el `post_id` del comentario es el `wp:post_id` del ítem si el comentario no trae `wp:comment_post_id`
+
 ### Requirement: Function persist_comments para insertar comments
-Añadir la function `persist_comments()` en `src/import/persist.rs`:
+El sistema SHALL disponer de la function `persist_comments()` en `src/import/persist.rs`:
 
 ```rust
 /// Persiste comments al episodio correspondiente (por external_id del post).
@@ -159,6 +164,14 @@ Reglas:
 - Se inserta en la tabla `comments` con todos los campos.
 - Devolven un reporte con `created` y `skipped` counters.
 
+
+#### Scenario: persist_comments inserta y es idempotente
+- **GIVEN** un comentario cuyo `post_id` existe en `episode_map`
+- **WHEN** se llama a `persist_comments()`
+- **THEN** el sistema SHALL insertar el comentario en `comments` asociado al `episode_id` resuelto
+- **AND** una segunda llamada con el mismo comentario SHALL omitirlo (idempotencia) y contarlo en `skipped`
+- **AND** si `post_id` no está en `episode_map`, el comentario se omite y se reporta como error
+
 ### Requirement: Parsear `<wp:comment>` en el WXR parser
 El parser del WXR (`parse_wxr_reader()` en `src/import/wxr.rs`) SHALL reconocer los `<wp:comment>` entries del XML y parseal a structs `WxrComment`. Cada comment se append al `WxrItemBuilder.comments: Vec<WxrComment>`.
 
@@ -174,6 +187,13 @@ El namespace del WXR es `wp:` (`xmlns:wp="http://wordpress.example/..."`), los t
 - `<wp:comment_date>`
 
 El parser debe tolerar namespaces ausentes y campos vazios.
+
+
+#### Scenario: Parser reconoce los tags wp:comment
+- **GIVEN** un WXR con `<wp:comment>` y sus tags `wp:comment_id`, `wp:comment_author`, `wp:comment_content`, `wp:comment_status` y `wp:comment_date`
+- **WHEN** se parsea el WXR con `parse_wxr_reader()`
+- **THEN** el comentario SHALL convertirse en un `WxrComment` añadido a `WxrItemBuilder.comments`
+- **AND** los namespaces ausentes y campos vacíos SHALL tolerarse sin error
 
 ### Requirement: Mapear CPT `capitulo` y `aplicacion` (nombres reales)
 La function `series_for_item()` en `src/import/wxr.rs` SHALL mapear los CPTs con los nombres reales del BD WordPress:

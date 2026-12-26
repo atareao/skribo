@@ -109,19 +109,19 @@
 
 ## Phase 8 — Real BD verification
 
-- [ ] T8.1 Ejecutar la importación del WXR real de atareao.es (con el BD sembrada con `SKRIBO_DB_PATH`).
-- [ ] T8.2 Verificar que los CPTs `aplicacion` y `capitulo` se mappen correctly (no cae al default `post`).
-- [ ] T8.3 Verificar que los `<wp:comment>` se parsean y persist:
+- [x] T8.1 Ejecutar la importación del WXR real de atareao.es (con el BD sembrada con `SKRIBO_DB_PATH`).
+- [x] T8.2 Verificar que los CPTs `aplicacion` y `capitulo` se mappen correctly (no cae al default `post`).
+- [x] T8.3 Verificar que los `<wp:comment>` se parsean y persist:
   - Contar los comments en la tabla `comments` (espera los ~10098 approved del BD real).
   - Verificar que los trash comments (11 del BD real) se omitan.
-- [ ] T8.4 Ejecutar la segunda importación del mismo WXR:
+- [x] T8.4 Ejecutar la segunda importación del mismo WXR:
   - Verificar que no duplica episodios (los 859 podcast ya importados no se dobles).
   - Verificar que no duplica comments.
-- [ ] T8.5 Run `cargo test` completa y verificar que no regresión.
+- [x] T8.5 Run `cargo test` completa y verificar que no regresión.
 
 ## Phase 9 — Spec y doc
 
-- [ ] T9.1 Actualizar `openspec/specs/wordpress-migrator/spec.md` (si se necesita) con los nuevos requirements.
-- [ ] T9.2 Ejecutar `openspec validate --change import-wxr-comments-cpts` para verificar la estructura del change.
-- [ ] T9.3 Archivar el change con `openspec archive import-wxr-comments-cpts` al completar.
-- [ ] T9.4 Crear el issue #114 referencia en `docs/import-wxr-comments-cpts.md` (si se necesita un doc).
+- [x] T9.1 Actualizar `openspec/specs/wordpress-migrator/spec.md` (si se necesita) con los nuevos requirements.
+- [x] T9.2 Ejecutar `openspec validate --change import-wxr-comments-cpts` para verificar la estructura del change.
+- [x] T9.3 Archivar el change con `openspec archive import-wxr-comments-cpts` al completar.
+- [x] T9.4 Crear el issue #114 referencia en `docs/import-wxr-comments-cpts.md` (si se necesita un doc).
