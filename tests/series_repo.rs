@@ -88,12 +88,12 @@ async fn series_repo_list_by_type() {
     create_series(&pool, &series_podcast).await.unwrap();
 
     // List by type = Post
-    let posts = list_by_type_series(&pool, SeriesType::Post).await.unwrap();
+    let (posts, _total) = list_by_type_series(&pool, SeriesType::Post).await.unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].title, "My Blog");
 
     // List by type = Podcast
-    let podcasts = list_by_type_series(&pool, SeriesType::Podcast)
+    let (podcasts, _total) = list_by_type_series(&pool, SeriesType::Podcast)
         .await
         .unwrap();
     assert_eq!(podcasts.len(), 1);
@@ -120,8 +120,69 @@ async fn series_repo_list_all() {
     };
     create_series(&pool, &s2).await.unwrap();
 
-    let all = list_series(&pool, None, None).await.unwrap();
+    let (all, _total) = list_series(&pool, None, None, None, None).await.unwrap();
     assert_eq!(all.len(), 2);
+}
+
+/// #117: paginación real en SQL (limit/offset) con total real.
+#[tokio::test]
+async fn series_repo_list_with_pagination() {
+    let (pool, _dir) = test_pool().await;
+
+    // 12 posts + 3 podcasts = 15 series.
+    for i in 0..12 {
+        create_series(
+            &pool,
+            &NewSeries {
+                slug: format!("page-post-{i}"),
+                r#type: SeriesType::Post,
+                title: format!("Post {i}"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+    for i in 0..3 {
+        create_series(
+            &pool,
+            &NewSeries {
+                slug: format!("page-podcast-{i}"),
+                r#type: SeriesType::Podcast,
+                title: format!("Podcast {i}"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    // Página 1: limit=10, offset=0 → 10 items, total 15.
+    let (items, total) = list_series(&pool, None, None, Some(10), Some(0))
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 10, "página 1 debe devolver 10 items");
+    assert_eq!(total, 15, "total debe ser el recuento real (15)");
+
+    // Página 2: limit=10, offset=10 → 5 items, total 15.
+    let (items, total) = list_series(&pool, None, None, Some(10), Some(10))
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 5, "página 2 debe devolver los 5 restantes");
+    assert_eq!(total, 15);
+
+    // Filtro por tipo: total cuenta solo el tipo filtrado.
+    let (items, total) = list_series(&pool, Some(SeriesType::Podcast), None, Some(10), Some(0))
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(total, 3, "total con filtro type=podcast debe ser 3");
+    assert!(items.iter().all(|s| s.r#type == SeriesType::Podcast));
+
+    // Sin limit/offset: devuelve todo (comportamiento sitemap/reorder).
+    let (items, total) = list_series(&pool, None, None, None, None).await.unwrap();
+    assert_eq!(items.len(), 15);
+    assert_eq!(total, 15);
 }
 
 #[tokio::test]

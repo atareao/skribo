@@ -17,16 +17,11 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeries } from '../hooks/useSeries';
 import { useEpisodes, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import type { Episode } from '../types/content';
+import { SERIES_TYPE_LABELS } from '../utils/series-labels.ts';
 
 const { Text } = Typography;
 
-const TYPE_LABELS: Record<string, string> = {
-  post: 'Artículos',
-  podcast: 'Podcast',
-  show: 'Vídeo',
-  lesson: 'Lección',
-  newsletter: 'Newsletter',
-};
+const TYPE_LABELS = SERIES_TYPE_LABELS;
 
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Borrador',

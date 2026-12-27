@@ -36,13 +36,6 @@ export const routes: RouteObject[] = [
       // en la carga inicial de /admin.
       { index: true, element: <Dashboard /> },
       {
-        path: 'posts',
-        lazy: async () => {
-          const mod = await import('./pages/Posts.tsx');
-          return { Component: mod.default };
-        },
-      },
-      {
         path: 'posts/new',
         lazy: async () => {
           const mod = await import('./pages/PostNew.tsx');

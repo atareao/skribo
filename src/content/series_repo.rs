@@ -151,19 +151,26 @@ pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> AppResult<Series> {
     }
 }
 
-// Lista series con filtros opcionales.
+// Lista series con filtros opcionales y paginación opcional (limit/offset).
+// Devuelve `(items, total)`: `total` es el recuento real con los mismos
+// filtros (COUNT), no `items.len()`. Sin `limit` se devuelve todo.
 pub async fn list(
     pool: &SqlitePool,
     r#type: Option<SeriesType>,
     status: Option<SeriesStatus>,
-) -> AppResult<Vec<Series>> {
-    let mut where_clauses: Vec<&str> = Vec::new();
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> AppResult<(Vec<Series>, i64)> {
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
 
-    if r#type.is_some() {
-        where_clauses.push("type = ?");
+    if let Some(t) = r#type.as_ref() {
+        where_clauses.push("type = ?".to_string());
+        binds.push(t.to_string());
     }
-    if status.is_some() {
-        where_clauses.push("status = ?");
+    if let Some(s) = status.as_ref() {
+        where_clauses.push("status = ?".to_string());
+        binds.push(s.to_string());
     }
 
     let where_sql = if where_clauses.is_empty() {
@@ -172,27 +179,45 @@ pub async fn list(
         format!(" WHERE {}", where_clauses.join(" AND "))
     };
 
-    let sql = format!(
+    // Total real con los mismos filtros.
+    let count_sql = format!("SELECT COUNT(*) as cnt FROM series{where_sql}");
+    let mut cq = sqlx::query(&count_sql);
+    for b in &binds {
+        cq = cq.bind(b);
+    }
+    let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
+    let total: i64 = sqlx::Row::get(&count_row, "cnt");
+
+    // Página solicitada.
+    let limit = limit.filter(|l| *l > 0);
+    let offset = offset.filter(|o| *o > 0);
+    let mut page_sql = format!(
         "SELECT {SERIES_COLUMNS} FROM series{where_sql} ORDER BY sort_order, created_at DESC"
     );
-
-    let type_bind = r#type.as_ref().map(|t| t.to_string());
-    let status_bind = status.as_ref().map(|s| s.to_string());
-    let mut q = sqlx::query(&sql);
-    if let Some(t) = type_bind.as_deref() {
-        q = q.bind(t);
+    if limit.is_some() {
+        page_sql.push_str(" LIMIT ?");
     }
-    if let Some(s) = status_bind.as_deref() {
-        q = q.bind(s);
+    if offset.is_some() {
+        page_sql.push_str(" OFFSET ?");
+    }
+    let mut q = sqlx::query(&page_sql);
+    for b in &binds {
+        q = q.bind(b);
+    }
+    if let Some(l) = limit {
+        q = q.bind(l);
+    }
+    if let Some(o) = offset {
+        q = q.bind(o);
     }
 
     let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
-    Ok(rows.iter().map(map_series_row).collect())
+    Ok((rows.iter().map(map_series_row).collect(), total))
 }
 
 // Lista series por tipo.
-pub async fn list_by_type(pool: &SqlitePool, r#type: SeriesType) -> AppResult<Vec<Series>> {
-    list(pool, Some(r#type), None).await
+pub async fn list_by_type(pool: &SqlitePool, r#type: SeriesType) -> AppResult<(Vec<Series>, i64)> {
+    list(pool, Some(r#type), None, None, None).await
 }
 
 // Actualiza una serie.

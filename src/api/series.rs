@@ -184,7 +184,7 @@ pub struct ListParams {
     pub offset: Option<i64>,
 }
 
-/// Lista series con filtros opcionales (tipo, status).
+/// Lista series con filtros opcionales (tipo, status) y paginación real.
 pub async fn list_series(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ListParams>,
@@ -198,13 +198,22 @@ pub async fn list_series(
         .as_deref()
         .and_then(|s| s.parse::<crate::models::SeriesStatus>().ok());
 
-    let items = series_repo::list(&state.db.read_pool, r#type, status).await?;
-    let total = items.len() as i64;
+    let limit = params.limit.filter(|l| *l > 0).unwrap_or(20);
+    let offset = params.offset.filter(|o| *o > 0).unwrap_or(0);
+
+    let (items, total) = series_repo::list(
+        &state.db.read_pool,
+        r#type,
+        status,
+        Some(limit),
+        Some(offset),
+    )
+    .await?;
     Ok(Json(serde_json::json!({
         "items": items,
         "total": total,
-        "limit": params.limit.unwrap_or(20),
-        "offset": params.offset.unwrap_or(0).max(0),
+        "limit": limit,
+        "offset": offset,
     })))
 }
 
@@ -405,9 +414,8 @@ pub async fn reorder_series(
     for order in &payload.series_orders {
         series_repo::reorder(&state.db.write_pool, order.id, order.sort_order).await?;
     }
-    // Devolvemos la lista actualizada
-    let items = series_repo::list(&state.db.read_pool, None, None).await?;
-    let total = items.len() as i64;
+    // Devolvemos la lista actualizada (sin paginación: reorder global).
+    let (items, total) = series_repo::list(&state.db.read_pool, None, None, None, None).await?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "items": items,

@@ -22,8 +22,15 @@ import SeriesTypeSelector from '../components/SeriesTypeSelector';
 import type { SeriesKind } from '../components/SeriesTypeSelector';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeries, useCreateSeries, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
+import { useSeries, useCreateSeries, useDeleteSeries } from '../hooks/useSeries';
 import type { NewSeriesPayload, Series, SeriesStatus, SeriesType } from '../types/content';
+import {
+  SERIES_STATUS_COLORS,
+  SERIES_STATUS_FILTER_OPTIONS,
+  SERIES_STATUS_LABELS,
+  SERIES_TYPE_FILTER_OPTIONS,
+  SERIES_TYPE_LABELS,
+} from '../utils/series-labels.ts';
 import { listTemplates } from '../api/templates.ts';
 import type { TemplateSummary } from '../types/templates.ts';
 
@@ -34,33 +41,11 @@ function SeriesTypeField(props: { value?: SeriesKind; onChange?: (type: SeriesKi
 const { Text } = Typography;
 const { TextArea } = Input;
 
-const TYPE_FILTER_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: 'Todos los tipos' },
-  { value: 'post', label: 'Artículos' },
-  { value: 'podcast', label: 'Podcast' },
-  { value: 'show', label: 'Vídeo' },
-  { value: 'lesson', label: 'Lección' },
-  { value: 'newsletter', label: 'Newsletter' },
-];
-
-const STATUS_FILTER_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: 'Todos los estados' },
-  { value: 'active', label: 'Activa' },
-  { value: 'archived', label: 'Archivada' },
-];
-
-const TYPE_LABELS: Record<string, string> = {
-  post: 'Artículos',
-  podcast: 'Podcast',
-  show: 'Vídeo',
-  lesson: 'Lección',
-  newsletter: 'Newsletter',
-};
-
-const STATUS_META: Record<SeriesStatus, { color: string; label: string }> = {
-  active: { color: 'green', label: 'Activa' },
-  archived: { color: 'orange', label: 'Archivada' },
-};
+/** URL pública de una serie; en dev Vite apunta al backend (mismo patrón que Posts legacy). */
+function publicSeriesUrl(slug: string): string {
+  const path = `/${slug}/`;
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
+}
 
 interface SeriesFormValues {
   slug: string;
@@ -94,7 +79,6 @@ export function SeriesList() {
   const [pageSize, setPageSize] = useState(10);
 
   const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<Series | null>(null);
   const [form] = Form.useForm<SeriesFormValues>();
 
   // Plantillas disponibles para los selects de plantilla.
@@ -134,7 +118,6 @@ export function SeriesList() {
   });
 
   const createSeries = useCreateSeries();
-  const updateSeries = useUpdateSeries();
   const deleteSeries = useDeleteSeries();
 
   const items = data?.items ?? [];
@@ -148,55 +131,29 @@ export function SeriesList() {
   }, [isLoading, items.length, page, total]);
 
   const openCreate = useCallback(() => {
-    setEditing(null);
     form.setFieldsValue({
       slug: '',
       type: 'post',
       title: '',
       description: '',
-      status: 'active',
+      status: 'draft',
       template: 'series.html',
       episode_template: null,
     });
     setFormOpen(true);
   }, [form]);
 
-  const openEdit = useCallback(
-    (record: Series) => {
-      setEditing(record);
-      const type: SeriesKind =
-        record.type === 'podcast' || record.type === 'show' ? record.type : 'post';
-      form.setFieldsValue({
-        slug: record.slug,
-        type,
-        title: record.title,
-        description: record.description ?? '',
-        status: record.status,
-        template: record.template ?? 'series.html',
-        episode_template: record.episode_template ?? null,
-      });
-      setFormOpen(true);
-    },
-    [form],
-  );
-
   const closeForm = useCallback(() => {
     setFormOpen(false);
-    setEditing(null);
   }, []);
 
   const handleSubmit = useCallback(async () => {
     try {
       const values = await form.validateFields();
       const payload = toPayload(values);
-      if (editing) {
-        await updateSeries.mutateAsync({ id: String(editing.id), payload });
-        message.success('Serie actualizada');
-      } else {
-        await createSeries.mutateAsync(payload);
-        message.success('Serie creada');
-        setPage(1);
-      }
+      await createSeries.mutateAsync(payload);
+      message.success('Serie creada');
+      setPage(1);
       closeForm();
     } catch (err) {
       // Error de validación del formulario: AntD ya lo muestra.
@@ -204,7 +161,7 @@ export function SeriesList() {
       const msg = err instanceof Error ? err.message : 'Error al guardar la serie';
       message.error(msg);
     }
-  }, [form, editing, updateSeries, createSeries, closeForm]);
+  }, [form, createSeries, closeForm]);
 
   const handleDelete = useCallback(
     async (record: Series) => {
@@ -228,28 +185,25 @@ export function SeriesList() {
         title: 'Título',
         dataIndex: 'title',
         key: 'title',
-        render: (title: string, record: Series) => (
-          <Button type="link" style={{ padding: 0, height: 'auto' }} onClick={() => navigate(`/admin/series/${record.id}`)}>
-            {title}
-          </Button>
-        ),
+        render: (title: string) => <span>{title}</span>,
       },
       {
         title: 'Tipo',
         dataIndex: 'type',
         key: 'type',
         width: 130,
-        render: (type: SeriesType) => <Tag>{TYPE_LABELS[type] ?? type}</Tag>,
+        render: (type: SeriesType) => <Tag>{SERIES_TYPE_LABELS[type] ?? type}</Tag>,
       },
       {
         title: 'Estado',
         dataIndex: 'status',
         key: 'status',
         width: 120,
-        render: (status: SeriesStatus) => {
-          const meta = STATUS_META[status] ?? { color: 'default', label: status };
-          return <Tag color={meta.color}>{meta.label}</Tag>;
-        },
+        render: (status: SeriesStatus) => (
+          <Tag color={SERIES_STATUS_COLORS[status] ?? 'default'}>
+            {SERIES_STATUS_LABELS[status] ?? status}
+          </Tag>
+        ),
       },
       {
         title: 'Episodios',
@@ -263,12 +217,23 @@ export function SeriesList() {
       {
         title: 'Acciones',
         key: 'actions',
-        width: 180,
+        width: 260,
         render: (_: unknown, record: Series) => (
           <Space size="small">
-            <Button size="small" aria-label={`Editar ${record.title}`} onClick={() => openEdit(record)}>
+            <Button size="small" aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/series/${record.id}`)}>
               Editar
             </Button>
+            {record.status === 'published' ? (
+              <Button
+                size="small"
+                href={publicSeriesUrl(record.slug)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Mostrar ${record.title}`}
+              >
+                Mostrar
+              </Button>
+            ) : null}
             <Popconfirm
               title="¿Borrar esta serie?"
               description="Esta acción no se puede deshacer."
@@ -290,7 +255,7 @@ export function SeriesList() {
         ),
       },
     ],
-    [navigate, openEdit, handleDelete, deleteSeries.isPending, deletingSeriesId],
+    [navigate, handleDelete, deleteSeries.isPending, deletingSeriesId],
   );
 
   const formNode = (
@@ -329,10 +294,10 @@ export function SeriesList() {
         rules={[{ required: true, message: 'El estado es obligatorio' }]}
       >
         <Select
-          options={[
-            { value: 'active', label: 'Activa' },
-            { value: 'archived', label: 'Archivada' },
-          ]}
+          options={(Object.keys(SERIES_STATUS_LABELS) as SeriesStatus[]).map((value) => ({
+            value,
+            label: SERIES_STATUS_LABELS[value],
+          }))}
         />
       </Form.Item>
       <FormField
@@ -406,8 +371,7 @@ export function SeriesList() {
     </Form>
   );
 
-  const saving = createSeries.isPending || updateSeries.isPending;
-  const formTitle = editing ? `Editar serie: ${editing.title}` : 'Nueva serie';
+  const saving = createSeries.isPending;
 
   return (
     <div>
@@ -436,7 +400,7 @@ export function SeriesList() {
           aria-label="Filtrar por tipo"
           style={{ width: isMobile ? '100%' : 200 }}
           value={typeFilter}
-          options={TYPE_FILTER_OPTIONS}
+          options={SERIES_TYPE_FILTER_OPTIONS}
           onChange={(v: string) => {
             setTypeFilter(v);
             setPage(1);
@@ -446,7 +410,7 @@ export function SeriesList() {
           aria-label="Filtrar por estado"
           style={{ width: isMobile ? '100%' : 200 }}
           value={statusFilter}
-          options={STATUS_FILTER_OPTIONS}
+          options={SERIES_STATUS_FILTER_OPTIONS}
           onChange={(v: string) => {
             setStatusFilter(v);
             setPage(1);
@@ -488,7 +452,7 @@ export function SeriesList() {
 
       {isMobile ? (
         <Drawer
-          title={formTitle}
+          title="Nueva serie"
           open={formOpen}
           onClose={closeForm}
           placement="right"
@@ -497,7 +461,7 @@ export function SeriesList() {
             <Space>
               <Button onClick={closeForm}>Cancelar</Button>
               <Button type="primary" onClick={() => void handleSubmit()} loading={saving}>
-                {editing ? 'Guardar' : 'Crear'}
+                Crear
               </Button>
             </Space>
           }
@@ -506,12 +470,12 @@ export function SeriesList() {
         </Drawer>
       ) : (
         <Modal
-          title={formTitle}
+          title="Nueva serie"
           open={formOpen}
           onCancel={closeForm}
           onOk={() => void handleSubmit()}
           confirmLoading={saving}
-          okText={editing ? 'Guardar' : 'Crear'}
+          okText="Crear"
           cancelText="Cancelar"
           destroyOnClose
         >

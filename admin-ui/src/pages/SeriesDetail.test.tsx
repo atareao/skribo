@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -28,7 +28,7 @@ function makeSeries(overrides: Partial<Series> = {}): Series {
     default_season: 1,
     template: 'series.html',
     episode_template: null,
-    status: 'active',
+    status: 'published',
     sort_order: 0,
     ...overrides,
   };
@@ -89,6 +89,10 @@ function setupFetch(series: Series = makeSeries()) {
     // PUT /api/admin/series/:id
     if (method === 'PUT' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
       return jsonResponse({ ...series, ...(body as Partial<Series>) });
+    }
+    // DELETE /api/admin/series/:id
+    if (method === 'DELETE' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
+      return jsonResponse({ ok: true });
     }
     // GET /api/admin/series/:id/episodes
     if (method === 'GET' && url.includes('/episodes')) {
@@ -257,5 +261,44 @@ describe('SeriesDetail: selects de plantilla', () => {
       expect(puts.length).toBeGreaterThanOrEqual(2);
       expect(puts[puts.length - 1]?.body).toMatchObject({ episode_template: null });
     });
+  });
+});
+
+describe('SeriesDetail: acciones Mostrar y Borrar (#117)', () => {
+  it('existe la acción Mostrar con enlace a la URL pública /<slug>/', async () => {
+    setupFetch(makeSeries({ slug: 'mi-serie', status: 'published' }));
+    await loadDetail();
+
+    const show = screen.getByRole('link', { name: /mostrar/i });
+    const expected = import.meta.env.DEV ? 'http://127.0.0.1:8080/mi-serie/' : '/mi-serie/';
+    expect(show).toHaveAttribute('href', expected);
+    expect(show).toHaveAttribute('target', '_blank');
+  });
+
+  it('una serie no publicada no ofrece la acción Mostrar', async () => {
+    setupFetch(makeSeries({ slug: 'borrador', status: 'draft' }));
+    await loadDetail();
+
+    expect(screen.queryByRole('link', { name: /mostrar/i })).not.toBeInTheDocument();
+  });
+
+  it('la acción Borrar con Popconfirm llama a DELETE y navega a la lista', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch(makeSeries({ status: 'draft' }));
+    await loadDetail();
+
+    // Botón de la página (aria-label "Borrar") → abre el Popconfirm.
+    const deleteButton = screen.getByRole('button', { name: 'Borrar' });
+    await user.click(deleteButton);
+    // Confirmar dentro del Popconfirm (okText "Borrar").
+    const popconfirm = await screen.findByRole('tooltip');
+    const okButton = within(popconfirm).getByRole('button', { name: /^borrar$/i });
+    await user.click(okButton);
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'DELETE' && c.url === `/api/admin/series/${SERIES_ID}`)).toBe(true);
+    });
+    // Tras borrar, navega a la lista de series.
+    expect(await screen.findByText('Lista de series')).toBeInTheDocument();
   });
 });

@@ -166,8 +166,8 @@ export interface MediaListResponse {
 
 // --- Series / Episodes / Pages / Comments (admin API series-episodes model) ---
 
-export type SeriesType = 'post' | 'podcast' | 'show' | 'lesson' | 'newsletter';
-export type SeriesStatus = 'active' | 'archived';
+export type SeriesType = 'post' | 'podcast' | 'show';
+export type SeriesStatus = 'draft' | 'published' | 'archived';
 
 export interface Series {
   id: number;

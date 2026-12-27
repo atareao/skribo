@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -19,7 +19,7 @@ function makeSeries(overrides: Partial<Series> = {}): Series {
     default_season: 1,
     template: 'series.html',
     episode_template: null,
-    status: 'active',
+    status: 'published',
     sort_order: 0,
     ...overrides,
   };
@@ -54,7 +54,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 type Call = { url: string; method: string; body: unknown };
 
-function setupFetch() {
+function setupFetch(series: Series = makeSeries()) {
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const url = String(input);
@@ -75,12 +75,16 @@ function setupFetch() {
     }
     // GET /api/admin/series (listado)
     if (method === 'GET' && /^\/api\/admin\/series\?/.test(url)) {
-      return jsonResponse({ items: [makeSeries()], total: 1, limit: 20, offset: 0 });
+      return jsonResponse({ items: [series], total: 1, limit: 20, offset: 0 });
     }
     // POST /api/admin/series
     if (method === 'POST' && url === '/api/admin/series') {
       const record = body as Record<string, unknown>;
       return jsonResponse({ ...makeSeries(), id: 99, ...record });
+    }
+    // DELETE /api/admin/series/:id
+    if (method === 'DELETE' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
+      return jsonResponse({ ok: true });
     }
     return jsonResponse({ error: 'not found' }, 404);
   });
@@ -92,9 +96,13 @@ function renderList() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const router = createMemoryRouter([{ path: '/admin/series', element: <SeriesList /> }], {
-    initialEntries: ['/admin/series'],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: '/admin/series', element: <SeriesList /> },
+      { path: '/admin/series/:id', element: <div>Detalle de serie</div> },
+    ],
+    { initialEntries: ['/admin/series'] },
+  );
   return renderWithProviders(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -195,6 +203,110 @@ describe('SeriesList: modal de nueva serie con selects de plantilla', () => {
       slug: 'serie-nueva',
       template: 'series.html',
       episode_template: null,
+    });
+  });
+});
+
+describe('SeriesList: filtros (#117)', () => {
+  it('el filtro de tipo solo ofrece post, podcast y show (sin Lección ni Newsletter)', async () => {
+    const user = setupUser();
+    setupFetch();
+    renderList();
+
+    await user.click(await screen.findByLabelText('Filtrar por tipo'));
+    const dropdown = await openDropdown();
+    const names = dropdownOptionNames(dropdown);
+
+    expect(names).toContain('Todos los tipos');
+    expect(names).toContain('Artículos');
+    expect(names).toContain('Podcast');
+    expect(names).toContain('Vídeo');
+    expect(names).not.toContain('Lección');
+    expect(names).not.toContain('Newsletter');
+  });
+
+  it('el filtro de estado ofrece draft/published/archived y envía status=published al backend', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch();
+    renderList();
+
+    await user.click(await screen.findByLabelText('Filtrar por estado'));
+    const dropdown = await openDropdown();
+    const names = dropdownOptionNames(dropdown);
+
+    expect(names).toContain('Todos los estados');
+    expect(names).toContain('Borrador');
+    expect(names).toContain('Publicado');
+    expect(names).toContain('Archivado');
+    expect(names).not.toContain('Activa');
+
+    // Seleccionar "Publicado" → el hook recarga la query con status=published.
+    await user.click(within(dropdown).getByTitle('Publicado'));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.method === 'GET' && /\/api\/admin\/series\?/.test(c.url) && c.url.includes('status=published'),
+        ),
+      ).toBe(true);
+    });
+  });
+});
+
+describe('SeriesList: acciones de fila (#117)', () => {
+  it('la fila no tiene link; Editar navega a /admin/series/:id', async () => {
+    const user = setupUser();
+    setupFetch(makeSeries({ id: 7, slug: 'mi-serie', title: 'Mi serie', status: 'published' }));
+    renderList();
+
+    await screen.findByText('Mi serie');
+
+    // El título no es un enlace ni un botón de navegación.
+    const titleCell = screen.getByText('Mi serie').closest('td');
+    expect(titleCell).not.toHaveStyle({ cursor: 'pointer' });
+    expect(within(titleCell as HTMLElement).queryByRole('link')).not.toBeInTheDocument();
+
+    // Editar navega al detalle completo.
+    await user.click(screen.getByRole('button', { name: 'Editar Mi serie' }));
+    expect(await screen.findByText('Detalle de serie')).toBeInTheDocument();
+  });
+
+  it('el botón Mostrar abre la URL pública /<slug>/ en pestaña nueva', async () => {
+    setupUser();
+    setupFetch(makeSeries({ slug: 'mi-serie', title: 'Mi serie', status: 'published' }));
+    renderList();
+
+    await screen.findByText('Mi serie');
+
+    const show = screen.getByRole('link', { name: 'Mostrar Mi serie' });
+    const expected = import.meta.env.DEV ? 'http://127.0.0.1:8080/mi-serie/' : '/mi-serie/';
+    expect(show).toHaveAttribute('href', expected);
+    expect(show).toHaveAttribute('target', '_blank');
+  });
+
+  it('una serie no publicada no ofrece el botón Mostrar', async () => {
+    setupUser();
+    setupFetch(makeSeries({ slug: 'borrador', title: 'Serie borrador', status: 'draft' }));
+    renderList();
+
+    await screen.findByText('Serie borrador');
+    expect(screen.queryByRole('link', { name: 'Mostrar Serie borrador' })).not.toBeInTheDocument();
+  });
+
+  it('Borrar con Popconfirm llama a DELETE /api/admin/series/:id', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch(makeSeries({ id: 5, slug: 'a-borrar', title: 'A borrar', status: 'draft' }));
+    renderList();
+
+    await screen.findByText('A borrar');
+
+    await user.click(screen.getByRole('button', { name: 'Borrar A borrar' }));
+    // Popconfirm abierto → confirmar.
+    const confirm = await screen.findByRole('button', { name: 'Borrar' });
+    await user.click(confirm);
+
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/admin/series/5')).toBe(true);
     });
   });
 });

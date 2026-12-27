@@ -163,6 +163,126 @@ async fn admin_api_series_list() {
     assert!(body["total"].is_number() || body["total"].is_i64());
 }
 
+/// #117: paginación real en backend — limit/offset aplicados y total real.
+#[tokio::test]
+async fn admin_api_series_list_pagination() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // La migración siembra series de demo: limpiar para partir de cero.
+    sqlx::query("DELETE FROM episodes")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    // 12 posts + 3 podcasts = 15 series.
+    for i in 0..12 {
+        let res = server
+            .post("/api/admin/series")
+            .json(&json!({
+                "slug": format!("pg-post-{i}"),
+                "title": format!("Post {i}"),
+                "type": "post",
+            }))
+            .await;
+        assert_eq!(res.status_code(), 201, "create pg-post-{i}: {}", res.text());
+    }
+    for i in 0..3 {
+        let res = server
+            .post("/api/admin/series")
+            .json(&json!({
+                "slug": format!("pg-podcast-{i}"),
+                "title": format!("Podcast {i}"),
+                "type": "podcast",
+            }))
+            .await;
+        assert_eq!(
+            res.status_code(),
+            201,
+            "create pg-podcast-{i}: {}",
+            res.text()
+        );
+    }
+
+    // Página 1: limit=10 → 10 items, total 15.
+    let res = server.get("/api/admin/series?limit=10&offset=0").await;
+    assert_eq!(res.status_code(), 200, "list p1: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        10,
+        "página 1: 10 items"
+    );
+    assert_eq!(body["total"], 15, "total real = 15");
+
+    // Página 2: offset=10 → 5 items, total 15.
+    let res = server.get("/api/admin/series?limit=10&offset=10").await;
+    assert_eq!(res.status_code(), 200, "list p2: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        5,
+        "página 2: 5 items"
+    );
+    assert_eq!(body["total"], 15);
+
+    // Filtro por tipo: total y items solo del tipo filtrado.
+    let res = server
+        .get("/api/admin/series?type=podcast&limit=5&offset=0")
+        .await;
+    assert_eq!(res.status_code(), 200, "list podcast: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"].as_array().unwrap().len(), 3);
+    assert_eq!(body["total"], 3, "total con type=podcast = 3");
+    assert!(body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["type"] == "podcast"));
+}
+
+/// #117: filtro por estado devuelve solo las series de ese estado.
+#[tokio::test]
+async fn admin_api_series_list_status_filter() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // La migración siembra series de demo: limpiar para partir de cero.
+    sqlx::query("DELETE FROM episodes")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    // Una serie publicada y una borrador.
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"st-pub","title":"Pub","type":"post","status":"published"}))
+        .await;
+    assert_eq!(res.status_code(), 201, "create published: {}", res.text());
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"st-draft","title":"Draft","type":"post"}))
+        .await;
+    assert_eq!(res.status_code(), 201, "create draft: {}", res.text());
+
+    let res = server.get("/api/admin/series?status=published").await;
+    assert_eq!(res.status_code(), 200, "list published: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 1, "solo 1 serie publicada");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["slug"], "st-pub");
+    assert_eq!(items[0]["status"], "published");
+}
+
 /// Serie: GET by ID
 #[tokio::test]
 async fn admin_api_series_get_by_id() {
