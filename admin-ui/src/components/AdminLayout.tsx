@@ -49,7 +49,6 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { key: '/admin', label: 'Dashboard', icon: <DashboardOutlined /> },
-  { key: '/admin/posts', label: 'Posts', icon: <FileTextOutlined /> },
   { key: '/admin/series', label: 'Series', icon: <ProfileOutlined /> },
   { key: '/admin/media', label: 'Medios', icon: <PictureOutlined /> },
   { key: '/admin/pages', label: 'Páginas', icon: <FileTextOutlined /> },
@@ -174,7 +173,7 @@ export default function AdminLayout() {
 
   const selectedKey =
     NAV_ITEMS.find((item) => item.key === location.pathname)?.key ??
-    (location.pathname.startsWith('/admin/posts') ? '/admin/posts' : '/admin');
+    (location.pathname.startsWith('/admin/posts') ? '/admin/series' : '/admin');
 
   const menuItems: MenuProps['items'] = NAV_ITEMS.map((item) => ({
     key: item.key,

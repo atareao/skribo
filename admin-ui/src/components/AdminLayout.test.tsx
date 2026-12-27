@@ -38,13 +38,13 @@ function mockMatchMedia(prefersDark = false) {
   vi.stubGlobal('matchMedia', mock);
 }
 
-function renderLayout(initialEntry = '/admin/posts') {
+function renderLayout(initialEntry = '/admin/series') {
   return renderWithProviders(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<div>Dashboard page</div>} />
-          <Route path="posts" element={<div>Posts page</div>} />
+          <Route path="series" element={<div>Series page</div>} />
           <Route path="media" element={<div>Media page</div>} />
           <Route path="settings" element={<div>Settings page</div>} />
         </Route>
@@ -91,9 +91,14 @@ describe('AdminLayout (shell sin barra superior)', () => {
   });
 
   it('resalta la sección activa según la ruta', () => {
-    renderLayout('/admin/posts');
-    const menuitem = screen.getByRole('menuitem', { name: /posts/i });
+    renderLayout('/admin/series');
+    const menuitem = screen.getByRole('menuitem', { name: /series/i });
     expect(menuitem.closest('li')).toHaveClass('ant-menu-item-selected');
+  });
+
+  it('el menú no incluye la vista legacy Posts (#117)', () => {
+    renderLayout();
+    expect(screen.queryByRole('menuitem', { name: /^posts$/i })).not.toBeInTheDocument();
   });
 
   it('dropdown de usuario muestra email y permite cerrar sesión', async () => {
@@ -123,7 +128,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
     expect(screen.queryByText('admin@ejemplo.com')).not.toBeInTheDocument();
     expect(screen.queryByText(/^v\d+\.\d+\.\d+/)).not.toBeInTheDocument();
     // El menú sigue existiendo (iconos).
-    expect(screen.getByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /series/i })).toBeInTheDocument();
   });
 
   it('en móvil muestra botón abrir menú, abre Drawer con controles y versión', async () => {
@@ -135,7 +140,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
     await user.click(trigger);
 
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByRole('menuitem', { name: /posts/i })).toBeInTheDocument();
+    expect(within(drawer).getByRole('menuitem', { name: /series/i })).toBeInTheDocument();
     // Controles dentro del drawer.
     expect(within(drawer).getByRole('button', { name: /cambiar a modo claro/i })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: /admin@ejemplo.com/i })).toBeInTheDocument();
@@ -152,7 +157,7 @@ describe('AdminLayout (shell sin barra superior)', () => {
     mockBreakpoint({ md: false });
     renderLayout('/admin');
     await user.click(screen.getByRole('button', { name: /abrir menú/i }));
-    await user.click(screen.getByRole('menuitem', { name: /posts/i }));
-    expect(await screen.findByText('Posts page')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /series/i }));
+    expect(await screen.findByText('Series page')).toBeInTheDocument();
   });
 });

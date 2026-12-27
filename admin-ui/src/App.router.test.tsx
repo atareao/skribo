@@ -4,6 +4,7 @@ import { createMemoryAppRouter } from './router.tsx';
 import { setupUser } from './test-utils/user';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Grid } from 'antd';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithProviders } from './test/renderWithProviders.tsx';
 
 function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
@@ -11,7 +12,15 @@ function mockBreakpoint(breakpoints: Partial<Record<string, boolean>>) {
 }
 
 function renderApp() {
-  return renderWithProviders(<App router={createMemoryAppRouter(['/admin'])} />);
+  // SeriesList (y el resto de páginas con react-query) necesita QueryClient.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return renderWithProviders(
+    <QueryClientProvider client={queryClient}>
+      <App router={createMemoryAppRouter(['/admin'])} />
+    </QueryClientProvider>,
+  );
 }
 
 const user = setupUser();
@@ -22,7 +31,7 @@ describe('App router (sesión y navegación)', () => {
     vi.restoreAllMocks();
   });
 
-  it('navegación SPA: con sesión (/api/admin/me → 200) renderiza el shell y navega a Posts sin recarga', async () => {
+  it('navegación SPA: con sesión (/api/admin/me → 200) renderiza el shell y navega a Series sin recarga', async () => {
     mockBreakpoint({ md: true });
     const fetchMock = vi.fn((input: RequestInfo) => {
       const url = String(input);
@@ -33,7 +42,7 @@ describe('App router (sesión y navegación)', () => {
           json: () => Promise.resolve({ email: 'admin@ejemplo.com' }),
         } as Response);
       }
-      // Posts listing (y cualquier otro GET admin) devuelve lista vacía.
+      // Series listing (y cualquier otro GET admin) devuelve lista vacía.
       return Promise.resolve({
         ok: true,
         status: 200,
@@ -48,12 +57,14 @@ describe('App router (sesión y navegación)', () => {
     await screen.findByText('admin@ejemplo.com');
     expect(screen.getByRole('button', { name: /admin@ejemplo.com/i })).toBeInTheDocument();
 
-    // Navegar a Posts sin recarga - el Sider usa Menu antd con role="menuitem"
-    await user.click(screen.getByRole('menuitem', { name: /posts/i }));
-    // Heading sr-only de Posts (semántico, no visible) + acción principal.
-    expect(await screen.findByRole('heading', { name: 'Posts' })).toBeInTheDocument();
-    await screen.findByRole('button', { name: /nuevo/i });
-    expect(screen.getByPlaceholderText('Buscar posts...')).toBeInTheDocument();
+    // La vista legacy Posts ya no existe en el menú (#117).
+    expect(screen.queryByRole('menuitem', { name: /^posts$/i })).not.toBeInTheDocument();
+
+    // Navegar a Series sin recarga - el Sider usa Menu antd con role="menuitem"
+    await user.click(screen.getByRole('menuitem', { name: /series/i }));
+    // Heading de Series (PageHeader) + acción principal.
+    expect(await screen.findByRole('heading', { name: 'Series' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: /nueva serie/i });
   });
 
   it('sin sesión (/api/admin/me → 401) muestra Login y NO el shell', async () => {
