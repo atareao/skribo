@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -10,6 +10,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Tabs,
@@ -26,15 +27,25 @@ import CommentThread from '../components/CommentThread';
 import type { CommentAction } from '../components/CommentThread';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
+import { useSeriesDetail, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
 import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import {
+  SERIES_STATUS_LABELS,
+  SERIES_TYPE_LABELS,
+} from '../utils/series-labels.ts';
 import { listTemplates } from '../api/templates.ts';
 import type { TemplateSummary } from '../types/templates.ts';
 
 const { Text } = Typography;
 const { TextArea } = Input;
+
+/** URL pública de una serie; en dev Vite apunta al backend (mismo patrón que SeriesList). */
+function publicSeriesUrl(slug: string): string {
+  const path = `/${slug}/`;
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
+}
 
 interface SeriesGeneralForm {
   title: string;
@@ -97,10 +108,12 @@ function toSeriesPayload(
 
 export function SeriesDetail() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const isMobile = useIsMobile();
 
   const { data: series, isLoading, error } = useSeriesDetail(id);
   const updateSeries = useUpdateSeries();
+  const deleteSeries = useDeleteSeries();
 
   const seriesIdNum = series?.id;
   const { data: episodesData, isLoading: episodesLoading, error: episodesError } = useEpisodes(seriesIdNum, {
@@ -245,6 +258,17 @@ export function SeriesDetail() {
       message.error(err instanceof Error ? err.message : 'Error al guardar la serie');
     }
   }, [series, generalForm, updateSeries]);
+
+  const handleDelete = useCallback(async () => {
+    if (!series) return;
+    try {
+      await deleteSeries.mutateAsync(String(series.id));
+      message.success('Serie borrada');
+      navigate('/admin/series');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Error al borrar la serie');
+    }
+  }, [series, deleteSeries, navigate]);
 
   const handleSaveIntro = useCallback(async () => {
     if (!series) return;
@@ -406,10 +430,10 @@ export function SeriesDetail() {
           </Form.Item>
           <Form.Item label="Estado" name="status" rules={[{ required: true, message: 'El estado es obligatorio' }]}>
             <Select
-              options={[
-                { value: 'active', label: 'Activa' },
-                { value: 'archived', label: 'Archivada' },
-              ]}
+              options={(Object.keys(SERIES_STATUS_LABELS) as SeriesStatus[]).map((value) => ({
+                value,
+                label: SERIES_STATUS_LABELS[value],
+              }))}
             />
           </Form.Item>
           <Form.Item label="Orden (sort_order)" name="sort_order" extra="Valor informativo; el reordenado global se gestiona desde el listado de series.">
@@ -667,7 +691,33 @@ export function SeriesDetail() {
     <div>
       <PageHeader
         title={series.title}
-        description={`Serie (${series.type}) · ${series.status === 'active' ? 'Activa' : 'Archivada'}`}
+        description={`Serie (${SERIES_TYPE_LABELS[series.type] ?? series.type}) · ${SERIES_STATUS_LABELS[series.status] ?? series.status}`}
+        extra={
+          <Space>
+            {series.status === 'published' ? (
+              <Button
+                href={publicSeriesUrl(series.slug)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Mostrar"
+              >
+                Mostrar
+              </Button>
+            ) : null}
+            <Popconfirm
+              title="¿Borrar esta serie?"
+              description="Esta acción no se puede deshacer."
+              okText="Borrar"
+              cancelText="Cancelar"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => void handleDelete()}
+            >
+              <Button danger aria-label="Borrar" loading={deleteSeries.isPending}>
+                Borrar
+              </Button>
+            </Popconfirm>
+          </Space>
+        }
       />
 
       <Tabs

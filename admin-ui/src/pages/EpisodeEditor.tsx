@@ -28,6 +28,7 @@ import type { EpisodeStatus, NewEpisodePayload, SeriesType } from '../types/cont
 import { listTemplates } from '../api/templates.ts';
 import type { TemplateSummary } from '../types/templates.ts';
 import { parsePublishedAt, validateEpisodeSlug } from './episode-helpers';
+import { SERIES_TYPE_LABELS } from '../utils/series-labels.ts';
 import type { Dayjs } from 'dayjs';
 
 const { Text } = Typography;
@@ -40,13 +41,7 @@ const STATUS_OPTIONS: { value: EpisodeStatus; label: string }[] = [
   { value: 'archived', label: 'Archivado' },
 ];
 
-const TYPE_LABELS: Record<string, string> = {
-  post: 'Artículos',
-  podcast: 'Podcast',
-  show: 'Vídeo',
-  lesson: 'Lección',
-  newsletter: 'Newsletter',
-};
+const TYPE_LABELS = SERIES_TYPE_LABELS;
 
 type TabKey = 'contenido' | 'metadatos' | 'seo' | 'publicacion';
 
