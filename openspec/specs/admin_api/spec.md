@@ -139,6 +139,49 @@ La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyen
 - **WHEN** se llama a PUT con `status="draft"` (restaurar)
 - **THEN** 200 OK, estado = `draft`
 
+#### Scenario: Listado de episodios pagina en backend con total real
+
+- **GIVEN** una serie con 25 episodios
+- **WHEN** se llama a GET `/api/admin/series/1/episodes?limit=10&offset=0`
+- **THEN** 200 OK, `items.length === 10`
+- **AND** `total === 25` (conteo real, no tamaño de página)
+- **AND** `limit === 10` y `offset === 0`
+
+#### Scenario: Offset en segunda página de episodios
+
+- **GIVEN** una serie con 25 episodios
+- **WHEN** se llama a GET `/api/admin/series/1/episodes?limit=10&offset=20`
+- **THEN** `items.length === 5`
+- **AND** `total === 25`
+
+#### Scenario: Filtros de episodios por temporada, número, estado y título
+
+- **GIVEN** una serie con episodios en temporadas 1 y 2, estados mixed y títulos "Docker desde cero" y "Podcast semanal"
+- **WHEN** se llama a GET con `?season=2`
+- **THEN** solo episodios de temporada 2 y `total` correcto
+- **WHEN** se llama a GET con `?number=3`
+- **THEN** solo el episodio número 3
+- **WHEN** se llama a GET con `?status=published`
+- **THEN** solo episodios publicados
+- **WHEN** se llama a GET con `?q=DOCKER`
+- **THEN** solo "Docker desde cero" (búsqueda case-insensitive)
+
+#### Scenario: Orden por defecto conserva el orden original
+
+- **GIVEN** una serie con episodios de temporadas 1 y 2
+- **WHEN** se llama a GET sin params de orden
+- **THEN** el primer item conserva el orden original (`sort_order ASC, season ASC, number ASC`), preservando la paginación pública de la landing y el drag-drop
+
+#### Scenario: Orden explícito por campo y dirección
+
+- **GIVEN** una serie con varios episodios
+- **WHEN** se llama a GET con `?sort=title&order=asc`
+- **THEN** los items vienen ordenados por título ascendente
+- **WHEN** se llama a GET con `?sort=season&order=desc`
+- **THEN** los items vienen por temporada descendente, con `number DESC` como desempate
+- **WHEN** se llama a GET con `sort` o `order` inválidos
+- **THEN** se aplica el default (orden original) sin error
+
 ### Requirement: Gestión de Páginas
 La API admin SHALL gestionar páginas estáticas (`/pages`), incluyendo CRUD completo, con soporte para la selección de plantillas (ej. `page.html.j2`) y metadatos SEO.
 #### Scenario: Gestión de páginas
