@@ -15,7 +15,7 @@ function makeSeries(overrides: Partial<Series> = {}): Series {
     title: 'Mi podcast',
     allow_comments_on_intro: true,
     default_season: 1,
-    status: 'active',
+    status: 'published',
     template: 'series.html',
     episode_template: null,
     ...overrides,
