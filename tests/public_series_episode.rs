@@ -524,6 +524,40 @@ async fn reserved_paths_are_not_captured_by_generic_series_route() {
 }
 
 #[tokio::test]
+async fn reserved_slug_inbox_is_not_resolved_as_series() {
+    let (server, _dir, db) = create_test_server().await;
+
+    // Una serie publicada con slug reservado real (POST /inbox de ActivityPub):
+    // el handler genérico NO debe resolverla como landing de serie (#125).
+    let series_id = ensure_series(&db, "inbox", "post", "Caja de entrada").await;
+    seed_episode_raw(
+        &db,
+        series_id,
+        1,
+        "ep-inbox",
+        "Ep Inbox",
+        "CONTENIDO INBOX",
+        "published",
+    )
+    .await;
+
+    let res = server.get("/inbox/").await;
+    // 404 (handler genérico lo trata como reservado) o 405 (la ruta dedicada
+    // POST /inbox intercepta el path); lo que NO puede pasar es 200 con la
+    // landing de la serie.
+    let status = res.status_code().as_u16();
+    assert!(
+        status == 404 || status == 405,
+        "reserved slug 'inbox' must not render a series landing (got {status})"
+    );
+    assert!(
+        !res.text().contains("CONTENIDO INBOX"),
+        "series content must not leak for reserved slug 'inbox': {}",
+        res.text()
+    );
+}
+
+#[tokio::test]
 async fn collision_series_wins_over_page_with_same_slug() {
     let (server, _dir, db) = create_test_server().await;
     // Same slug "sobre-mi" exists as both a series and a page.

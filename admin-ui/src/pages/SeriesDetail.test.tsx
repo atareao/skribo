@@ -303,7 +303,7 @@ describe('SeriesDetail: selects de plantilla', () => {
   });
 });
 
-describe('SeriesDetail: acciones Mostrar y Borrar (#117)', () => {
+describe('SeriesDetail: acciones Mostrar y Archivar (#117/#125)', () => {
   it('existe la acción Mostrar con enlace a la URL pública /<slug>/', async () => {
     setupFetch(makeSeries({ slug: 'mi-serie', status: 'published' }));
     await loadDetail();
@@ -321,23 +321,23 @@ describe('SeriesDetail: acciones Mostrar y Borrar (#117)', () => {
     expect(screen.queryByRole('link', { name: /mostrar/i })).not.toBeInTheDocument();
   });
 
-  it('la acción Borrar con Popconfirm llama a DELETE y navega a la lista', async () => {
+  it('la acción Archivar con Popconfirm llama a DELETE y navega a la lista (#125)', async () => {
     const user = setupUser();
     const { calls } = setupFetch(makeSeries({ status: 'draft' }));
     await loadDetail();
 
-    // Botón de la página (aria-label "Borrar") → abre el Popconfirm.
-    const deleteButton = screen.getByRole('button', { name: 'Borrar' });
-    await user.click(deleteButton);
-    // Confirmar dentro del Popconfirm (okText "Borrar").
+    // Botón de la página (aria-label "Archivar") → abre el Popconfirm.
+    const archiveButton = screen.getByRole('button', { name: 'Archivar' });
+    await user.click(archiveButton);
+    // Confirmar dentro del Popconfirm (okText "Archivar").
     const popconfirm = await screen.findByRole('tooltip');
-    const okButton = within(popconfirm).getByRole('button', { name: /^borrar$/i });
+    const okButton = within(popconfirm).getByRole('button', { name: /^archivar$/i });
     await user.click(okButton);
 
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'DELETE' && c.url === `/api/admin/series/${SERIES_ID}`)).toBe(true);
     });
-    // Tras borrar, navega a la lista de series.
+    // Tras archivar, navega a la lista de series.
     expect(await screen.findByText('Lista de series')).toBeInTheDocument();
   });
 });

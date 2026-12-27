@@ -293,16 +293,16 @@ describe('SeriesList: acciones de fila (#117)', () => {
     expect(screen.queryByRole('link', { name: 'Mostrar Serie borrador' })).not.toBeInTheDocument();
   });
 
-  it('Borrar con Popconfirm llama a DELETE /api/admin/series/:id', async () => {
+  it('Archivar con Popconfirm llama a DELETE /api/admin/series/:id (soft delete #125)', async () => {
     const user = setupUser();
-    const { calls } = setupFetch(makeSeries({ id: 5, slug: 'a-borrar', title: 'A borrar', status: 'draft' }));
+    const { calls } = setupFetch(makeSeries({ id: 5, slug: 'a-archivar', title: 'A archivar', status: 'draft' }));
     renderList();
 
-    await screen.findByText('A borrar');
+    await screen.findByText('A archivar');
 
-    await user.click(screen.getByRole('button', { name: 'Borrar A borrar' }));
+    await user.click(screen.getByRole('button', { name: 'Archivar A archivar' }));
     // Popconfirm abierto → confirmar.
-    const confirm = await screen.findByRole('button', { name: 'Borrar' });
+    const confirm = await screen.findByRole('button', { name: 'Archivar' });
     await user.click(confirm);
 
     await waitFor(() => {

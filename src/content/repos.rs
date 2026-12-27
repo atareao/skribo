@@ -7,7 +7,7 @@ pub use crate::models::Paginated;
 
 // Series repo functions - using actual function names from series_repo.rs
 pub use crate::content::series_repo::{
-    create as create_series, delete as delete_series, get_by_id as get_by_id_series,
+    archive as archive_series, create as create_series, get_by_id as get_by_id_series,
     get_by_slug as get_by_slug_series, list as list_series, list_by_type as list_by_type_series,
     normalize_series_slug, reorder as reorder_series, update as update_series, NewSeries,
 };

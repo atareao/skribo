@@ -265,18 +265,24 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
     get_by_id(pool, id).await
 }
 
-/// Elimina una serie.
-pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
-    // Verificar existencia
+/// Archivo suave de una serie: `status='archived'` sin borrar la fila ni
+/// sus episodios (soft delete, #125). Idempotente.
+pub async fn archive(pool: &SqlitePool, id: &str) -> AppResult<Series> {
+    // Verificar existencia (404 si no existe).
     let _ = get_by_id(pool, id).await?;
 
-    sqlx::query("DELETE FROM series WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(AppError::Database)?;
+    let result = sqlx::query(
+        "UPDATE series SET status = 'archived', updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(id)
+    .execute(pool)
+    .await;
 
-    Ok(())
+    if let Err(e) = result {
+        return Err(map_db_error(e));
+    }
+
+    get_by_id(pool, id).await
 }
 
 /// Reordena una serie (actualiza sort_order).

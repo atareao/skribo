@@ -260,6 +260,7 @@ fn is_reserved_slug(slug: &str) -> bool {
             | "mcp"
             | "api"
             | "health"
+            | "inbox"
             | "sitemap.xml"
             | "sitemap"
             | "robots.txt"

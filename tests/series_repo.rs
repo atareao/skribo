@@ -2,7 +2,7 @@
 //! T1.10 de `openspec/changes/series-episodes-refactor/tasks.md`.
 
 use skribo::content::repos::{
-    create_series, delete_series, get_by_id_series, get_by_slug_series, list_by_type_series,
+    archive_series, create_series, get_by_id_series, get_by_slug_series, list_by_type_series,
     list_series, normalize_series_slug, update_series,
 };
 use skribo::content::series_repo::NewSeries;
@@ -208,21 +208,58 @@ async fn series_repo_update() {
 }
 
 #[tokio::test]
-async fn series_repo_delete() {
+async fn series_repo_archive() {
     let (pool, _dir) = test_pool().await;
     let series = NewSeries {
-        slug: "delete-test".to_string(),
+        slug: "archive-test".to_string(),
         r#type: SeriesType::Post,
-        title: "To Delete".to_string(),
+        title: "To Archive".to_string(),
         ..Default::default()
     };
     let created = create_series(&pool, &series).await.unwrap();
 
-    delete_series(&pool, &created.id.to_string()).await.unwrap();
+    // Un episodio colgado de la serie: debe sobrevivir al archivado.
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, season, slug, title, content_html, status) \
+         VALUES (?, 1, 1, 'ep-archivado', 'Ep Archivado', '<p>x</p>', 'draft')",
+    )
+    .bind(created.id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
 
-    // Should not exist
-    let result = get_by_id_series(&pool, &created.id.to_string()).await;
-    assert!(result.is_err());
+    // Archive → status archived, fila conservada.
+    let archived = archive_series(&pool, &created.id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(archived.status, SeriesStatus::Archived);
+
+    let still = get_by_id_series(&pool, &created.id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(still.status, SeriesStatus::Archived);
+    assert_eq!(still.slug, "archive-test");
+
+    // Los episodios sobreviven.
+    let ep_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM episodes WHERE series_id = ?")
+        .bind(created.id.to_string())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ep_count.0, 1);
+
+    // Idempotente: archivar dos veces → Ok.
+    let archived_again = archive_series(&pool, &created.id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(archived_again.status, SeriesStatus::Archived);
+
+    // Serie inexistente → error.
+    let err = archive_series(&pool, "999999").await.unwrap_err();
+    assert!(
+        err.to_string().to_lowercase().contains("no encontrado"),
+        "archive de una serie inexistente debe ser NotFound: {err}"
+    );
 }
 
 #[tokio::test]
