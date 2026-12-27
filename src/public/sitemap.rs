@@ -94,14 +94,21 @@ fn abs_url(site_url: &str, path: &str) -> String {
 
 pub async fn sitemap_index(State(state): State<Arc<AppState>>) -> Response {
     let site_url = state.settings.get().general.site_url.clone();
-    let series =
-        match series_repo::list(&state.db.read_pool, None, Some(SeriesStatus::Published)).await {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "sitemap index error");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        };
+    let series = match series_repo::list(
+        &state.db.read_pool,
+        None,
+        Some(SeriesStatus::Published),
+        None,
+        None,
+    )
+    .await
+    {
+        Ok((v, _total)) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "sitemap index error");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
 
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
