@@ -26,7 +26,7 @@ import CommentThread from '../components/CommentThread';
 import type { CommentAction } from '../components/CommentThread';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeriesDetail, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
+import { useSeriesDetail, useUpdateSeries, useArchiveSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
 import type { NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
@@ -129,7 +129,7 @@ export function SeriesDetail() {
 
   const { data: series, isLoading, error } = useSeriesDetail(id);
   const updateSeries = useUpdateSeries();
-  const deleteSeries = useDeleteSeries();
+  const archiveSeries = useArchiveSeries();
 
   const seriesIdNum = series?.id;
 
@@ -309,16 +309,16 @@ export function SeriesDetail() {
     }
   }, [series, generalForm, updateSeries]);
 
-  const handleDelete = useCallback(async () => {
+  const handleArchive = useCallback(async () => {
     if (!series) return;
     try {
-      await deleteSeries.mutateAsync(String(series.id));
-      message.success('Serie borrada');
+      await archiveSeries.mutateAsync(String(series.id));
+      message.success('Serie archivada');
       navigate('/admin/series');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'Error al borrar la serie');
+      message.error(err instanceof Error ? err.message : 'Error al archivar la serie');
     }
-  }, [series, deleteSeries, navigate]);
+  }, [series, archiveSeries, navigate]);
 
   const handleSaveIntro = useCallback(async () => {
     if (!series) return;
@@ -786,15 +786,14 @@ export function SeriesDetail() {
               </Button>
             ) : null}
             <Popconfirm
-              title="¿Borrar esta serie?"
-              description="Esta acción no se puede deshacer."
-              okText="Borrar"
+              title="¿Archivar esta serie?"
+              description="Podrás restaurarla cambiándole el estado desde el filtro."
+              okText="Archivar"
               cancelText="Cancelar"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDelete()}
+              onConfirm={() => void handleArchive()}
             >
-              <Button danger aria-label="Borrar" loading={deleteSeries.isPending}>
-                Borrar
+              <Button aria-label="Archivar" loading={archiveSeries.isPending}>
+                Archivar
               </Button>
             </Popconfirm>
           </Space>

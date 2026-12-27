@@ -283,6 +283,70 @@ async fn admin_api_series_list_status_filter() {
     assert_eq!(items[0]["status"], "published");
 }
 
+/// Serie: DELETE archiva (soft delete) conservando episodios (#125)
+#[tokio::test]
+async fn admin_api_series_delete_archives() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Partir de cero (la migración siembra series de demo).
+    sqlx::query("DELETE FROM episodes")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"soft-del","title":"Soft Delete","type":"post"}))
+        .await;
+    assert_eq!(res.status_code(), 201, "create: {}", res.text());
+    let created: serde_json::Value = res.json();
+    let id = created["id"].as_i64().unwrap();
+
+    // Dos episodios colgados de la serie.
+    for n in 1..=2 {
+        let res = server
+            .post(&format!("/api/admin/series/{id}/episodes"))
+            .json(&json!({"title":format!("Ep {n}"),"number":n,"content_md":"x"}))
+            .await;
+        assert_eq!(res.status_code(), 201, "create ep {n}: {}", res.text());
+    }
+
+    // DELETE → 200 con status archived (soft delete).
+    let res = server.delete(&format!("/api/admin/series/{id}")).await;
+    assert_eq!(res.status_code(), 200, "delete: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["status"], "archived");
+
+    // La fila sigue existiendo, archivada.
+    let res = server.get(&format!("/api/admin/series/{id}")).await;
+    assert_eq!(res.status_code(), 200, "get archived: {}", res.text());
+    let got: serde_json::Value = res.json();
+    assert_eq!(got["status"], "archived");
+    assert_eq!(got["slug"], "soft-del");
+
+    // Los episodios sobreviven.
+    let res = server
+        .get(&format!("/api/admin/series/{id}/episodes?limit=100"))
+        .await;
+    assert_eq!(res.status_code(), 200, "list eps: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 2, "los episodios sobreviven al archivado");
+
+    // Idempotente: archivar de nuevo → 200.
+    let res = server.delete(&format!("/api/admin/series/{id}")).await;
+    assert_eq!(res.status_code(), 200, "re-delete: {}", res.text());
+
+    // Inexistente → 404.
+    let res = server.delete("/api/admin/series/999999").await;
+    assert_eq!(res.status_code(), 404, "delete inexistente: {}", res.text());
+}
+
 /// Serie: GET by ID
 #[tokio::test]
 async fn admin_api_series_get_by_id() {

@@ -22,7 +22,7 @@ import SeriesTypeSelector from '../components/SeriesTypeSelector';
 import type { SeriesKind } from '../components/SeriesTypeSelector';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeries, useCreateSeries, useDeleteSeries } from '../hooks/useSeries';
+import { useSeries, useCreateSeries, useArchiveSeries } from '../hooks/useSeries';
 import type { NewSeriesPayload, Series, SeriesStatus, SeriesType } from '../types/content';
 import {
   SERIES_STATUS_COLORS,
@@ -118,7 +118,7 @@ export function SeriesList() {
   });
 
   const createSeries = useCreateSeries();
-  const deleteSeries = useDeleteSeries();
+  const archiveSeries = useArchiveSeries();
 
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
@@ -163,21 +163,21 @@ export function SeriesList() {
     }
   }, [form, createSeries, closeForm]);
 
-  const handleDelete = useCallback(
+  const handleArchive = useCallback(
     async (record: Series) => {
       try {
-        await deleteSeries.mutateAsync(String(record.id));
-        message.success('Serie borrada');
+        await archiveSeries.mutateAsync(String(record.id));
+        message.success('Serie archivada');
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Error al borrar la serie';
+        const msg = err instanceof Error ? err.message : 'Error al archivar la serie';
         message.error(msg);
       }
     },
-    [deleteSeries],
+    [archiveSeries],
   );
 
-  const deletingSeriesId =
-    deleteSeries.variables === undefined ? undefined : String(deleteSeries.variables);
+  const archivingSeriesId =
+    archiveSeries.variables === undefined ? undefined : String(archiveSeries.variables);
 
   const columns: ColumnsType<Series> = useMemo(
     () => [
@@ -235,27 +235,25 @@ export function SeriesList() {
               </Button>
             ) : null}
             <Popconfirm
-              title="¿Borrar esta serie?"
-              description="Esta acción no se puede deshacer."
-              okText="Borrar"
+              title="¿Archivar esta serie?"
+              description="Podrás restaurarla cambiándole el estado desde el filtro."
+              okText="Archivar"
               cancelText="Cancelar"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDelete(record)}
+              onConfirm={() => void handleArchive(record)}
             >
               <Button
                 size="small"
-                danger
-                aria-label={`Borrar ${record.title}`}
-                loading={deleteSeries.isPending && deletingSeriesId === String(record.id)}
+                aria-label={`Archivar ${record.title}`}
+                loading={archiveSeries.isPending && archivingSeriesId === String(record.id)}
               >
-                Borrar
+                Archivar
               </Button>
             </Popconfirm>
           </Space>
         ),
       },
     ],
-    [navigate, handleDelete, deleteSeries.isPending, deletingSeriesId],
+    [navigate, handleArchive, archiveSeries.isPending, archivingSeriesId],
   );
 
   const formNode = (

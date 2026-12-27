@@ -386,13 +386,15 @@ pub async fn update_series(
     Ok(Json(updated))
 }
 
-/// DELETE /api/admin/series/{id}
+/// DELETE /api/admin/series/{id} — borrado suave: archiva la serie (#125).
 pub async fn delete_series(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> AppResult<impl IntoResponse> {
-    series_repo::delete(&state.db.write_pool, &id).await?;
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let archived = series_repo::archive(&state.db.write_pool, &id).await?;
+    Ok(Json(
+        serde_json::json!({ "ok": true, "status": archived.status }),
+    ))
 }
 
 /// Reordenar series.
