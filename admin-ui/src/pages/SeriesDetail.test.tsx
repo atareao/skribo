@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { SeriesDetail } from './SeriesDetail';
 import { renderWithProviders } from '../test/renderWithProviders';
-import type { Series } from '../types/content';
+import type { Episode, Series } from '../types/content';
 import type { TemplateSummary } from '../types/templates';
 
 const SERIES_ID = 42;
@@ -32,6 +32,31 @@ function makeSeries(overrides: Partial<Series> = {}): Series {
     sort_order: 0,
     ...overrides,
   };
+}
+
+function makeEpisode(overrides: Partial<Episode> = {}): Episode {
+  return {
+    id: 101,
+    series_id: SERIES_ID,
+    number: 1,
+    season: 1,
+    slug: 'episodio-1',
+    title: 'Episodio uno',
+    content_md: '# Test',
+    content_html: '<p>Test</p>',
+    excerpt: null,
+    seo_title: null,
+    seo_description: null,
+    seo_json_ld: null,
+    status: 'draft',
+    published_at: null,
+    scheduled_at: null,
+    meta: {},
+    sort_order: 0,
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+    ...overrides,
+  } as Episode;
 }
 
 /** Plantillas del mock: 12 embebidas + 1 ad-hoc `landing.html`. */
@@ -63,7 +88,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 type Call = { url: string; method: string; body: unknown };
 
-function setupFetch(series: Series = makeSeries()) {
+function setupFetch(
+  series: Series = makeSeries(),
+  episodes: Episode[] = [],
+  total?: number,
+) {
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const url = String(input);
@@ -82,9 +111,19 @@ function setupFetch(series: Series = makeSeries()) {
     if (method === 'GET' && url.startsWith('/api/admin/templates')) {
       return jsonResponse({ items: TEMPLATES, total: TEMPLATES.length, limit: 200, offset: 0 });
     }
-    // GET /api/admin/series/:id
+    // GET /api/admin/series/:id (antes del check de /episodes: la ruta del
+    // listado también contiene '/episodes' en la query string).
     if (method === 'GET' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
       return jsonResponse(series);
+    }
+    // GET /api/admin/series/:id/episodes
+    if (method === 'GET' && url.includes('/episodes')) {
+      return jsonResponse({
+        items: episodes,
+        total: total ?? episodes.length,
+        limit: 10,
+        offset: 0,
+      });
     }
     // PUT /api/admin/series/:id
     if (method === 'PUT' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
@@ -94,9 +133,9 @@ function setupFetch(series: Series = makeSeries()) {
     if (method === 'DELETE' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
       return jsonResponse({ ok: true });
     }
-    // GET /api/admin/series/:id/episodes
-    if (method === 'GET' && url.includes('/episodes')) {
-      return jsonResponse({ items: [], total: 0, limit: 200, offset: 0 });
+    // POST /api/admin/episodes/:id/publish
+    if (method === 'POST' && /\/api\/admin\/episodes\/[^/?]+\/publish$/.test(url)) {
+      return jsonResponse({ ...makeEpisode(), status: 'published' });
     }
     // GET /api/admin/comments...
     if (method === 'GET' && url.startsWith('/api/admin/comments')) {
@@ -300,5 +339,175 @@ describe('SeriesDetail: acciones Mostrar y Borrar (#117)', () => {
     });
     // Tras borrar, navega a la lista de series.
     expect(await screen.findByText('Lista de series')).toBeInTheDocument();
+  });
+});
+
+describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
+  /** Episodios de prueba: 12 en dos temporadas. */
+  function twelveEpisodes(): Episode[] {
+    const eps: Episode[] = [];
+    let id = 1;
+    for (const [season, count] of [[1, 7], [2, 5]] as const) {
+      for (let number = 1; number <= count; number++) {
+        eps.push(
+          makeEpisode({
+            id,
+            season,
+            number,
+            title: `Episodio T${season}N${number}`,
+            slug: `ep-t${season}-n${number}`,
+          }),
+        );
+        id++;
+      }
+    }
+    return eps;
+  }
+
+  async function openEpisodesTab(user: ReturnType<typeof setupUser>) {
+    await user.click(screen.getByRole('tab', { name: /episodios/i }));
+  }
+
+  /** Abre los Collapse de temporada (SeasonEpisodeTable los renderiza colapsados). */
+  async function openSeasons(user: ReturnType<typeof setupUser>) {
+    const headers = await screen.findAllByText(/Temporada \d/);
+    for (const h of headers) {
+      await user.click(h.closest('.ant-collapse-header') as HTMLElement);
+    }
+  }
+
+  it('pide limit=10&offset=0 y renderiza paginador con total', async () => {
+    const user = setupUser();
+    const episodes = twelveEpisodes();
+    const { calls } = setupFetch(makeSeries(), episodes, 12);
+    await loadDetail();
+
+    await openEpisodesTab(user);
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'GET' &&
+            c.url.includes(`/api/admin/series/${SERIES_ID}/episodes`) &&
+            c.url.includes('limit=10') &&
+            c.url.includes('offset=0'),
+        ),
+      ).toBe(true);
+    });
+    // Paginador con total 12: dos páginas (12 episodios / 10 por página).
+    // La página 1 está activa y existe la página 2.
+    expect(await screen.findByLabelText('Página 1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Página 2')).toBeInTheDocument();
+  });
+
+  it('cambiar de página pide el nuevo offset al backend', async () => {
+    const user = setupUser();
+    const episodes = twelveEpisodes();
+    const { calls } = setupFetch(makeSeries(), episodes, 12);
+    await loadDetail();
+    await openEpisodesTab(user);
+
+    // Paginador: ir a la página 2.
+    const page2 = await screen.findByLabelText('Página 2');
+    await user.click(page2);
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'GET' &&
+            c.url.includes(`/api/admin/series/${SERIES_ID}/episodes`) &&
+            c.url.includes('offset=10'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('no existe el bloque «Publicar episodios (acción inline)»', async () => {
+    const user = setupUser();
+    const episodes = twelveEpisodes();
+    setupFetch(makeSeries(), episodes, 12);
+    await loadDetail();
+    await openEpisodesTab(user);
+    await openSeasons(user);
+
+    await screen.findByText('Episodio T2N5');
+    expect(screen.queryByText(/Publicar episodios \(acción inline\)/i)).not.toBeInTheDocument();
+  });
+
+  it('cada fila tiene acción Publicar; la de un publicado queda deshabilitada', async () => {
+    const user = setupUser();
+    const episodes = [
+      makeEpisode({ id: 1, season: 1, number: 1, title: 'Borrador uno', status: 'draft' }),
+      makeEpisode({
+        id: 2,
+        season: 1,
+        number: 2,
+        title: 'Ya publicado',
+        status: 'published',
+        published_at: '2026-12-02T10:00:00Z',
+      }),
+    ];
+    setupFetch(makeSeries(), episodes, 2);
+    await loadDetail();
+    await openEpisodesTab(user);
+    await openSeasons(user);
+
+    await screen.findByText('Borrador uno');
+    const publishButtons = screen.getAllByRole('button', { name: /^Publicar /i });
+    expect(publishButtons.length).toBeGreaterThanOrEqual(1);
+    // El episodio ya publicado no ofrece Publicar.
+    const rowPublicado = screen
+      .getByText('Ya publicado')
+      .closest('tr') as HTMLElement;
+    expect(within(rowPublicado).queryByRole('button', { name: /^Publicar /i })).toBeNull();
+  });
+
+  it('Publicar por fila llama a POST /api/admin/episodes/:id/publish', async () => {
+    const user = setupUser();
+    const episodes = [makeEpisode({ id: 77, season: 1, number: 1, title: 'Pendiente', status: 'draft' })];
+    const { calls } = setupFetch(makeSeries(), episodes, 1);
+    await loadDetail();
+    await openEpisodesTab(user);
+    await openSeasons(user);
+
+    await screen.findByText('Pendiente');
+    await user.click(screen.getByRole('button', { name: 'Publicar Pendiente' }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'POST' &&
+            c.url === `/api/admin/episodes/77/publish`,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('el filtro de búsqueda por título recarga con q=', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch(makeSeries(), twelveEpisodes(), 12);
+    await loadDetail();
+    await openEpisodesTab(user);
+    await openSeasons(user);
+
+    await screen.findByText('Episodio T2N5');
+    const search = screen.getByPlaceholderText(/buscar por título/i);
+    await user.type(search, 'docker');
+    // Disparar búsqueda (Enter).
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'GET' &&
+            c.url.includes(`/api/admin/series/${SERIES_ID}/episodes`) &&
+            c.url.includes('q=docker'),
+        ),
+      ).toBe(true);
+    });
   });
 });

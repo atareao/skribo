@@ -364,12 +364,19 @@ mod enabled {
             Parameters(input): Parameters<ListEpisodesInput>,
         ) -> Result<Json<serde_json::Value>, String> {
             let status = parse_episode_status(input.status)?;
-            let items =
-                episode_repo::list_by_series(&self.state.db.read_pool, input.series_id, status)
-                    .await
-                    .map_err(|e| tool_error(&e))?;
+            let (items, total) = episode_repo::list_by_series(
+                &self.state.db.read_pool,
+                input.series_id,
+                episode_repo::EpisodeListFilter {
+                    status,
+                    limit: Some(effective_limit(input.limit)),
+                    offset: Some(effective_offset(input.offset)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| tool_error(&e))?;
 
-            let total = items.len() as i64;
             Ok(Json(serde_json::json!({
                 "items": items,
                 "total": total,

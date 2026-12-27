@@ -30,6 +30,11 @@ where
 #[derive(Debug, Deserialize, Default)]
 pub struct ListEpisodesParams {
     pub status: Option<String>,
+    pub season: Option<i16>,
+    pub number: Option<i32>,
+    pub q: Option<String>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -46,13 +51,28 @@ pub async fn list_episodes(
         ),
         None => None,
     };
-    let items = episode_repo::list_by_series(&state.db.read_pool, series_id, status).await?;
-    let total = items.len() as i64;
+    // Normalización de paginación (precedente api::redirects): default 20,
+    // tope 100, offset >= 0.
+    let limit = params.limit.filter(|l| *l > 0).unwrap_or(20).min(100);
+    let offset = params.offset.filter(|o| *o > 0).unwrap_or(0);
+
+    let filter = episode_repo::EpisodeListFilter {
+        status,
+        season: params.season,
+        number: params.number,
+        q: params.q,
+        sort: params.sort,
+        order: params.order,
+        limit: Some(limit),
+        offset: Some(offset),
+    };
+    let (items, total) =
+        episode_repo::list_by_series(&state.db.read_pool, series_id, filter).await?;
     Ok(Json(serde_json::json!({
         "items": items,
         "total": total,
-        "limit": params.limit.unwrap_or(20),
-        "offset": params.offset.unwrap_or(0).max(0),
+        "limit": limit,
+        "offset": offset,
     })))
 }
 

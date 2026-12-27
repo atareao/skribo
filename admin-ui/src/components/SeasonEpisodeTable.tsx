@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { HTMLAttributes } from 'react';
-import { Collapse, Empty, Table, Tag, Typography, Button } from 'antd';
+import { Collapse, Empty, Table, Tag, Typography, Button, Space } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { HolderOutlined } from '@ant-design/icons';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
@@ -26,6 +26,10 @@ export interface SeasonEpisodeTableProps {
    */
   onReorder?: (orderedIds: number[]) => void;
   onEdit?: (id: number) => void;
+  /** Acción Publicar por fila (#120); si se omite, no se muestra el botón. */
+  onPublish?: (id: number) => void;
+  /** Id del episodio con publicación en curso (muestra loading en su fila). */
+  publishingId?: number;
   loading?: boolean;
   /** Deshabilita drag-and-drop (p. ej. mientras se guarda). */
   reorderDisabled?: boolean;
@@ -112,12 +116,16 @@ function SeasonTable({
   episodes,
   onReorder,
   onEdit,
+  onPublish,
+  publishingId,
   loading,
   reorderDisabled,
 }: {
   episodes: Episode[];
   onReorder?: (orderedIds: number[]) => void;
   onEdit?: (id: number) => void;
+  onPublish?: (id: number) => void;
+  publishingId?: number;
   loading?: boolean;
   reorderDisabled?: boolean;
 }) {
@@ -210,11 +218,24 @@ function SeasonTable({
     {
       key: 'actions',
       title: 'Acciones',
-      width: 120,
+      width: 180,
       render: (_: unknown, record: Episode) => (
-        <Button size="small" type="link" onClick={() => void onEdit?.(record.id)}>
-          Editar
-        </Button>
+        <Space size="small">
+          {onPublish && record.status !== 'published' ? (
+            <Button
+              size="small"
+              type="link"
+              aria-label={`Publicar ${record.title}`}
+              loading={publishingId === record.id}
+              onClick={() => void onPublish(record.id)}
+            >
+              Publicar
+            </Button>
+          ) : null}
+          <Button size="small" type="link" onClick={() => void onEdit?.(record.id)}>
+            Editar
+          </Button>
+        </Space>
       ),
     },
   ];
@@ -275,6 +296,8 @@ export default function SeasonEpisodeTable({
   episodes,
   onReorder,
   onEdit,
+  onPublish,
+  publishingId,
   loading = false,
   reorderDisabled = false,
 }: SeasonEpisodeTableProps) {
@@ -296,6 +319,8 @@ export default function SeasonEpisodeTable({
             episodes={group.episodes}
             onReorder={onReorder}
             onEdit={onEdit}
+            onPublish={onPublish}
+            publishingId={publishingId}
             loading={loading}
             reorderDisabled={reorderDisabled}
           />

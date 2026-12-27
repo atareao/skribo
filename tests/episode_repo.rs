@@ -1,13 +1,14 @@
 //! Pruebas de episode repo (CRUD, find_by_number, find_by_slug, FTS search).
 //! T1.11 de `openspec/changes/series-episodes-refactor/tasks.md`.
 
+use skribo::content::episode_repo::EpisodeListFilter;
 use skribo::content::repos::{
     create_episode, get_by_id_episode, get_by_number_episode, get_by_slug_episode,
     list_by_series_episode, list_pages_without_series, next_number_episode, publish_episode,
     search_fts_episode, NewEpisode,
 };
 use skribo::models::{EpisodeMeta, EpisodeStatus};
-use sqlx::SqlitePool;
+use sqlx::{Row, SqlitePool};
 use tempfile::TempDir;
 
 async fn test_pool() -> (SqlitePool, TempDir) {
@@ -121,14 +122,237 @@ async fn episode_repo_list_by_series() {
     }
 
     // List all
-    let all = list_by_series_episode(&pool, 1, None).await.unwrap();
-    assert_eq!(all.len(), 3);
-
-    // List with status filter = Draft
-    let drafts = list_by_series_episode(&pool, 1, Some(EpisodeStatus::Draft))
+    let (all, total) = list_by_series_episode(&pool, 1, EpisodeListFilter::default())
         .await
         .unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(total, 3);
+
+    // List with status filter = Draft
+    let (drafts, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            status: Some(EpisodeStatus::Draft),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(drafts.len(), 3);
+    assert_eq!(total, 3);
+}
+
+/// #120: paginación real (limit/offset + total), filtros y orden en
+/// `list_by_series`.
+#[tokio::test]
+async fn episode_repo_list_by_series_pagination_filters_sort() {
+    let (pool, _dir) = test_pool().await;
+
+    // 12 episodios en la serie: temporadas 1 y 2 con números 1-7 y 8-12
+    // (UNIQUE(series_id, number): los números son únicos por serie).
+    // Títulos mezclados para probar búsqueda case-insensitive.
+    let titles = [
+        "Docker desde cero",
+        "Podcast semanal",
+        "Kubernetes advanced",
+        "Rust para principiantes",
+        "Historia de Linux",
+        "Docker compose",
+        "Terminal tricks",
+        "Zsh configuration",
+        "Git workflows",
+        "Podcast especial",
+        "Neovim setup",
+        "Servicio casero",
+    ];
+    let mut idx = 0usize;
+    for (season, from, to) in [(1i16, 1i32, 7i32), (2, 8, 12)] {
+        for number in from..=to {
+            let ep = new_episode(
+                1,
+                number,
+                season,
+                &format!("ep-s{season}-n{number}"),
+                titles[idx],
+            );
+            create_episode(&pool, &ep).await.unwrap();
+            idx += 1;
+        }
+    }
+    // Uno publicado para probar el filtro de estado.
+    let row = sqlx::query("SELECT id FROM episodes WHERE series_id = 1 LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let published_id: i64 = row.try_get("id").unwrap();
+    sqlx::query("UPDATE episodes SET status = 'published' WHERE id = ?")
+        .bind(published_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Paginación: página 1 y 2 con total real.
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            limit: Some(10),
+            offset: Some(0),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 10);
+    assert_eq!(total, 12);
+
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            limit: Some(10),
+            offset: Some(10),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(total, 12);
+
+    // Orden por defecto: sort_order/season/number ASC → primero (1, 1),
+    // último (2, 12). Preserva el orden original (drag-drop + identidad
+    // editorial que usa la paginación pública de la landing).
+    let (items, _) = list_by_series_episode(&pool, 1, EpisodeListFilter::default())
+        .await
+        .unwrap();
+    assert_eq!((items[0].season, items[0].number), (1, 1));
+    assert_eq!((items[1].season, items[1].number), (1, 2));
+    assert_eq!(
+        (items.last().unwrap().season, items.last().unwrap().number),
+        (2, 12)
+    );
+
+    // Orden explícito season DESC → primero (2, 12).
+    let (items, _) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            sort: Some("season".into()),
+            order: Some("desc".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((items[0].season, items[0].number), (2, 12));
+    assert_eq!((items[1].season, items[1].number), (2, 11));
+    assert_eq!(
+        (items.last().unwrap().season, items.last().unwrap().number),
+        (1, 1)
+    );
+
+    // Filtro por temporada.
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            season: Some(2),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 5);
+    assert_eq!(total, 5);
+    assert!(items.iter().all(|e| e.season == 2));
+
+    // Filtro por número.
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            number: Some(3),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        items.len(),
+        1,
+        "número 3 existe una sola vez (único por serie)"
+    );
+    assert_eq!(total, 1);
+
+    // Filtro por estado.
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            status: Some(EpisodeStatus::Published),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(total, 1);
+    assert_eq!(items[0].status, EpisodeStatus::Published);
+
+    // Búsqueda por título case-insensitive.
+    let (items, total) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            q: Some("DOCKER".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 2, "dos títulos contienen 'docker'");
+    assert_eq!(total, 2);
+    assert!(items
+        .iter()
+        .all(|e| e.title.to_lowercase().contains("docker")));
+
+    // Orden explícito por título ascendente.
+    let (items, _) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            sort: Some("title".to_string()),
+            order: Some("asc".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let titles_asc: Vec<&str> = items.iter().map(|e| e.title.as_str()).collect();
+    let mut sorted = titles_asc.clone();
+    sorted.sort_unstable();
+    assert_eq!(titles_asc, sorted);
+
+    // Orden explícito inválido → fallback al default sin error.
+    // Default: sort_order/season/number ASC → primero (1, 1).
+    let (items, _) = list_by_series_episode(
+        &pool,
+        1,
+        EpisodeListFilter {
+            sort: Some("no_existe".to_string()),
+            order: Some("lateral".to_string()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((items[0].season, items[0].number), (1, 1));
+    assert_eq!(
+        (items.last().unwrap().season, items.last().unwrap().number),
+        (2, 12)
+    );
 }
 
 #[tokio::test]

@@ -3,18 +3,17 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Button,
-  Collapse,
   Drawer,
   Empty,
   Form,
   Input,
   InputNumber,
   Modal,
+  Pagination,
   Popconfirm,
   Select,
   Space,
   Tabs,
-  Tag,
   Typography,
   message,
 } from 'antd';
@@ -30,7 +29,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useSeriesDetail, useUpdateSeries, useDeleteSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
-import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import type { NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
 import {
   SERIES_STATUS_LABELS,
   SERIES_TYPE_LABELS,
@@ -40,6 +39,23 @@ import type { TemplateSummary } from '../types/templates.ts';
 
 const { Text } = Typography;
 const { TextArea } = Input;
+
+/** Campos ordenables de episodios (#120); whitelist coincidente con el backend. */
+type EpisodeSortField = 'season' | 'number' | 'status' | 'title';
+
+const EPISODE_SORT_OPTIONS: { value: EpisodeSortField; label: string }[] = [
+  { value: 'season', label: 'Temporada' },
+  { value: 'number', label: 'Número' },
+  { value: 'status', label: 'Estado' },
+  { value: 'title', label: 'Título' },
+];
+
+const EPISODE_STATUS_OPTIONS: { value: string; label: string }[] = [
+  { value: 'draft', label: 'Borrador' },
+  { value: 'published', label: 'Publicado' },
+  { value: 'scheduled', label: 'Programado' },
+  { value: 'archived', label: 'Archivado' },
+];
 
 /** URL pública de una serie; en dev Vite apunta al backend (mismo patrón que SeriesList). */
 function publicSeriesUrl(slug: string): string {
@@ -116,14 +132,48 @@ export function SeriesDetail() {
   const deleteSeries = useDeleteSeries();
 
   const seriesIdNum = series?.id;
+
+  // Paginación/filtros/orden de episodios (#120): todo se resuelve en backend.
+  const [epPage, setEpPage] = useState(1);
+  const [epPageSize, setEpPageSize] = useState(10);
+  const [epSeason, setEpSeason] = useState<number | undefined>(undefined);
+  const [epStatus, setEpStatus] = useState<string | undefined>(undefined);
+  const [epQ, setEpQ] = useState('');
+  const [epSort, setEpSort] = useState<EpisodeSortField>('season');
+  const [epOrder, setEpOrder] = useState<'asc' | 'desc'>('desc');
+
+  const epOffset = (epPage - 1) * epPageSize;
   const { data: episodesData, isLoading: episodesLoading, error: episodesError } = useEpisodes(seriesIdNum, {
-    limit: 200,
-    offset: 0,
+    limit: epPageSize,
+    offset: epOffset,
+    season: epSeason,
+    status: epStatus,
+    q: epQ || undefined,
+    sort: epSort,
+    order: epOrder,
   });
 // react-query (useEpisodes) devuelve `data` reference-stable entre renders, así
 // que el memo evita recrear el array `[]` en cada render y estabiliza las
 // dependencias de abajo (#97).
   const episodes = useMemo(() => episodesData?.items ?? [], [episodesData]);
+  const epTotal = episodesData?.total ?? 0;
+
+  // Si la página actual queda vacía tras borrar/filtrar, retroceder.
+  useEffect(() => {
+    if (!episodesLoading && episodes.length === 0 && epPage > 1 && epTotal > 0) {
+      setEpPage((p) => Math.max(1, p - 1));
+    }
+  }, [episodesLoading, episodes.length, epPage, epTotal]);
+
+  // Temporadas disponibles para el filtro (a partir de la página actual).
+  const seasonOptions = useMemo(() => {
+    const seasons = Array.from(new Set(episodes.map((e) => e.season))).sort((a, b) => b - a);
+    return seasons.map((season) => ({ value: season, label: `Temporada ${season}` }));
+  }, [episodes]);
+
+  // Reorder drag-drop solo tiene sentido sin filtros/orden y en la página 1:
+  // dnd-kit no puede mover episodios entre páginas (#120).
+  const reorderEnabled = epPage === 1 && !epSeason && !epStatus && !epQ;
 
   const createEpisode = useCreateEpisode(seriesIdNum ?? 0);
   const publishEpisode = usePublishEpisode();
@@ -557,58 +607,89 @@ export function SeriesDetail() {
           ) : null}
 
           {episodesBySeasonNote}
+          <Space wrap style={{ width: '100%' }}>
+            <Input.Search
+              placeholder="Buscar por título"
+              aria-label="Buscar episodio por título"
+              allowClear
+              style={{ width: isMobile ? '100%' : 220 }}
+              onSearch={(value: string) => {
+                setEpQ(value.trim());
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Filtrar episodios por temporada"
+              placeholder="Temporada"
+              allowClear
+              style={{ width: isMobile ? '100%' : 140 }}
+              options={seasonOptions}
+              onChange={(value?: number) => {
+                setEpSeason(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Filtrar episodios por estado"
+              placeholder="Estado"
+              allowClear
+              style={{ width: isMobile ? '100%' : 140 }}
+              options={EPISODE_STATUS_OPTIONS}
+              onChange={(value?: string) => {
+                setEpStatus(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Ordenar episodios por"
+              style={{ width: isMobile ? '100%' : 170 }}
+              value={epSort}
+              options={EPISODE_SORT_OPTIONS}
+              onChange={(value: EpisodeSortField) => {
+                setEpSort(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Dirección del orden de episodios"
+              style={{ width: isMobile ? '100%' : 110 }}
+              value={epOrder}
+              options={[
+                { value: 'desc', label: 'Desc' },
+                { value: 'asc', label: 'Asc' },
+              ]}
+              onChange={(value: string) => {
+                setEpOrder(value as 'asc' | 'desc');
+                setEpPage(1);
+              }}
+            />
+          </Space>
+
           <SeasonEpisodeTable
             episodes={episodes}
-            onReorder={handleReorder}
+            onReorder={reorderEnabled ? handleReorder : undefined}
+            onEdit={(episodeId) => navigate(`/admin/episodes/${episodeId}`)}
+            onPublish={(episodeId) => void handlePublishEpisode(episodeId)}
+            publishingId={
+              publishEpisode.isPending && typeof publishEpisode.variables === 'number'
+                ? publishEpisode.variables
+                : undefined
+            }
             loading={episodesLoading}
-            reorderDisabled={reorderEpisodes.isPending}
+            reorderDisabled={reorderEpisodes.isPending || !reorderEnabled}
           />
 
-          {episodes.length > 0 ? (
-            <Collapse
-              items={[
-                {
-                  key: 'publish',
-                  label: 'Publicar episodios (acción inline)',
-                  children: (
-                    <Space direction="vertical" style={{ display: 'flex', width: '100%' }}>
-                      {episodes.map((ep: Episode) => (
-                        <div
-                          key={ep.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '6px 0',
-                            borderBottom: '1px solid #f0f0f0',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <Space size="small" wrap>
-                            <Text>{ep.number}. {ep.title}</Text>
-                            <Tag color={ep.status === 'published' ? 'green' : ep.status === 'draft' ? 'default' : 'orange'}>
-                              {ep.status}
-                            </Tag>
-                            <Text type="secondary">T{ep.season}</Text>
-                          </Space>
-                          <Button
-                            size="small"
-                            type="primary"
-                            disabled={ep.status === 'published'}
-                            loading={publishEpisode.isPending && publishEpisode.variables === ep.id}
-                            onClick={() => void handlePublishEpisode(ep.id)}
-                          >
-                            {ep.status === 'published' ? 'Publicado' : 'Publicar'}
-                          </Button>
-                        </div>
-                      ))}
-                    </Space>
-                  ),
-                },
-              ]}
-            />
-          ) : null}
+          <Pagination
+            current={epPage}
+            pageSize={epPageSize}
+            total={epTotal}
+            showSizeChanger={!isMobile}
+            size={isMobile ? 'small' : undefined}
+            onChange={(p: number, ps: number) => {
+              setEpPage(p);
+              setEpPageSize(ps);
+            }}
+          />
         </Space>
       ),
     },

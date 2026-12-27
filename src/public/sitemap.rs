@@ -189,11 +189,14 @@ async fn sitemap_series(state: &Arc<AppState>, slug: &str) -> Response {
     let episodes = match episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
-        Some(EpisodeStatus::Published),
+        episode_repo::EpisodeListFilter {
+            status: Some(EpisodeStatus::Published),
+            ..Default::default()
+        },
     )
     .await
     {
-        Ok(v) => v,
+        Ok((v, _total)) => v,
         Err(e) => {
             tracing::error!(error = %e, "sitemap series episodes error");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -397,11 +400,14 @@ pub async fn series_podcast_feed(state: &Arc<AppState>, slug: &str) -> Option<Re
     let episodes = match episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
-        Some(EpisodeStatus::Published),
+        episode_repo::EpisodeListFilter {
+            status: Some(EpisodeStatus::Published),
+            ..Default::default()
+        },
     )
     .await
     {
-        Ok(v) => v,
+        Ok((v, _total)) => v,
         Err(e) => {
             tracing::error!(error = %e, "podcast feed episodes error");
             return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());

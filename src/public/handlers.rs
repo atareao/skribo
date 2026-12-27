@@ -706,11 +706,14 @@ async fn render_series_landing(
     let episodes = match crate::content::episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
-        Some(crate::models::episode::EpisodeStatus::Published),
+        crate::content::episode_repo::EpisodeListFilter {
+            status: Some(crate::models::episode::EpisodeStatus::Published),
+            ..Default::default()
+        },
     )
     .await
     {
-        Ok(v) => v,
+        Ok((v, _total)) => v,
         Err(e) => return error_response(state, path, &e).await,
     };
 
