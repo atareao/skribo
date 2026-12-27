@@ -24,8 +24,9 @@ La UI SHALL utilizar React Router v6 para definir rutas (`/series`, `/series/:id
   la query; `total` de la respuesta alimenta el `Pagination`).
 - En cada fila: botón **Editar** que navega a `/admin/series/:id` (edición
   completa); botón **Mostrar** que abre la URL pública `/<slug>/` en pestaña
-  nueva (solo si `status === 'published'`); botón **Borrar** con confirmación
-  (`Popconfirm`) que llama a `DELETE /api/admin/series/:id` y refresca la lista.
+  nueva (solo si `status === 'published'`); botón **Archivar** con
+  confirmación (`Popconfirm`) que llama a `DELETE /api/admin/series/:id`
+  (borrado suave: `status='archived'`) y refresca la lista.
 - NO tener link de navegación en el título de la fila.
 
 `SeriesDetail` SHALL:
@@ -33,8 +34,8 @@ La UI SHALL utilizar React Router v6 para definir rutas (`/series`, `/series/:id
 - Proveer edición completa (General, Intro, Episodios, SEO, Comentarios) vía
   `PUT /api/admin/series/:id`.
 - Incluir acción **Mostrar** (enlace a `/<slug>/` en pestaña nueva).
-- Incluir acción **Borrar** con confirmación (`Popconfirm` +
-  `useDeleteSeries`) que tras borrar navega a `/admin/series`.
+- Incluir acción **Archivar** con confirmación (`Popconfirm` +
+  `useArchiveSeries`) que tras archivar navega a `/admin/series`.
 
 Los tipos válidos de serie en todo el panel SHALL ser exactamente `post`,
 `podcast` y `show` (sin `lesson` ni `newsletter`). Los estados SHALL ser
@@ -67,14 +68,14 @@ Los tipos válidos de serie en todo el panel SHALL ser exactamente `post`,
 - **Then** el título de la fila NO es un enlace
 - **And** el botón "Editar" navega a `/admin/series/:id`
 - **And** el botón "Mostrar" abre `/<mi-serie>/` en una pestaña nueva
-- **And** el botón "Borrar" muestra confirmación antes de eliminar
+- **And** el botón "Archivar" muestra confirmación antes de archivar
 
 #### Scenario: Acciones en SeriesDetail
 
 - **Given** `/admin/series/:id` de una serie publicada de slug `mi-serie`
 - **Then** existe la acción "Mostrar" que enlaza a `/<mi-serie>/`
-- **And** existe la acción "Borrar" con Popconfirm
-- **When** el usuario confirma el borrado
+- **And** existe la acción "Archivar" con Popconfirm
+- **When** el usuario confirma el archivado
 - **Then** se llama a `DELETE /api/admin/series/:id`
 - **And** se navega a `/admin/series`
 

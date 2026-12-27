@@ -16,7 +16,10 @@ El sistema SHALL proveer CRUD completo de Series vía `/api/admin/series`:
 - `POST /api/admin/series` — creación.
 - `GET /api/admin/series/:id` — detalle.
 - `PUT /api/admin/series/:id` — actualización.
-- `DELETE /api/admin/series/:id` — eliminación (hard DELETE, como hoy).
+- `DELETE /api/admin/series/:id` — **borrado suave**: SHALL marcar la serie
+  `status='archived'` sin eliminar la fila ni sus episodios, y responder
+  `{"ok":true,"status":"archived"}`. La operación SHALL ser idempotente
+  (archivar una serie ya archivada → 200) y 404 si la serie no existe.
 
 Filtros:
 
@@ -61,6 +64,26 @@ Filtros:
 - **When** `GET /api/admin/series?limit=10&offset=20`
 - **Then** `items.length === 5`
 - **And** `total === 25`
+
+#### Scenario: DELETE archiva la serie conservando episodios
+
+- **GIVEN** una serie publicada con 3 episodios
+- **WHEN** se llama a `DELETE /api/admin/series/:id`
+- **THEN** 200 con `{"ok":true,"status":"archived"}`
+- **AND** `GET /api/admin/series/:id` devuelve la serie con `status:"archived"`
+- **AND** los 3 episodios siguen listados en `GET /api/admin/series/:id/episodes`
+
+#### Scenario: Archivar es idempotente
+
+- **GIVEN** una serie ya con `status='archived'`
+- **WHEN** se llama a `DELETE /api/admin/series/:id`
+- **THEN** 200 (sin error)
+
+#### Scenario: DELETE sobre serie inexistente devuelve 404
+
+- **GIVEN** no existe serie con id 999999
+- **WHEN** se llama a `DELETE /api/admin/series/999999`
+- **THEN** 404
 
 ### Requirement: Gestión de Episodios
 La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
