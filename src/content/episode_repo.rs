@@ -341,32 +341,115 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
     }
 }
 
-// Lista episodios de una serie, con filtro de status opcional.
+// Filtros/orden/paginación para `list_by_series` (#120).
+#[derive(Debug, Clone, Default)]
+pub struct EpisodeListFilter {
+    /// Filtra por estado exacto.
+    pub status: Option<EpisodeStatus>,
+    /// Filtra por temporada exacta.
+    pub season: Option<i16>,
+    /// Filtra por número exacto.
+    pub number: Option<i32>,
+    /// Búsqueda parcial case-insensitive sobre el título.
+    pub q: Option<String>,
+    /// Campo de orden: `season` | `number` | `status` | `title`.
+    /// Valor desconocido → default (season DESC, number DESC).
+    pub sort: Option<String>,
+    /// Dirección del orden: `asc` | `desc`. Desconocida → `desc`.
+    pub order: Option<String>,
+    /// Tamaño de página (None/<=0 → sin paginación).
+    pub limit: Option<i64>,
+    /// Desplazamiento (None/<0 → 0).
+    pub offset: Option<i64>,
+}
+
+/// Devuelve `(items, total)`: `total` es el conteo real con los mismos
+/// filtros (COUNT), no `items.len()`.
 pub async fn list_by_series(
     pool: &SqlitePool,
     series_id: i64,
-    status_filter: Option<EpisodeStatus>,
-) -> AppResult<Vec<Episode>> {
-    let mut where_clauses: Vec<&str> = Vec::new();
-    if status_filter.is_some() {
-        where_clauses.push("status = ?");
+    filter: EpisodeListFilter,
+) -> AppResult<(Vec<Episode>, i64)> {
+    let mut where_clauses: Vec<String> = vec!["series_id = ?".to_string()];
+    let mut binds: Vec<String> = Vec::new();
+
+    if let Some(s) = filter.status.as_ref() {
+        where_clauses.push("status = ?".to_string());
+        binds.push(s.to_string());
     }
-    let where_sql = if where_clauses.is_empty() {
-        String::new()
-    } else {
-        format!(" AND {}", where_clauses.join(" AND "))
+    if let Some(season) = filter.season {
+        where_clauses.push("season = ?".to_string());
+        binds.push(season.to_string());
+    }
+    if let Some(number) = filter.number {
+        where_clauses.push("number = ?".to_string());
+        binds.push(number.to_string());
+    }
+    if let Some(q) = filter
+        .q
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        where_clauses.push("title LIKE '%' || ? || '%'".to_string());
+        binds.push(q.to_string());
+    }
+
+    let where_sql = format!(" WHERE {}", where_clauses.join(" AND "));
+
+    // Total real con los mismos filtros.
+    let count_sql = format!("SELECT COUNT(*) as cnt FROM episodes{where_sql}");
+    let mut cq = sqlx::query(&count_sql).bind(series_id);
+    for b in &binds {
+        cq = cq.bind(b);
+    }
+    let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
+    let total: i64 = count_row.try_get("cnt").unwrap_or(0);
+
+    // Orden: whitelist de campos (#120). Con `sort` explícito se ordena por
+    // ese campo y dirección (default DESC). Sin `sort` explícito se conserva
+    // el orden original: sort_order ASC (reordenación manual drag-drop) con
+    // desempate season/number ASC (identidad editorial que usa la paginación
+    // pública de la landing).
+    let order_dir = match filter.order.as_deref() {
+        Some("asc") => "ASC",
+        _ => "DESC",
     };
-    let sql = format!(
-        "SELECT {} FROM episodes WHERE series_id = ?{where_sql} ORDER BY sort_order ASC, season ASC, number ASC",
+    let order_by = match filter.sort.as_deref() {
+        Some("season") => format!("season {order_dir}, number DESC"),
+        Some("number") => format!("number {order_dir}, season DESC"),
+        Some("status") => format!("status {order_dir}, number DESC"),
+        Some("title") => format!("title {order_dir}, number DESC"),
+        _ => "sort_order ASC, season ASC, number ASC".to_string(),
+    };
+
+    // Página solicitada.
+    let limit = filter.limit.filter(|l| *l > 0);
+    let offset = filter.offset.filter(|o| *o > 0);
+    let mut page_sql = format!(
+        "SELECT {} FROM episodes{where_sql} ORDER BY {order_by}",
         EPISODE_COLUMNS
     );
-    let status_bind_val: String = status_filter.map(|s| s.to_string()).unwrap_or_default();
-    let mut q = sqlx::query(&sql).bind(series_id);
-    if status_filter.is_some() {
-        q = q.bind(&status_bind_val);
+    if limit.is_some() {
+        page_sql.push_str(" LIMIT ?");
     }
+    if offset.is_some() {
+        page_sql.push_str(" OFFSET ?");
+    }
+    let mut q = sqlx::query(&page_sql).bind(series_id);
+    for b in &binds {
+        q = q.bind(b);
+    }
+    if let Some(l) = limit {
+        q = q.bind(l);
+    }
+    if let Some(o) = offset {
+        q = q.bind(o);
+    }
+
     let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
-    rows.into_iter()
+    let items = rows
+        .into_iter()
         .map(|r| {
             let status_str: String = r.try_get("status").unwrap_or_default();
             let episode_status: EpisodeStatus = status_str.parse().unwrap_or(EpisodeStatus::Draft);
@@ -405,7 +488,8 @@ pub async fn list_by_series(
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
             })
         })
-        .collect::<AppResult<Vec<Episode>>>()
+        .collect::<AppResult<Vec<Episode>>>()?;
+    Ok((items, total))
 }
 
 // Actualiza un episodio.

@@ -570,6 +570,146 @@ async fn admin_api_episodes_list_by_series() {
     assert!(body["items"].is_array() || body.is_array());
 }
 
+/// #120: paginación real, filtros y orden en el listado de episodios.
+#[tokio::test]
+async fn admin_api_episodes_list_pagination_filters_sort() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"pg-eps","title":"PG_eps","type":"post"}))
+        .await;
+    assert_eq!(s.status_code(), 201);
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // 12 episodios en la serie: temporadas 1 y 2 con números 1-7 y 8-12
+    // (UNIQUE(series_id, number): los números son únicos por serie).
+    let titles = [
+        "Docker desde cero",
+        "Podcast semanal",
+        "Kubernetes advanced",
+        "Rust para principiantes",
+        "Historia de Linux",
+        "Docker compose",
+        "Terminal tricks",
+        "Zsh configuration",
+        "Git workflows",
+        "Podcast especial",
+        "Neovim setup",
+        "Servicio casero",
+    ];
+    let mut idx = 0usize;
+    for (season, from, to) in [(1i32, 1i32, 7i32), (2, 8, 12)] {
+        for number in from..=to {
+            let res = server
+                .post(&format!("/api/admin/series/{series_id}/episodes"))
+                .json(&json!({
+                    "title": titles[idx],
+                    "season": season,
+                    "number": number,
+                }))
+                .await;
+            assert_eq!(res.status_code(), 201, "create ep {idx}: {}", res.text());
+            idx += 1;
+        }
+    }
+
+    // Página 1: limit=10 → 10 items, total 12.
+    let res = server
+        .get(&format!(
+            "/api/admin/series/{series_id}/episodes?limit=10&offset=0"
+        ))
+        .await;
+    assert_eq!(res.status_code(), 200, "list p1: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"].as_array().unwrap().len(), 10);
+    assert_eq!(body["total"], 12, "total real = 12");
+
+    // Página 2: offset=10 → 2 items, total 12.
+    let res = server
+        .get(&format!(
+            "/api/admin/series/{series_id}/episodes?limit=10&offset=10"
+        ))
+        .await;
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(body["total"], 12);
+
+    // Orden por defecto: number ASC (identidad editorial) → primero (1, 1).
+    let res = server
+        .get(&format!("/api/admin/series/{series_id}/episodes?limit=100"))
+        .await;
+    let body: serde_json::Value = res.json();
+    let first = &body["items"][0];
+    assert_eq!(first["season"], 1);
+    assert_eq!(first["number"], 1);
+    let last = &body["items"][11];
+    assert_eq!(last["season"], 2);
+    assert_eq!(last["number"], 12);
+
+    // Orden explícito season DESC → primero (2, 12).
+    let res = server
+        .get(&format!(
+            "/api/admin/series/{series_id}/episodes?sort=season&order=desc"
+        ))
+        .await;
+    let body: serde_json::Value = res.json();
+    let first = &body["items"][0];
+    assert_eq!(first["season"], 2);
+    assert_eq!(first["number"], 12);
+
+    // Filtro por temporada.
+    let res = server
+        .get(&format!("/api/admin/series/{series_id}/episodes?season=2"))
+        .await;
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 5);
+    assert!(body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["season"] == 2));
+
+    // Filtro por título case-insensitive.
+    let res = server
+        .get(&format!("/api/admin/series/{series_id}/episodes?q=DOCKER"))
+        .await;
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 2, "dos títulos contienen 'docker'");
+    assert!(body["items"].as_array().unwrap().iter().all(|e| e["title"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase()
+        .contains("docker")));
+
+    // Orden explícito por título ascendente.
+    let res = server
+        .get(&format!(
+            "/api/admin/series/{series_id}/episodes?sort=title&order=asc"
+        ))
+        .await;
+    let body: serde_json::Value = res.json();
+    let titles_asc: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["title"].as_str().unwrap_or(""))
+        .collect();
+    let mut sorted = titles_asc.clone();
+    sorted.sort_unstable();
+    assert_eq!(titles_asc, sorted, "orden asc por título");
+
+    // Sort inválido → default sin error (200).
+    let res = server
+        .get(&format!(
+            "/api/admin/series/{series_id}/episodes?sort=no_existe&order=lateral"
+        ))
+        .await;
+    assert_eq!(res.status_code(), 200, "sort inválido no debe dar error");
+}
+
 /// Episodio: publish establece published_at y status (spec scenario)
 #[tokio::test]
 async fn admin_api_episodes_publish() {
