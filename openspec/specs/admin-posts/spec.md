@@ -5,14 +5,6 @@ Implementar la funcionalidad CRUD completa para posts, incluyendo listado avanza
 
 ## Requirements
 
-### Requirement: Post Listing and Filtering
-La lista de posts SHALL soportar filtros por `post_type` (7 tipos) y `status` (draft/published/archived), búsqueda (`/api/admin/search`) y paginación.
-
-#### Scenario: Listado filtrado
-- **GIVEN** Existen posts de tipo 'podcast' y 'software'
-- **WHEN** El usuario aplica filtro `post_type=podcast`
-- **THEN** Solo se muestran los posts de tipo 'podcast' en la paginación.
-
 ### Requirement: Post Editor and Metadata
 El editor SHALL permitir la creación/edición de posts, incluyendo campos `title`, `slug`, `summary`, `content_md`, `status`, y metadatos 1:1 según el tipo (ej. `podcast_episodes`).
 

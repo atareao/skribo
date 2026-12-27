@@ -6,13 +6,61 @@ Define la API REST JSON para la gestión de series, episodios, páginas, comenta
 ## Requirements
 
 ### Requirement: Gestión de Series
-La API admin SHALL exponer CRUD completo para series (`/series`), incluyendo endpoints para listar, crear, obtener, actualizar y eliminar series, soportando paginación y filtros (tipo, estado). La creación requiere un `slug` único y un tipo (`SeriesType`) definido, y la eliminación es suave (`status=archived`) a menos que existan episodios.
+
+El sistema SHALL proveer CRUD completo de Series vía `/api/admin/series`:
+
+- `GET /api/admin/series` — listado con paginación real en SQL (`limit`,
+  `offset`) y filtros por `type` y `status`. La respuesta SHALL incluir
+  `items`, `total` (recuento real con los mismos filtros, no `items.len()`),
+  `limit` y `offset`.
+- `POST /api/admin/series` — creación.
+- `GET /api/admin/series/:id` — detalle.
+- `PUT /api/admin/series/:id` — actualización.
+- `DELETE /api/admin/series/:id` — eliminación (hard DELETE, como hoy).
+
+Filtros:
+
+- `type`: uno de `post`, `podcast`, `show` (los únicos del schema). Valor
+  desconocido → fallback silencioso a `post` (comportamiento actual tolerante).
+- `status`: uno de `draft`, `published`, `archived`. Valor desconocido →
+  fallback silencioso a `draft` (comportamiento actual tolerante).
+
 #### Scenario: Creación de serie valida slug único
+
 - **GIVEN** no hay series con el slug "blog"
 - **WHEN** se llama a POST `/api/admin/series` con `slug="blog"`
 - **THEN** 201 Created, serie devuelta
 - **WHEN** se llama a POST nuevamente con el mismo slug
 - **THEN** 409 Conflict
+
+#### Scenario: Paginación con total real
+
+- **Given** 25 series en la BD
+- **When** `GET /api/admin/series?limit=10&offset=0`
+- **Then** `items.length === 10`
+- **And** `total === 25`
+
+#### Scenario: Paginación con filtro por tipo
+
+- **Given** 10 series de tipo `podcast` y 15 de tipo `post`
+- **When** `GET /api/admin/series?type=podcast&limit=5&offset=0`
+- **Then** `items.length === 5`
+- **And** `total === 10`
+- **And** todos los items tienen `type === "podcast"`
+
+#### Scenario: Filtro por estado
+
+- **Given** series con status `draft`, `published` y `archived`
+- **When** `GET /api/admin/series?status=published`
+- **Then** solo se devuelven series con `status === "published"`
+- **And** `total` coincide con el número de series publicadas
+
+#### Scenario: Offset en segunda página
+
+- **Given** 25 series
+- **When** `GET /api/admin/series?limit=10&offset=20`
+- **Then** `items.length === 5`
+- **And** `total === 25`
 
 ### Requirement: Gestión de Episodios
 La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
