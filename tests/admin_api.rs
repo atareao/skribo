@@ -283,6 +283,130 @@ async fn admin_api_series_list_status_filter() {
     assert_eq!(items[0]["status"], "published");
 }
 
+/// series-list-view: filtro por título (`q`) en el listado de series.
+#[tokio::test]
+async fn admin_api_series_list_title_filter() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Partir de cero (la migración siembra series de demo).
+    sqlx::query("DELETE FROM episodes")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    for (slug, title) in [
+        ("tf-alpha", "Alpha"),
+        ("tf-alphabeta", "Alpha Beta"),
+        ("tf-gamma", "Gamma"),
+    ] {
+        let res = server
+            .post("/api/admin/series")
+            .json(&json!({"slug": slug, "title": title, "type": "post"}))
+            .await;
+        assert_eq!(res.status_code(), 201, "create {slug}: {}", res.text());
+    }
+
+    // Parcial + case-insensitive: q=ALPHA → Alpha y Alpha Beta.
+    let res = server.get("/api/admin/series?q=ALPHA").await;
+    assert_eq!(res.status_code(), 200, "list q: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 2, "q=ALPHA → 2 coincidencias");
+    let mut slugs: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["slug"].as_str().unwrap())
+        .collect();
+    slugs.sort();
+    assert_eq!(slugs, vec!["tf-alpha", "tf-alphabeta"]);
+
+    // q vacío → sin filtro de título (las 3).
+    let res = server.get("/api/admin/series?q=").await;
+    assert_eq!(res.status_code(), 200);
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 3, "q vacío → todas");
+
+    // q se combina (AND) con type: todas son post → podcast da 0.
+    let res = server.get("/api/admin/series?q=alpha&type=podcast").await;
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["total"], 0, "q + type=podcast → 0");
+}
+
+/// series-list-view: episodes_count y last_episode_at en el listado.
+#[tokio::test]
+async fn admin_api_series_list_episode_stats() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    sqlx::query("DELETE FROM episodes")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM series")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    // Serie con 2 episodios de fechas conocidas.
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"st-con","title":"Con episodios","type":"podcast"}))
+        .await;
+    assert_eq!(res.status_code(), 201, "create con: {}", res.text());
+    let series_id = res.json::<serde_json::Value>()["id"].as_i64().unwrap();
+
+    // ep1 publicada el 2026-01-01; ep2 borrador creada el 2026-06-15.
+    // last_episode_at debe ser MAX(COALESCE(published_at, created_at)) = 2026-06-15.
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, slug, title, status, published_at, created_at)
+         VALUES (?, 1, 'ep-uno', 'Ep Uno', 'published', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    )
+    .bind(series_id)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, slug, title, status, published_at, created_at)
+         VALUES (?, 2, 'ep-dos', 'Ep Dos', 'draft', NULL, '2026-06-15 00:00:00')",
+    )
+    .bind(series_id)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    // Serie sin episodios.
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"st-sin","title":"Sin episodios","type":"post"}))
+        .await;
+    assert_eq!(res.status_code(), 201);
+
+    let res = server.get("/api/admin/series?limit=100").await;
+    assert_eq!(res.status_code(), 200, "list: {}", res.text());
+    let body: serde_json::Value = res.json();
+    let items = body["items"].as_array().unwrap();
+
+    let con = items.iter().find(|s| s["slug"] == "st-con").unwrap();
+    assert_eq!(con["episodes_count"], 2, "episodes_count = 2");
+    assert_eq!(
+        con["last_episode_at"].as_str().unwrap().get(..10),
+        Some("2026-06-15"),
+        "last_episode_at = MAX(COALESCE(published_at, created_at))"
+    );
+
+    let sin = items.iter().find(|s| s["slug"] == "st-sin").unwrap();
+    assert_eq!(sin["episodes_count"], 0, "serie sin episodios → 0");
+    assert!(
+        sin["last_episode_at"].is_null(),
+        "serie sin episodios → last_episode_at null"
+    );
+}
+
 /// Serie: DELETE archiva (soft delete) conservando episodios (#125)
 #[tokio::test]
 async fn admin_api_series_delete_archives() {

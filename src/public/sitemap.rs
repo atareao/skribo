@@ -100,6 +100,7 @@ pub async fn sitemap_index(State(state): State<Arc<AppState>>) -> Response {
         Some(SeriesStatus::Published),
         None,
         None,
+        None,
     )
     .await
     {

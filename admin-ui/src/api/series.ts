@@ -8,12 +8,13 @@ export interface ReorderSeriesResponse {
   offset: number;
 }
 
-export async function listSeries(params: { limit?: number; offset?: number; type?: string; status?: string } = {}): Promise<ListSeriesResponse> {
+export async function listSeries(params: { limit?: number; offset?: number; type?: string; status?: string; q?: string } = {}): Promise<ListSeriesResponse> {
   const search = new URLSearchParams();
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
   if (params.type !== undefined) search.set('type', params.type);
   if (params.status !== undefined) search.set('status', params.status);
+  if (params.q !== undefined && params.q !== '') search.set('q', params.q);
   const qs = search.toString();
   const url = `/api/admin/series${qs ? `?${qs}` : ''}`;
 

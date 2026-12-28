@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listSeries, getSeries, createSeries, updateSeries, deleteSeries, reorderSeries } from '../api/series';
 import type { NewSeriesPayload, ListSeriesResponse, Series } from '../types/content';
 
-export function useSeries(params: { limit?: number; offset?: number; type?: string; status?: string } = {}) {
+export function useSeries(params: { limit?: number; offset?: number; type?: string; status?: string; q?: string } = {}) {
   return useQuery<ListSeriesResponse>({
     queryKey: ['series', params],
     queryFn: () => listSeries(params),

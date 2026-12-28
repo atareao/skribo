@@ -310,3 +310,45 @@ describe('SeriesList: acciones de fila (#117)', () => {
     });
   });
 });
+
+describe('SeriesList: vista de series (series-list-view)', () => {
+  it('no muestra la descripción de gestión', async () => {
+    setupUser();
+    setupFetch();
+    renderList();
+
+    await screen.findByText('Serie existente');
+    expect(screen.queryByText(/Gestiona las series de contenido/)).not.toBeInTheDocument();
+  });
+
+  it('la caja de búsqueda por título envía q= al backend', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch();
+    renderList();
+
+    const search = await screen.findByPlaceholderText('Filtrar por título');
+    await user.type(search, 'docker');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'GET' &&
+            /\/api\/admin\/series\?/.test(c.url) &&
+            c.url.includes('q=docker'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('muestra el número de episodios y la fecha del último episodio', async () => {
+    setupUser();
+    setupFetch(makeSeries({ episodes_count: 3, last_episode_at: '2026-06-15 00:00:00' }));
+    renderList();
+
+    await screen.findByText('Serie existente');
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('15/06/2026')).toBeInTheDocument();
+  });
+});
