@@ -4,36 +4,30 @@ import {
   Alert,
   Button,
   Drawer,
-  Empty,
   Form,
   Input,
   InputNumber,
   Modal,
   Pagination,
-  Popconfirm,
   Select,
   Space,
+  Table,
   Tabs,
+  Tag,
   Typography,
   message,
 } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader.tsx';
 import MarkdownEditor from '../components/MarkdownEditor.tsx';
-import SeasonEpisodeTable from '../components/SeasonEpisodeTable';
 import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
-import CommentThread from '../components/CommentThread';
-import type { CommentAction } from '../components/CommentThread';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeriesDetail, useUpdateSeries, useArchiveSeries } from '../hooks/useSeries';
-import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
-import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
-import type { NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
-import {
-  SERIES_STATUS_LABELS,
-  SERIES_TYPE_LABELS,
-} from '../utils/series-labels.ts';
+import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
+import { useEpisodes, useCreateEpisode, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
+import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import { SERIES_STATUS_LABELS } from '../utils/series-labels.ts';
 import { listTemplates } from '../api/templates.ts';
 import type { TemplateSummary } from '../types/templates.ts';
 
@@ -57,13 +51,38 @@ const EPISODE_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: 'archived', label: 'Archivado' },
 ];
 
-/** URL pública de una serie; en dev Vite apunta al backend (mismo patrón que SeriesList). */
-function publicSeriesUrl(slug: string): string {
-  const path = `/${slug}/`;
+const EPISODE_STATUS_COLORS: Record<string, string> = {
+  draft: 'default',
+  published: 'green',
+  scheduled: 'blue',
+  archived: 'orange',
+};
+
+function episodeStatusLabel(status: string): string {
+  return EPISODE_STATUS_OPTIONS.find((o) => o.value === status)?.label ?? status;
+}
+
+/**
+ * URL pública de un episodio: `/<series-slug>/<episode-slug|number>/`
+ * (convención del backend `episode_public_n`: si el episodio no tiene slug, se
+ * usa su número). En dev Vite apunta al backend (mismo patrón que SeriesList).
+ */
+function publicEpisodeUrl(seriesSlug: string, episode: Episode): string {
+  const segment = episode.slug && episode.slug.trim() !== '' ? episode.slug : String(episode.number);
+  const path = `/${seriesSlug}/${segment}/`;
   return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
 }
 
+/** Formatea una fecha (SQLite "YYYY-MM-DD HH:MM:SS" o RFC3339) a es-ES. */
+function formatEpisodeDate(value?: string | null): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString('es-ES', { year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+
 interface SeriesGeneralForm {
+  slug: string;
   title: string;
   description?: string;
   status: SeriesStatus;
@@ -123,13 +142,12 @@ function toSeriesPayload(
 }
 
 export function SeriesDetail() {
-  const { id } = useParams<{ id: string }>();
+  const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
 
-  const { data: series, isLoading, error } = useSeriesDetail(id);
+  const { data: series, isLoading, error } = useSeriesDetail(slug);
   const updateSeries = useUpdateSeries();
-  const archiveSeries = useArchiveSeries();
 
   const seriesIdNum = series?.id;
 
@@ -171,17 +189,16 @@ export function SeriesDetail() {
     return seasons.map((season) => ({ value: season, label: `Temporada ${season}` }));
   }, [episodes]);
 
-  // Reorder drag-drop solo tiene sentido sin filtros/orden y en la página 1:
-  // dnd-kit no puede mover episodios entre páginas (#120).
-  const reorderEnabled = epPage === 1 && !epSeason && !epStatus && !epQ;
-
   const createEpisode = useCreateEpisode(seriesIdNum ?? 0);
   const publishEpisode = usePublishEpisode();
-  const reorderEpisodes = useReorderEpisodes();
+  const updateEpisode = useUpdateEpisode();
 
   const [generalForm] = Form.useForm<SeriesGeneralForm>();
   const [introMd, setIntroMd] = useState('');
   const [introDirty, setIntroDirty] = useState(false);
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
+  const [seoDirty, setSeoDirty] = useState(false);
 
   // Plantillas disponibles para los selects de plantilla.
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
@@ -217,12 +234,10 @@ export function SeriesDetail() {
   const [episodeMeta, setEpisodeMeta] = useState<EpisodeMetaValue | null>(null);
   const [episodeContentMd, setEpisodeContentMd] = useState('');
 
-  // Comentarios: seleccionar episodio (el endpoint filtra por episode_id)
-  const [selectedCommentEpisodeId, setSelectedCommentEpisodeId] = useState<number | undefined>(undefined);
-
   useEffect(() => {
     if (series) {
       generalForm.setFieldsValue({
+        slug: series.slug,
         title: series.title,
         description: series.description ?? '',
         status: series.status,
@@ -232,27 +247,11 @@ export function SeriesDetail() {
       });
       setIntroMd(series.intro_content_md ?? '');
       setIntroDirty(false);
+      setSeoTitle(series.seo_title ?? '');
+      setSeoDescription(series.seo_description ?? '');
+      setSeoDirty(false);
     }
   }, [series, generalForm]);
-
-  useEffect(() => {
-    if (!selectedCommentEpisodeId && episodes.length > 0) {
-      setSelectedCommentEpisodeId(episodes[0].id);
-    }
-  }, [episodes, selectedCommentEpisodeId]);
-
-  const { data: commentsData, isLoading: commentsLoading, error: commentsError } = useComments(
-    selectedCommentEpisodeId
-      ? { episode_id: selectedCommentEpisodeId, page: 1, per_page: 100 }
-      : { page: 1, per_page: 100 },
-  );
-  const comments = commentsData?.items ?? [];
-
-  const approveComment = useApproveComment();
-  const spamComment = useSpamComment();
-  const replyComment = useReplyComment();
-  const deleteComment = useDeleteComment();
-  const [commentActionId, setCommentActionId] = useState<number | null>(null);
 
   const nextSeason = useMemo(() => {
     if (episodes.length === 0) return series?.default_season ?? 1;
@@ -288,7 +287,9 @@ export function SeriesDetail() {
     if (!series) return;
     try {
       const values = await generalForm.validateFields();
+      const newSlug = values.slug.trim();
       const payload = toSeriesPayload(series, {
+        slug: newSlug,
         title: values.title.trim(),
         description: values.description?.trim() || null,
         status: values.status,
@@ -303,22 +304,30 @@ export function SeriesDetail() {
       } else {
         message.success('Datos generales guardados');
       }
+      // Si el slug cambió, navegar a la nueva URL (sustituye la actual).
+      if (newSlug && newSlug !== series.slug) {
+        navigate(`/admin/series/${newSlug}`, { replace: true });
+      }
     } catch (err) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
       message.error(err instanceof Error ? err.message : 'Error al guardar la serie');
     }
-  }, [series, generalForm, updateSeries]);
+  }, [series, generalForm, updateSeries, navigate]);
 
-  const handleArchive = useCallback(async () => {
+  const handleSaveSeo = useCallback(async () => {
     if (!series) return;
     try {
-      await archiveSeries.mutateAsync(String(series.id));
-      message.success('Serie archivada');
-      navigate('/admin/series');
+      const payload = toSeriesPayload(series, {
+        seo_title: seoTitle.trim() || null,
+        seo_description: seoDescription.trim() || null,
+      });
+      await updateSeries.mutateAsync({ id: String(series.id), payload });
+      setSeoDirty(false);
+      message.success('SEO guardado');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'Error al archivar la serie');
+      message.error(err instanceof Error ? err.message : 'Error al guardar el SEO');
     }
-  }, [series, archiveSeries, navigate]);
+  }, [series, seoTitle, seoDescription, updateSeries]);
 
   const handleSaveIntro = useCallback(async () => {
     if (!series) return;
@@ -366,44 +375,37 @@ export function SeriesDetail() {
     [publishEpisode],
   );
 
-  const handleReorder = useCallback(
-    (orderedIds: number[]) => {
-      reorderEpisodes.mutate(
-        { episode_orders: orderedIds.map((episodeId, index) => ({ id: episodeId, sort_order: index + 1 })) },
-        {
-          onError: (err) => {
-            message.error(err instanceof Error ? err.message : 'Error al reordenar episodios');
-          },
-        },
-      );
-    },
-    [reorderEpisodes],
-  );
-
-  const handleCommentAction = useCallback(
-    async (action: CommentAction, commentId: number, payload?: { content_md: string }) => {
-      setCommentActionId(commentId);
+  // Des-publicar: devuelve el episodio a borrador. El update del backend NO
+  // preserva content_md/excerpt/seo_*/meta cuando no se envían, así que se
+  // reenvía el episodio completo (el listado ya trae todos los campos) cambiando
+  // solo el estado. La transición published→draft la permite la máquina de estados.
+  const handleUnpublish = useCallback(
+    async (episode: Episode) => {
       try {
-        if (action === 'approve') {
-          await approveComment.mutateAsync(commentId);
-          message.success('Comentario aprobado');
-        } else if (action === 'spam') {
-          await spamComment.mutateAsync(commentId);
-          message.success('Comentario marcado como spam');
-        } else if (action === 'delete') {
-          await deleteComment.mutateAsync(commentId);
-          message.success('Comentario borrado');
-        } else if (action === 'reply') {
-          await replyComment.mutateAsync({ id: commentId, payload: { content_md: payload?.content_md ?? '' } });
-          message.success('Respuesta enviada');
-        }
+        await updateEpisode.mutateAsync({
+          id: episode.id,
+          payload: {
+            title: episode.title,
+            content_md: episode.content_md,
+            slug: episode.slug,
+            season: episode.season,
+            number: episode.number,
+            excerpt: episode.excerpt ?? null,
+            seo_title: episode.seo_title ?? null,
+            seo_description: episode.seo_description ?? null,
+            seo_json_ld: episode.seo_json_ld ?? null,
+            meta: episode.meta ?? null,
+            published_at: episode.published_at ?? null,
+            scheduled_at: episode.scheduled_at ?? null,
+            status: 'draft',
+          },
+        });
+        message.success('Episodio devuelto a borrador');
       } catch (err) {
-        message.error(err instanceof Error ? err.message : 'Error al ejecutar la acción');
-      } finally {
-        setCommentActionId(null);
+        message.error(err instanceof Error ? err.message : 'Error al des-publicar el episodio');
       }
     },
-    [approveComment, spamComment, deleteComment, replyComment],
+    [updateEpisode],
   );
 
   if (isLoading) {
@@ -460,11 +462,85 @@ export function SeriesDetail() {
     </Form>
   );
 
-  const episodesBySeasonNote = (
-    <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-      Arrastra las filas para reordenar episodios dentro de una temporada. El orden se guarda automáticamente.
-    </Text>
-  );
+  const episodeColumns: ColumnsType<Episode> = [
+    {
+      title: 'Temporada',
+      key: 'season',
+      width: 110,
+      render: (_: unknown, ep: Episode) => ep.season,
+    },
+    {
+      title: 'Número',
+      key: 'number',
+      width: 90,
+      render: (_: unknown, ep: Episode) => ep.number,
+    },
+    {
+      title: 'Título',
+      key: 'title',
+      render: (_: unknown, ep: Episode) => ep.title,
+    },
+    {
+      title: 'Estado',
+      key: 'status',
+      width: 130,
+      render: (_: unknown, ep: Episode) => (
+        <Tag color={EPISODE_STATUS_COLORS[ep.status] ?? 'default'}>{episodeStatusLabel(ep.status)}</Tag>
+      ),
+    },
+    {
+      title: 'Fecha',
+      key: 'date',
+      width: 130,
+      render: (_: unknown, ep: Episode) => formatEpisodeDate(ep.published_at ?? ep.created_at),
+    },
+    {
+      title: 'Acciones',
+      key: 'actions',
+      width: 250,
+      render: (_: unknown, ep: Episode) => (
+        <Space size="small">
+          <Button
+            size="small"
+            aria-label={`Editar ${ep.title}`}
+            onClick={() => navigate(`/admin/episodes/${ep.id}`)}
+          >
+            Editar
+          </Button>
+          {ep.status === 'published' ? (
+            <Button
+              size="small"
+              href={publicEpisodeUrl(series.slug, ep)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Mostrar ${ep.title}`}
+            >
+              Mostrar
+            </Button>
+          ) : null}
+          {ep.status === 'published' ? (
+            <Button
+              size="small"
+              aria-label={`Des-Publicar ${ep.title}`}
+              loading={updateEpisode.isPending && updateEpisode.variables?.id === ep.id}
+              onClick={() => void handleUnpublish(ep)}
+            >
+              Des-Publicar
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              aria-label={`Publicar ${ep.title}`}
+              loading={publishEpisode.isPending && publishEpisode.variables === ep.id}
+              onClick={() => void handlePublishEpisode(ep.id)}
+            >
+              Publicar
+            </Button>
+          )}
+        </Space>
+      ),
+    },
+  ];
 
   const tabItems = [
     {
@@ -472,6 +548,14 @@ export function SeriesDetail() {
       label: 'General',
       children: (
         <Form<SeriesGeneralForm> form={generalForm} layout="vertical" style={{ maxWidth: 720 }}>
+          <Form.Item
+            label="Slug"
+            name="slug"
+            rules={[{ required: true, message: 'El slug es obligatorio' }]}
+            extra="Identificador en la URL: /admin/series/<slug> y /<slug>/ en el sitio público. Al cambiarlo se actualiza la dirección."
+          >
+            <Input aria-label="Slug de la serie" />
+          </Form.Item>
           <Form.Item label="Título" name="title" rules={[{ required: true, message: 'El título es obligatorio' }]}>
             <Input />
           </Form.Item>
@@ -606,7 +690,6 @@ export function SeriesDetail() {
             />
           ) : null}
 
-          {episodesBySeasonNote}
           <Space wrap style={{ width: '100%' }}>
             <Input.Search
               placeholder="Buscar por título"
@@ -665,18 +748,14 @@ export function SeriesDetail() {
             />
           </Space>
 
-          <SeasonEpisodeTable
-            episodes={episodes}
-            onReorder={reorderEnabled ? handleReorder : undefined}
-            onEdit={(episodeId) => navigate(`/admin/episodes/${episodeId}`)}
-            onPublish={(episodeId) => void handlePublishEpisode(episodeId)}
-            publishingId={
-              publishEpisode.isPending && typeof publishEpisode.variables === 'number'
-                ? publishEpisode.variables
-                : undefined
-            }
+          <Table<Episode>
+            rowKey="id"
+            columns={episodeColumns}
+            dataSource={episodes}
             loading={episodesLoading}
-            reorderDisabled={reorderEpisodes.isPending || !reorderEnabled}
+            pagination={false}
+            size={isMobile ? 'small' : 'middle'}
+            scroll={isMobile ? { x: 760 } : undefined}
           />
 
           <Pagination
@@ -698,71 +777,36 @@ export function SeriesDetail() {
       label: 'SEO',
       children: (
         <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%', maxWidth: 720 }}>
-          <Alert
-            type="info"
-            showIcon
-            message="Los campos SEO de la serie son de solo lectura y se generan automáticamente."
-          />
           <Form layout="vertical">
             <Form.Item label="Título SEO">
-              <Input value={series.seo_title ?? ''} readOnly placeholder="(auto-generado)" />
+              <Input
+                aria-label="Título SEO"
+                value={seoTitle}
+                onChange={(e) => {
+                  setSeoTitle(e.target.value);
+                  setSeoDirty(true);
+                }}
+                placeholder="(auto-generado si se deja vacío)"
+              />
             </Form.Item>
             <Form.Item label="Descripción SEO">
-              <TextArea value={series.seo_description ?? ''} readOnly rows={3} placeholder="(auto-generada)" />
+              <TextArea
+                aria-label="Descripción SEO"
+                value={seoDescription}
+                onChange={(e) => {
+                  setSeoDescription(e.target.value);
+                  setSeoDirty(true);
+                }}
+                rows={3}
+                placeholder="(auto-generada si se deja vacío)"
+              />
             </Form.Item>
           </Form>
-        </Space>
-      ),
-    },
-    {
-      key: 'comments',
-      label: 'Comentarios',
-      children: (
-        <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
-          <Alert
-            type="info"
-            showIcon
-            message="Comentarios por episodio"
-            description="El endpoint de comentarios filtra por episode_id. Selecciona un episodio para ver y moderar su hilo de comentarios."
-          />
-          {episodes.length === 0 ? (
-            <Empty description="Esta serie no tiene episodios" />
-          ) : (
-            <>
-              <div>
-                <Text strong style={{ display: 'block', marginBottom: 4 }}>Episodio</Text>
-                <Select<number>
-                  style={{ width: '100%', maxWidth: 480 }}
-                  value={selectedCommentEpisodeId}
-                  onChange={(v) => setSelectedCommentEpisodeId(v)}
-                  options={episodes.map((ep) => ({
-                    value: ep.id,
-                    label: `T${ep.season} · E${ep.number} — ${ep.title}`,
-                  }))}
-                  placeholder="Selecciona un episodio"
-                />
-              </div>
-
-              {commentsError ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  message="Error al cargar comentarios"
-                  description={commentsError instanceof Error ? commentsError.message : String(commentsError)}
-                />
-              ) : null}
-
-              {commentsLoading ? (
-                <Text type="secondary">Cargando comentarios...</Text>
-              ) : (
-                <CommentThread
-                  comments={comments}
-                  onAction={(action, commentId, payload) => void handleCommentAction(action, commentId, payload)}
-                  actionLoadingId={commentActionId}
-                />
-              )}
-            </>
-          )}
+          <div>
+            <Button type="primary" onClick={() => void handleSaveSeo()} loading={updateSeries.isPending} disabled={!seoDirty}>
+              Guardar SEO
+            </Button>
+          </div>
         </Space>
       ),
     },
@@ -770,35 +814,7 @@ export function SeriesDetail() {
 
   return (
     <div>
-      <PageHeader
-        title={series.title}
-        description={`Serie (${SERIES_TYPE_LABELS[series.type] ?? series.type}) · ${SERIES_STATUS_LABELS[series.status] ?? series.status}`}
-        extra={
-          <Space>
-            {series.status === 'published' ? (
-              <Button
-                href={publicSeriesUrl(series.slug)}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Mostrar"
-              >
-                Mostrar
-              </Button>
-            ) : null}
-            <Popconfirm
-              title="¿Archivar esta serie?"
-              description="Podrás restaurarla cambiándole el estado desde el filtro."
-              okText="Archivar"
-              cancelText="Cancelar"
-              onConfirm={() => void handleArchive()}
-            >
-              <Button aria-label="Archivar" loading={archiveSeries.isPending}>
-                Archivar
-              </Button>
-            </Popconfirm>
-          </Space>
-        }
-      />
+      <PageHeader title={series.title} />
 
       <Tabs
         defaultActiveKey="general"

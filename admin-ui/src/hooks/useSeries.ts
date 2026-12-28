@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { listSeries, getSeries, createSeries, updateSeries, deleteSeries, reorderSeries } from '../api/series';
+import { listSeries, getSeriesBySlug, createSeries, updateSeries, deleteSeries, reorderSeries } from '../api/series';
 import type { NewSeriesPayload, ListSeriesResponse, Series } from '../types/content';
 
 export function useSeries(params: { limit?: number; offset?: number; type?: string; status?: string; q?: string } = {}) {
@@ -9,11 +9,11 @@ export function useSeries(params: { limit?: number; offset?: number; type?: stri
   });
 }
 
-export function useSeriesDetail(id: string | undefined) {
+export function useSeriesDetail(slug: string | undefined) {
   return useQuery<Series>({
-    queryKey: ['series', id],
-    queryFn: () => getSeries(id as string),
-    enabled: !!id,
+    queryKey: ['series', 'by-slug', slug],
+    queryFn: () => getSeriesBySlug(slug as string),
+    enabled: !!slug,
   });
 }
 
