@@ -1735,6 +1735,10 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         )
         .route("/series/reorder", post(crate::api::series::reorder_series))
         .route(
+            "/series/by-slug/{slug}",
+            get(crate::api::series::get_series_by_slug),
+        )
+        .route(
             "/series/{series_id}/episodes",
             get(crate::api::episodes::list_episodes).post(crate::api::episodes::create_episode),
         )

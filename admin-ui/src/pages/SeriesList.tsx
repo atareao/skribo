@@ -236,7 +236,7 @@ export function SeriesList() {
         width: 260,
         render: (_: unknown, record: Series) => (
           <Space size="small">
-            <Button size="small" aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/series/${record.id}`)}>
+            <Button size="small" aria-label={`Editar ${record.title}`} onClick={() => navigate(`/admin/series/${record.slug}`)}>
               Editar
             </Button>
             {record.status === 'published' ? (

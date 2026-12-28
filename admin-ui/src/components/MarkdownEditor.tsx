@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Space, Tooltip, Typography } from 'antd';
+import { Alert, Button, Input, Tabs, Tooltip, Typography } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import {
   BoldOutlined,
@@ -6,7 +6,7 @@ import {
   LinkOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { applyActionToTextarea } from '../utils/markdownFormat';
 import type { MarkdownAction } from '../utils/markdownFormat';
 
@@ -154,73 +154,83 @@ function getTextarea(ref: React.RefObject<TextAreaRef | null>): HTMLTextAreaElem
 }
 
 /**
- * Editor Markdown con textarea controlada, toolbar mínima (negrita, cursiva,
- * enlace, listado) y previsualización segura. Reutiliza `applyActionToTextarea`
- * del proyecto (sin dependencias nuevas).
+ * Editor Markdown con pestañas exclusivas «Editar» / «Vista previa»: o se ve la
+ * edición (textarea controlada + toolbar) o la previsualización segura, nunca
+ * ambas a la vez. Reutiliza `applyActionToTextarea` del proyecto (sin
+ * dependencias nuevas).
  */
 export default function MarkdownEditor({ value, onChange, placeholder }: MarkdownEditorProps) {
   const textareaRef = useRef<TextAreaRef | null>(null);
+  const [activeKey, setActiveKey] = useState('edit');
 
   const run = (action: MarkdownAction) => {
     applyActionToTextarea(getTextarea(textareaRef), value, action, onChange);
   };
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex', width: '100%' }}>
-      <div>
-        <div
-          aria-label="Barra de herramientas Markdown"
-          role="toolbar"
-          style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}
-        >
-          {TOOLS.map((tool) => (
-            <Tooltip key={tool.key} title={tool.label}>
-              <Button
-                size="small"
-                type="text"
-                aria-label={tool.label}
-                icon={tool.icon}
-                onMouseDown={(e) => {
-                  // Evita perder la selección del textarea al pulsar el botón.
-                  e.preventDefault();
-                }}
-                onClick={() => run(tool.key)}
+    <Tabs
+      activeKey={activeKey}
+      onChange={setActiveKey}
+      items={[
+        {
+          key: 'edit',
+          label: 'Editar',
+          children: (
+            <div>
+              <div
+                aria-label="Barra de herramientas Markdown"
+                role="toolbar"
+                style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}
+              >
+                {TOOLS.map((tool) => (
+                  <Tooltip key={tool.key} title={tool.label}>
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-label={tool.label}
+                      icon={tool.icon}
+                      onMouseDown={(e) => {
+                        // Evita perder la selección del textarea al pulsar el botón.
+                        e.preventDefault();
+                      }}
+                      onClick={() => run(tool.key)}
+                    />
+                  </Tooltip>
+                ))}
+              </div>
+
+              <TextArea
+                ref={textareaRef}
+                aria-label="Contenido en Markdown"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                placeholder={placeholder ?? 'Escribe el contenido en Markdown...'}
+                autoSize={{ minRows: 10, maxRows: 28 }}
               />
-            </Tooltip>
-          ))}
-        </div>
-
-        <TextArea
-          ref={textareaRef}
-          aria-label="Contenido en Markdown"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder ?? 'Escribe el contenido en Markdown...'}
-          autoSize={{ minRows: 10, maxRows: 28 }}
-        />
-      </div>
-
-      <div>
-        <Text strong style={{ display: 'block', marginBottom: 8 }}>
-          Previsualización
-        </Text>
-        {!value.trim() ? (
-          <Alert type="info" showIcon message="Escribe contenido para ver la previsualización." />
-        ) : (
-          <div
-            style={{
-              border: '1px solid #f0f0f0',
-              borderRadius: 8,
-              padding: '0.75rem 1rem',
-              background: '#fafafa',
-              minWidth: 0,
-              overflowWrap: 'anywhere',
-            }}
-          >
-            <MarkdownPreview markdown={value} />
-          </div>
-        )}
-      </div>
-    </Space>
+            </div>
+          ),
+        },
+        {
+          key: 'preview',
+          label: 'Vista previa',
+          children: !value.trim() ? (
+            <Alert type="info" showIcon message="Escribe contenido para ver la previsualización." />
+          ) : (
+            <div
+              style={{
+                border: '1px solid #f0f0f0',
+                borderRadius: 8,
+                padding: '0.75rem 1rem',
+                background: '#fafafa',
+                minWidth: 0,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              <MarkdownPreview markdown={value} />
+            </div>
+          ),
+        },
+      ]}
+    />
   );
 }

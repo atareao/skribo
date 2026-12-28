@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import { setupUser } from '../test-utils/user';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, useParams } from 'react-router-dom';
 import { SeriesList } from './SeriesList';
 import { renderWithProviders } from '../test/renderWithProviders';
 import type { Series } from '../types/content';
@@ -92,6 +92,11 @@ function setupFetch(series: Series = makeSeries()) {
   return { calls, fetchMock };
 }
 
+function SeriesDetailStub() {
+  const { slug } = useParams<{ slug: string }>();
+  return <div>Detalle de serie: {slug}</div>;
+}
+
 function renderList() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -99,7 +104,7 @@ function renderList() {
   const router = createMemoryRouter(
     [
       { path: '/admin/series', element: <SeriesList /> },
-      { path: '/admin/series/:id', element: <div>Detalle de serie</div> },
+      { path: '/admin/series/:slug', element: <SeriesDetailStub /> },
     ],
     { initialEntries: ['/admin/series'] },
   );
@@ -254,7 +259,7 @@ describe('SeriesList: filtros (#117)', () => {
 });
 
 describe('SeriesList: acciones de fila (#117)', () => {
-  it('la fila no tiene link; Editar navega a /admin/series/:id', async () => {
+  it('la fila no tiene link; Editar navega a /admin/series/:slug', async () => {
     const user = setupUser();
     setupFetch(makeSeries({ id: 7, slug: 'mi-serie', title: 'Mi serie', status: 'published' }));
     renderList();
@@ -266,9 +271,9 @@ describe('SeriesList: acciones de fila (#117)', () => {
     expect(titleCell).not.toHaveStyle({ cursor: 'pointer' });
     expect(within(titleCell as HTMLElement).queryByRole('link')).not.toBeInTheDocument();
 
-    // Editar navega al detalle completo.
+    // Editar navega al detalle por slug.
     await user.click(screen.getByRole('button', { name: 'Editar Mi serie' }));
-    expect(await screen.findByText('Detalle de serie')).toBeInTheDocument();
+    expect(await screen.findByText('Detalle de serie: mi-serie')).toBeInTheDocument();
   });
 
   it('el botón Mostrar abre la URL pública /<slug>/ en pestaña nueva', async () => {

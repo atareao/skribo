@@ -72,6 +72,24 @@ export async function getSeries(id: string): Promise<Series> {
   return resp.json() as Promise<Series>;
 }
 
+export async function getSeriesBySlug(slug: string): Promise<Series> {
+  const resp = await fetch(`/api/admin/series/by-slug/${encodeURIComponent(slug)}`, {
+    method: 'GET',
+    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+    credentials: 'include',
+  });
+
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('Sesión expirada o no autorizada');
+  }
+  if (!resp.ok) {
+    const raw = await resp.text();
+    throw new Error(raw || 'Error al obtener serie');
+  }
+
+  return resp.json() as Promise<Series>;
+}
+
 export async function updateSeries(id: string, payload: { slug: string; type: string; title: string; description?: string | null; description_html?: string | null; cover_image?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; intro_content_md?: string | null; intro_content_html?: string | null; allow_comments_on_intro?: boolean; default_season?: number; template?: string | null; episode_template?: string | null; status: string }): Promise<Series> {
   const resp = await fetch(`/api/admin/series/${id}`, {
     method: 'PUT',

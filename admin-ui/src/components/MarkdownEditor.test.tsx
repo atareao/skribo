@@ -25,17 +25,20 @@ function Harness({
 }
 
 describe('MarkdownEditor', () => {
-  it('muestra textarea con placeholder y aviso de previsualización vacía', () => {
+  it('muestra textarea con placeholder en Editar y aviso de previsualización vacía en su pestaña', async () => {
+    const user = setupUser();
     render(<Harness />);
 
     const textarea = screen.getByLabelText('Contenido en Markdown');
     expect(textarea).toHaveAttribute('placeholder', 'Contenido aquí');
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
     expect(
-      screen.getByText('Escribe contenido para ver la previsualización.'),
+      await screen.findByText('Escribe contenido para ver la previsualización.'),
     ).toBeInTheDocument();
   });
 
-  it('al escribir emite el valor y renderiza la previsualización segura', async () => {
+  it('al escribir emite el valor y la pestaña de previsualización muestra el render seguro', async () => {
     const user = setupUser();
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
@@ -46,8 +49,10 @@ describe('MarkdownEditor', () => {
     );
 
     expect(onChange).toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: 'Título' })).toBeInTheDocument();
-    const items = screen.getAllByRole('listitem');
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    expect(await screen.findByRole('heading', { name: 'Título' })).toBeInTheDocument();
+    const items = await screen.findAllByRole('listitem');
     expect(items.map((i) => i.textContent)).toEqual(['uno', 'dos']);
   });
 
