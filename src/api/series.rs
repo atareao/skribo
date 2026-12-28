@@ -180,6 +180,7 @@ async fn resolve_series_episode_template(
 pub struct ListParams {
     pub r#type: Option<String>,
     pub status: Option<String>,
+    pub q: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -205,6 +206,7 @@ pub async fn list_series(
         &state.db.read_pool,
         r#type,
         status,
+        params.q.as_deref(),
         Some(limit),
         Some(offset),
     )
@@ -417,7 +419,8 @@ pub async fn reorder_series(
         series_repo::reorder(&state.db.write_pool, order.id, order.sort_order).await?;
     }
     // Devolvemos la lista actualizada (sin paginación: reorder global).
-    let (items, total) = series_repo::list(&state.db.read_pool, None, None, None, None).await?;
+    let (items, total) =
+        series_repo::list(&state.db.read_pool, None, None, None, None, None).await?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "items": items,

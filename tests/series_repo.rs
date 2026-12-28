@@ -120,7 +120,9 @@ async fn series_repo_list_all() {
     };
     create_series(&pool, &s2).await.unwrap();
 
-    let (all, _total) = list_series(&pool, None, None, None, None).await.unwrap();
+    let (all, _total) = list_series(&pool, None, None, None, None, None)
+        .await
+        .unwrap();
     assert_eq!(all.len(), 2);
 }
 
@@ -158,29 +160,38 @@ async fn series_repo_list_with_pagination() {
     }
 
     // Página 1: limit=10, offset=0 → 10 items, total 15.
-    let (items, total) = list_series(&pool, None, None, Some(10), Some(0))
+    let (items, total) = list_series(&pool, None, None, None, Some(10), Some(0))
         .await
         .unwrap();
     assert_eq!(items.len(), 10, "página 1 debe devolver 10 items");
     assert_eq!(total, 15, "total debe ser el recuento real (15)");
 
     // Página 2: limit=10, offset=10 → 5 items, total 15.
-    let (items, total) = list_series(&pool, None, None, Some(10), Some(10))
+    let (items, total) = list_series(&pool, None, None, None, Some(10), Some(10))
         .await
         .unwrap();
     assert_eq!(items.len(), 5, "página 2 debe devolver los 5 restantes");
     assert_eq!(total, 15);
 
     // Filtro por tipo: total cuenta solo el tipo filtrado.
-    let (items, total) = list_series(&pool, Some(SeriesType::Podcast), None, Some(10), Some(0))
-        .await
-        .unwrap();
+    let (items, total) = list_series(
+        &pool,
+        Some(SeriesType::Podcast),
+        None,
+        None,
+        Some(10),
+        Some(0),
+    )
+    .await
+    .unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(total, 3, "total con filtro type=podcast debe ser 3");
     assert!(items.iter().all(|s| s.r#type == SeriesType::Podcast));
 
     // Sin limit/offset: devuelve todo (comportamiento sitemap/reorder).
-    let (items, total) = list_series(&pool, None, None, None, None).await.unwrap();
+    let (items, total) = list_series(&pool, None, None, None, None, None)
+        .await
+        .unwrap();
     assert_eq!(items.len(), 15);
     assert_eq!(total, 15);
 }
