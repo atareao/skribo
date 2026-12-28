@@ -493,6 +493,46 @@ async fn admin_api_series_get_by_id() {
     assert_eq!(got["slug"], "blog-get");
 }
 
+/// Serie: GET by-slug — devuelve la serie completa por slug (spec
+/// series-detail-redesign). La SPA accede al detalle por slug.
+#[tokio::test]
+async fn admin_api_series_get_by_slug() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let res = server
+        .post("/api/admin/series")
+        .json(&json!({
+            "slug": "serie-by-slug",
+            "title": "Serie By Slug",
+            "type": "show",
+            "intro_content_md": "# Intro",
+            "seo_title": "SEO Serie",
+            "seo_description": "Descripción SEO"
+        }))
+        .await;
+    assert_eq!(res.status_code(), 201, "create: {}", res.text());
+    let created: serde_json::Value = res.json();
+    let id = created["id"].as_i64().unwrap_or(0);
+    assert!(id > 0);
+
+    // by-slug devuelve la serie completa (misma forma que GET /{id})
+    let res = server.get("/api/admin/series/by-slug/serie-by-slug").await;
+    assert_eq!(res.status_code(), 200, "get by slug: {}", res.text());
+    let got: serde_json::Value = res.json();
+    assert_eq!(got["id"].as_i64().unwrap_or(0), id, "mismo id");
+    assert_eq!(got["slug"], "serie-by-slug");
+    assert_eq!(got["title"], "Serie By Slug");
+    assert_eq!(got["type"], "show");
+    assert_eq!(got["intro_content_md"], "# Intro");
+    assert_eq!(got["seo_title"], "SEO Serie");
+    assert_eq!(got["seo_description"], "Descripción SEO");
+
+    // slug inexistente → 404
+    let res = server.get("/api/admin/series/by-slug/no-existe").await;
+    assert_eq!(res.status_code(), 404, "slug inexistente debe dar 404");
+}
+
 /// Serie: PUT update
 #[tokio::test]
 async fn admin_api_series_update() {

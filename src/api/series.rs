@@ -278,6 +278,19 @@ pub async fn get_series(
     Ok(Json(series))
 }
 
+/// GET /api/admin/series/by-slug/{slug}
+///
+/// Devuelve la serie completa identificada por su slug (globalmente único).
+/// La SPA accede al detalle por slug (`/admin/series/:slug`); las mutaciones
+/// (PUT/DELETE) siguen usando el `id` numérico. Slug inexistente → 404.
+pub async fn get_series_by_slug(
+    State(state): State<Arc<AppState>>,
+    Path(slug): Path<String>,
+) -> AppResult<impl IntoResponse> {
+    let series = series_repo::get_by_slug(&state.db.read_pool, &slug).await?;
+    Ok(Json(series))
+}
+
 /// PUT /api/admin/series/{id}
 pub async fn update_series(
     State(state): State<Arc<AppState>>,
