@@ -10,9 +10,10 @@ Define la API REST JSON para la gestión de series, episodios, páginas, comenta
 El sistema SHALL proveer CRUD completo de Series vía `/api/admin/series`:
 
 - `GET /api/admin/series` — listado con paginación real en SQL (`limit`,
-  `offset`) y filtros por `type` y `status`. La respuesta SHALL incluir
-  `items`, `total` (recuento real con los mismos filtros, no `items.len()`),
-  `limit` y `offset`.
+  `offset`), filtros por `type`, `status` y búsqueda por título (`q`). La
+  respuesta SHALL incluir `items`, `total` (recuento real con los mismos
+  filtros, no `items.len()`), `limit` y `offset`. Cada item del listado SHALL
+  incluir además `episodes_count` y `last_episode_at` (ver abaixo).
 - `POST /api/admin/series` — creación.
 - `GET /api/admin/series/:id` — detalle.
 - `PUT /api/admin/series/:id` — actualización.
@@ -27,6 +28,20 @@ Filtros:
   desconocido → fallback silencioso a `post` (comportamiento actual tolerante).
 - `status`: uno de `draft`, `published`, `archived`. Valor desconocido →
   fallback silencioso a `draft` (comportamiento actual tolerante).
+- `q`: substringo del título a buscar. Se aplica como `title LIKE '%q%'`
+  (case-insensitive para ASCII). Ausente o en blanco → sin filtro de título.
+  Se combina (AND) con `type` y `status`.
+
+Cada item devuelto por `GET /api/admin/series` SHALL exponer, además de los
+campos de la serie:
+
+- `episodes_count`: recuento total de episodios de la serie (todos los
+  estados). Entero (`0` si la serie no tiene episodios).
+- `last_episode_at`: fecha del episodio más reciente =
+  `MAX(COALESCE(published_at, created_at))` sobre los episodios de la serie;
+  `null` si la serie no tiene episodios.
+
+El detalle `GET /api/admin/series/:id` NO SHALL incluir estos campos agregados.
 
 #### Scenario: Creación de serie valida slug único
 
@@ -84,6 +99,30 @@ Filtros:
 - **GIVEN** no existe serie con id 999999
 - **WHEN** se llama a `DELETE /api/admin/series/999999`
 - **THEN** 404
+
+#### Scenario: Filtro por título
+
+- **GIVEN** las series «Mi serie», «Otra cosa» y «Mi serie de prueba»
+- **WHEN** se llama a `GET /api/admin/series?q=mi serie`
+- **THEN** se devuelven «Mi serie» y «Mi serie de prueba»
+- **And** `total === 2`
+- **WHEN** se llama a `GET /api/admin/series?q=` (vacío)
+- **THEN** se devuelven las 3 series (sin filtro de título)
+
+#### Scenario: Listado incluye conteo y fecha del último episodio
+
+- **GIVEN** una serie con 3 episodios, el más reciente con fecha effective
+  2026-12-15
+- **WHEN** se llama a `GET /api/admin/series`
+- **THEN** el item de esa serie tiene `episodes_count === 3`
+- **And** `last_episode_at` corresponde al 2026-12-15
+
+#### Scenario: Serie sin episodios
+
+- **GIVEN** una serie sin episodios
+- **WHEN** se llama a `GET /api/admin/series`
+- **THEN** el item de esa serie tiene `episodes_count === 0`
+- **And** `last_episode_at` es `null`
 
 ### Requirement: Gestión de Episodios
 La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.

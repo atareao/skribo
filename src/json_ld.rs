@@ -125,6 +125,8 @@ mod tests {
             updated_at: "2026-01-01 00:00:00".to_string(),
             template: "series.html".to_string(),
             episode_template: None,
+            episodes_count: None,
+            last_episode_at: None,
         }
     }
 

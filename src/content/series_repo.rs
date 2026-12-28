@@ -152,12 +152,15 @@ pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> AppResult<Series> {
 }
 
 // Lista series con filtros opcionales y paginación opcional (limit/offset).
+// `q` filtra por título (LIKE parcial; SQLite es case-insensitive para ASCII).
 // Devuelve `(items, total)`: `total` es el recuento real con los mismos
-// filtros (COUNT), no `items.len()`. Sin `limit` se devuelve todo.
+// filtros (COUNT), no `items.len()`. Sin `limit` se devuelve todo. Cada item
+// lleva `episodes_count` y `last_episode_at` (agregados de `episodes`).
 pub async fn list(
     pool: &SqlitePool,
     r#type: Option<SeriesType>,
     status: Option<SeriesStatus>,
+    q: Option<&str>,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> AppResult<(Vec<Series>, i64)> {
@@ -171,6 +174,10 @@ pub async fn list(
     if let Some(s) = status.as_ref() {
         where_clauses.push("status = ?".to_string());
         binds.push(s.to_string());
+    }
+    if let Some(title_q) = q.map(str::trim).filter(|s| !s.is_empty()) {
+        where_clauses.push("title LIKE ?".to_string());
+        binds.push(format!("%{title_q}%"));
     }
 
     let where_sql = if where_clauses.is_empty() {
@@ -188,11 +195,14 @@ pub async fn list(
     let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
     let total: i64 = sqlx::Row::get(&count_row, "cnt");
 
-    // Página solicitada.
+    // Página solicitada, con agregados de episodios por serie.
     let limit = limit.filter(|l| *l > 0);
     let offset = offset.filter(|o| *o > 0);
     let mut page_sql = format!(
-        "SELECT {SERIES_COLUMNS} FROM series{where_sql} ORDER BY sort_order, created_at DESC"
+        "SELECT {SERIES_COLUMNS},
+            (SELECT COUNT(*) FROM episodes e WHERE e.series_id = series.id) AS episodes_count,
+            (SELECT MAX(COALESCE(e.published_at, e.created_at)) FROM episodes e WHERE e.series_id = series.id) AS last_episode_at
+         FROM series{where_sql} ORDER BY sort_order, created_at DESC"
     );
     if limit.is_some() {
         page_sql.push_str(" LIMIT ?");
@@ -200,24 +210,24 @@ pub async fn list(
     if offset.is_some() {
         page_sql.push_str(" OFFSET ?");
     }
-    let mut q = sqlx::query(&page_sql);
+    let mut query = sqlx::query(&page_sql);
     for b in &binds {
-        q = q.bind(b);
+        query = query.bind(b);
     }
     if let Some(l) = limit {
-        q = q.bind(l);
+        query = query.bind(l);
     }
     if let Some(o) = offset {
-        q = q.bind(o);
+        query = query.bind(o);
     }
 
-    let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
+    let rows = query.fetch_all(pool).await.map_err(AppError::Database)?;
     Ok((rows.iter().map(map_series_row).collect(), total))
 }
 
 // Lista series por tipo.
 pub async fn list_by_type(pool: &SqlitePool, r#type: SeriesType) -> AppResult<(Vec<Series>, i64)> {
-    list(pool, Some(r#type), None, None, None).await
+    list(pool, Some(r#type), None, None, None, None).await
 }
 
 // Actualiza una serie.
@@ -340,6 +350,11 @@ fn map_series_row(row: &sqlx::sqlite::SqliteRow) -> Series {
             .flatten()
             .unwrap_or_else(|| "series.html".to_string()),
         episode_template: row.try_get("episode_template").ok().flatten(),
+        episodes_count: row.try_get::<i64, _>("episodes_count").ok(),
+        last_episode_at: row
+            .try_get::<Option<String>, _>("last_episode_at")
+            .ok()
+            .flatten(),
     }
 }
 

@@ -100,4 +100,14 @@ pub struct Series {
     pub template: String,
     /// Plantilla por defecto de los episodios de la serie; `None` = automático.
     pub episode_template: Option<String>,
+    /// Número de episodios de la serie. Solo se rellena en el listado de
+    /// admin (`GET /api/admin/series`); `None` en el resto de consultas y no
+    /// se serializa cuando es `None`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub episodes_count: Option<i64>,
+    /// Fecha del último episodio: `MAX(COALESCE(published_at, created_at))`.
+    /// Solo se rellena en el listado de admin; `None` si la serie no tiene
+    /// episodios o la consulta no lo proyecta.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub last_episode_at: Option<String>,
 }

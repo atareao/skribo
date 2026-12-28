@@ -192,6 +192,10 @@ export interface Series {
   sort_order?: number;
   created_at?: string;
   updated_at?: string;
+  /** Número de episodios de la serie (solo lo rellena el listado de admin). */
+  episodes_count?: number;
+  /** Fecha del último episodio (solo lo rellena el listado de admin); null si no hay. */
+  last_episode_at?: string | null;
 }
 
 export interface NewSeriesPayload {

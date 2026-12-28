@@ -47,6 +47,14 @@ function publicSeriesUrl(slug: string): string {
   return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
 }
 
+/** Fecha del último episodio en es-ES (dd/mm/aaaa); `—` si no hay. */
+function formatEpisodeDate(value?: string | null): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString('es-ES', { year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+
 interface SeriesFormValues {
   slug: string;
   type: SeriesKind;
@@ -75,6 +83,7 @@ export function SeriesList() {
 
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [titleQ, setTitleQ] = useState<string>('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -115,6 +124,7 @@ export function SeriesList() {
     offset,
     type: typeFilter || undefined,
     status: statusFilter || undefined,
+    q: titleQ || undefined,
   });
 
   const createSeries = useCreateSeries();
@@ -207,12 +217,18 @@ export function SeriesList() {
       },
       {
         title: 'Episodios',
+        dataIndex: 'episodes_count',
         key: 'episodes_count',
         width: 110,
-        render: (_: unknown, record: Series) => {
-          const r = record as Series & { episodes_count?: number };
-          return typeof r.episodes_count === 'number' ? r.episodes_count : '—';
-        },
+        render: (count: number | null | undefined) =>
+          typeof count === 'number' ? count : '—',
+      },
+      {
+        title: 'Último episodio',
+        dataIndex: 'last_episode_at',
+        key: 'last_episode_at',
+        width: 150,
+        render: (value: string | null | undefined) => formatEpisodeDate(value),
       },
       {
         title: 'Acciones',
@@ -373,15 +389,7 @@ export function SeriesList() {
 
   return (
     <div>
-      <PageHeader
-        title="Series"
-        description="Gestiona las series de contenido (artículos, podcast, vídeo)."
-        extra={
-          <Button type="primary" onClick={openCreate}>
-            Nueva serie
-          </Button>
-        }
-      />
+      <PageHeader title="Series" />
 
       {error ? (
         <Alert
@@ -393,7 +401,17 @@ export function SeriesList() {
         />
       ) : null}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16, alignItems: 'center' }}>
+        <Input.Search
+          placeholder="Filtrar por título"
+          aria-label="Filtrar por título"
+          allowClear
+          style={{ width: isMobile ? '100%' : 220 }}
+          onSearch={(value: string) => {
+            setTitleQ(value.trim());
+            setPage(1);
+          }}
+        />
         <Select
           aria-label="Filtrar por tipo"
           style={{ width: isMobile ? '100%' : 200 }}
@@ -414,6 +432,13 @@ export function SeriesList() {
             setPage(1);
           }}
         />
+        <Button
+          type="primary"
+          onClick={openCreate}
+          style={isMobile ? { width: '100%' } : { marginLeft: 'auto' }}
+        >
+          Nueva serie
+        </Button>
       </div>
 
       <div style={{ width: '100%', overflowX: isMobile ? 'auto' : undefined }}>
