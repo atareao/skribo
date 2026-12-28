@@ -3,6 +3,33 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
+// jsdom >=26 rompe el feature-detect de transiciones de rc-motion
+// (es/util/motion.js) y altera el timing de cierre de Modal/Popconfirm/message.
+// Dos vías: (1) jsdom >=26 define TransitionEvent/AnimationEvent en window, así
+// que rc-motion conserva la clave sin prefijo del mapa de eventos; (2) jsdom
+// >=26 expone propiedades prefijadas (WebkitTransition, ...) en
+// CSSStyleDeclaration.prototype y rc-motion las detecta con `styleProp in style`
+// activando supportTransition — pero jsdom nunca dispara transitionend/
+// animationend, así que los leave se quedan colgados. Tests y estabilización de
+// #91 se calibraron con jsdom 25 (sin soporte de transición); se neutralizan
+// ambas vías para restaurarlo.
+Reflect.deleteProperty(window, 'TransitionEvent');
+Reflect.deleteProperty(window, 'AnimationEvent');
+{
+  const styleProto = Object.getPrototypeOf(document.createElement('div').style);
+  for (const p of [
+    'WebkitTransition',
+    'MozTransition',
+    'msTransition',
+    'OTransition',
+    'WebkitAnimation',
+    'MozAnimation',
+    'msAnimation',
+    'OAnimation',
+  ]) {
+    Reflect.deleteProperty(styleProto, p);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Fix global (tests only): estabilizar interacciones Modal/Popconfirm en
