@@ -309,6 +309,32 @@ pub async fn get_episode(
     Ok(Json(episode))
 }
 
+/// GET /api/admin/episodes/by-slug/{series_slug}/{episode_slug} — resuelve un
+/// episodio por el slug de su serie y el slug del episodio, devolviendo el
+/// episodio completo y sus vecinos prev/next (orden temporada→número,
+/// sin-envolver). 404 si la serie o el episodio no existen por slug.
+pub async fn get_episode_by_slugs(
+    State(state): State<Arc<AppState>>,
+    Path((series_slug, episode_slug)): Path<(String, String)>,
+) -> AppResult<impl IntoResponse> {
+    let series =
+        crate::content::series_repo::get_by_slug(&state.db.read_pool, &series_slug).await?;
+    let episode = episode_repo::get_by_slug(&state.db.read_pool, series.id, &episode_slug).await?;
+    let (prev, next) = episode_repo::get_neighbors(
+        &state.db.read_pool,
+        series.id,
+        episode.season,
+        episode.number,
+        episode.id,
+    )
+    .await?;
+    Ok(Json(serde_json::json!({
+        "episode": episode,
+        "prev": prev,
+        "next": next,
+    })))
+}
+
 /// PUT /api/admin/episodes/{id} - Actualiza un episodio
 pub async fn update_episode(
     State(state): State<Arc<AppState>>,

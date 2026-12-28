@@ -1757,6 +1757,10 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
             post(crate::api::episodes::publish_episode),
         )
         .route(
+            "/episodes/by-slug/{series_slug}/{episode_slug}",
+            get(crate::api::episodes::get_episode_by_slugs),
+        )
+        .route(
             "/episodes/{id}",
             get(crate::api::episodes::get_episode)
                 .put(crate::api::episodes::update_episode)
