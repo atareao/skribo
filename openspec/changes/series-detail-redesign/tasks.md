@@ -26,7 +26,7 @@
       solo con el título (sin descripción ni botones Mostrar/Archivar), slug
       editable en General, tabla plana de episodios (columnas Temporada/Número/
       Título/Estado/Fecha/Acciones + acciones Editar/Mostrar/Publicar-
-      Des-Publicar), SEO editable, sin pestaña Comentarios. FALLA.
+      Borrador), SEO editable, sin pestaña Comentarios. FALLA.
 - [ ] `MarkdownEditor.test.tsx`: edición y previsualización en pestañas
       exclusivas. FALLA.
 - [ ] `SeriesList.test.tsx`: el botón Editar navega a `/admin/series/<slug>`.
@@ -39,7 +39,7 @@
       `useSeriesDetail(slug)` (queryKey propio).
 - [ ] `SeriesDetail.tsx`: rediseño completo (header solo título; slug editable
       con `navigate(replace)`; Intro con pestañas vía MarkdownEditor; tabla
-      plana de episodios con Editar/Mostrar/Publicar-DesPublicar y sin DnD; SEO
+      plana de episodios con Editar/Mostrar/Publicar-Borrador y sin DnD; SEO
       editable; fuera Comentarios + código muerto).
 - [ ] `MarkdownEditor.tsx`: pestañas «Editar» / «Vista previa».
 - [ ] `SeriesList.tsx`: botón Editar navega por slug.

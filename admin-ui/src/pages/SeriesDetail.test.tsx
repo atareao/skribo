@@ -137,7 +137,7 @@ function setupFetch(
     if (method === 'DELETE' && /^\/api\/admin\/series\/[^/?]+$/.test(url)) {
       return jsonResponse({ ok: true });
     }
-    // PUT /api/admin/episodes/:id (Des-Publicar reenvía el episodio completo).
+    // PUT /api/admin/episodes/:id (Borrador reenvía el episodio completo).
     if (method === 'PUT' && /^\/api\/admin\/episodes\/[^/?]+$/.test(url)) {
       return jsonResponse({ ...makeEpisode(), ...(body as Partial<Episode>) });
     }
@@ -487,7 +487,7 @@ describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
     });
   });
 
-  it('un borrador ofrece Publicar y un publicado ofrece Des-Publicar (toggle)', async () => {
+  it('un borrador ofrece Publicar y un publicado ofrece Borrador (toggle)', async () => {
     const user = setupUser();
     const episodes = [
       makeEpisode({ id: 1, season: 1, number: 1, title: 'Borrador uno', status: 'draft' }),
@@ -505,11 +505,11 @@ describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
     await openEpisodesTab(user);
 
     await screen.findByText('Borrador uno');
-    // El borrador ofrece Publicar (y no Des-Publicar).
+    // El borrador ofrece Publicar (y no Borrador).
     expect(screen.getByRole('button', { name: 'Publicar Borrador uno' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Des-Publicar Borrador uno' })).not.toBeInTheDocument();
-    // El publicado ofrece Des-Publicar (y no Publicar).
-    expect(screen.getByRole('button', { name: 'Des-Publicar Ya publicado' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Borrador Borrador uno' })).not.toBeInTheDocument();
+    // El publicado ofrece Borrador (y no Publicar).
+    expect(screen.getByRole('button', { name: 'Borrador Ya publicado' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Publicar Ya publicado' })).not.toBeInTheDocument();
   });
 
@@ -534,7 +534,7 @@ describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
     });
   });
 
-  it('Des-Publicar por fila reenvía el episodio completo con status draft', async () => {
+  it('Borrador por fila reenvía el episodio completo con status draft', async () => {
     const user = setupUser();
     const episodes = [
       makeEpisode({
@@ -553,7 +553,7 @@ describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
     await openEpisodesTab(user);
 
     await screen.findByText('Ya publicado');
-    await user.click(screen.getByRole('button', { name: 'Des-Publicar Ya publicado' }));
+    await user.click(screen.getByRole('button', { name: 'Borrador Ya publicado' }));
 
     await waitFor(() => {
       const put = calls.find((c) => c.method === 'PUT' && c.url === '/api/admin/episodes/88');
