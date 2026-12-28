@@ -1,6 +1,5 @@
 //! Parser WXR (WordPress eXtended RSS) por streaming y mapeo de tipos/estados.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -8,75 +7,435 @@ use std::path::Path;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 
-use crate::content::models::PostStatus;
-use crate::content::models::PostType;
+use crate::models::meta::AudioMeta;
+use crate::models::meta::EpisodeMeta;
+use crate::models::meta::VideoMeta;
+use crate::models::meta::VideoPlatform;
+use crate::models::EpisodeStatus;
+use crate::models::SeriesType;
 
-use super::{ImportError, WxrItem, WxrTerm};
+use super::{ImportError, WxrComment, WxrItem, WxrTerm};
 
-/// Resultado del mapeo de estado de WordPress.
+/// Resultado del mapeo de estado de WordPress al Modelo B.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappedStatus {
     /// Publicado en skribo.
     Published,
     /// Borrador en skribo.
     Draft,
+    /// Programado para publicación.
+    Scheduled,
     /// El ítem debe omitirse (trash/auto-draft/inherit).
     Skip,
 }
 
-/// Mapea un `wp:post_type` de WordPress al `PostType` de skribo.
-///
-/// - `post` → `Post`
-/// - `page` → `Page`
-/// - Si `custom_map` contiene el tipo, se usa el valor mapeado (debe ser un
-///   nombre de `PostType` válido: `post`, `page`, `tutorial`, `chapter`,
-///   `podcast`, `software`, `note`); si el valor mapeado no es reconocido, se
-///   usa `Post` por defecto.
-/// - Cualquier otro tipo no mapeado → `Post` (por defecto).
-pub fn map_post_type(wp_type: &str, custom_map: &HashMap<String, String>) -> PostType {
-    let normalized = wp_type.trim().to_ascii_lowercase();
-    match normalized.as_str() {
-        "post" => return PostType::Post,
-        "page" => return PostType::Page,
-        _ => {}
-    }
-
-    if let Some(mapped) = custom_map.get(normalized.as_str()) {
-        if let Ok(post_type) = mapped.trim().to_ascii_lowercase().parse::<PostType>() {
-            return post_type;
-        }
-    }
-
-    PostType::Post
-}
-
 /// Mapea un `wp:status` de WordPress al estado/disposición de importación.
 ///
+/// Modelo B:
 /// - `publish` → `Published`
-/// - `draft` / `pending` / `future` / `private` → `Draft`
+/// - `draft` / `pending` → `Draft`
+/// - `future` / `private` → `Scheduled`
 /// - `trash` / `auto-draft` / `inherit` → `Skip`
 /// - Cualquier otro estado desconocido → `Draft` (conservador).
 pub fn map_status(wp_status: &str) -> MappedStatus {
-    match wp_status.trim().to_ascii_lowercase().as_str() {
+    match wp_status.trim().to_lowercase().as_str() {
         "publish" => MappedStatus::Published,
-        "draft" | "pending" | "future" | "private" => MappedStatus::Draft,
+        "draft" | "pending" => MappedStatus::Draft,
+        "future" | "private" => MappedStatus::Scheduled,
         "trash" | "auto-draft" | "inherit" => MappedStatus::Skip,
         _ => MappedStatus::Draft,
     }
 }
 
-/// Convierte un [`MappedStatus`] al [`PostStatus`] de skribo.
+/// Convierte un [`MappedStatus`] al [`EpisodeStatus`] de skribo.
 ///
 /// Devuelve `None` cuando el ítem debe omitirse (`Skip`).
-pub fn mapped_status_to_post_status(status: MappedStatus) -> Option<PostStatus> {
+pub fn mapped_status_to_episode_status(status: MappedStatus) -> Option<EpisodeStatus> {
     match status {
-        MappedStatus::Published => Some(PostStatus::Published),
-        MappedStatus::Draft => Some(PostStatus::Draft),
+        MappedStatus::Published => Some(EpisodeStatus::Published),
+        MappedStatus::Draft => Some(EpisodeStatus::Draft),
+        MappedStatus::Scheduled => Some(EpisodeStatus::Scheduled),
         MappedStatus::Skip => None,
     }
 }
 
-/// Parsea un fichero WXR y devuelve los ítems encontrados (en orden).
+/// Extrae la URL y embed_id de YouTube desde contenido o meta explícito.
+///
+/// Soporta `youtube.com/watch?v=ID`, `youtu.be/ID` y `youtube.com/embed/ID`.
+/// El meta explícito `youtube_url` prevalece a la URL embebida en contenido.
+pub fn extract_youtube_video(
+    explicit_youtube_url: Option<&str>,
+    content: &str,
+) -> Option<VideoMeta> {
+    // El meta explícito tiene prioridad.
+    if let Some(url) = explicit_youtube_url {
+        let trimmed = url.trim();
+        if !trimmed.is_empty() {
+            if let Some(id) = extract_yt_id(trimmed) {
+                return Some(VideoMeta {
+                    url: trimmed.to_string(),
+                    platform: VideoPlatform::Youtube,
+                    embed_id: Some(id),
+                    duration: None,
+                });
+            }
+        }
+    }
+    // Extracción desde el contenido HTML.
+    extract_yt_from_content(content)
+}
+
+/// Intenta extraer la ID del vídeo de una URL de YouTube.
+///
+/// Soporta: `youtube.com/watch?v=ID`, `youtu.be/ID`, `youtube.com/embed/ID`.
+fn extract_yt_id(url: &str) -> Option<String> {
+    let url_lower = url.to_lowercase();
+
+    // youtube.com/watch?v=ID
+    if let Some(idx) = url_lower.find("v=") {
+        let start = idx + 2;
+        let rest = &url[start.min(url.len())..];
+        let end = rest
+            .find(['&', '?', '#', '"', ' ', '/'])
+            .unwrap_or(rest.len());
+        let id = &rest[..end];
+        let id_trimmed = id.trim();
+        if !id_trimmed.is_empty() {
+            return Some(id_trimmed.to_string());
+        }
+    }
+
+    // youtu.be/ID
+    if let Some(idx) = url_lower.find("youtu.be/") {
+        let start = idx + 9;
+        let rest = &url[start.min(url.len())..];
+        let end = rest
+            .find(['&', '?', '#', '"', ' ', '/'])
+            .unwrap_or(rest.len());
+        let id = &rest[..end];
+        let id_trimmed = id.trim();
+        if !id_trimmed.is_empty() {
+            return Some(id_trimmed.to_string());
+        }
+    }
+
+    // youtube.com/embed/ID
+    if let Some(idx) = url_lower.find("youtube.com/embed/") {
+        let start = idx + 18;
+        let rest = &url[start.min(url.len())..];
+        let end = rest
+            .find(['&', '?', '#', '"', ' ', '/'])
+            .unwrap_or(rest.len());
+        let id = &rest[..end];
+        let id_trimmed = id.trim();
+        if !id_trimmed.is_empty() {
+            return Some(id_trimmed.to_string());
+        }
+    }
+
+    None
+}
+
+/// Extrae la primera URL de YouTube desde un contenido HTML.
+///
+/// Busca URLs de YouTube en atributos `href=` y `src=` de `<a>` e `<iframe>`.
+fn extract_yt_from_content(content: &str) -> Option<VideoMeta> {
+    // Patrón simple: buscamos cualquier URL que contenga youtube.com o youtu.be.
+    let mut search_from = 0;
+    while search_from < content.len() {
+        // Buscamos "youtube.com" o "youtu.be" en el resto.
+        let yt_idx = find_substring(content, search_from, "youtube.com")
+            .or_else(|| find_substring(content, search_from, "youtu.be"));
+        let Some(yt_pos) = yt_idx else { break };
+
+        // Retrobamos hacia atrás para localizar el inicio de la URL (https:// o //).
+        let has_https = yt_pos >= 8 && content[yt_pos - 8..yt_pos] == *"https://";
+        let has_protocol_rel = !has_https && yt_pos >= 2 && content[yt_pos - 2..yt_pos] == *"//";
+        let url_start = if has_https {
+            yt_pos - 8
+        } else if has_protocol_rel {
+            yt_pos - 2
+        } else {
+            yt_pos
+        };
+
+        // Avançamos hacia adelante para localizar el fin de la URL.
+        let rest = &content[url_start.min(content.len())..];
+        let url_end_rel = rest.find(['"', ' ', '\'', '>']).unwrap_or(rest.len());
+        let url = rest[..url_end_rel].trim().to_string();
+
+        if let Some(id) = extract_yt_id(&url) {
+            return Some(VideoMeta {
+                url,
+                platform: VideoPlatform::Youtube,
+                embed_id: Some(id),
+                duration: None,
+            });
+        }
+        search_from = url_start + 1;
+    }
+    None
+}
+
+/// Busca un substring en una string desde una posición inicial.
+fn find_substring(haystack: &str, from: usize, needle: &str) -> Option<usize> {
+    let from = from.min(haystack.len());
+    haystack[from..].find(needle).map(|i| from + i)
+}
+
+/// Construye el `EpisodeMeta` para un CPT `podcast` desde sus metas WXR.
+///
+/// Consume `number`, `season`, `mp3-url`, `duration`, `anchor-guid`,
+/// `_atareao_podcast_audio_length`, `youtube_url`, `transcript-srt`.
+pub fn map_podcast_episode_meta(item: &WxrItem) -> EpisodeMeta {
+    let mut meta = EpisodeMeta::default();
+
+    // mp3-url: decodificar doble URL-encoding (Anchor).
+    if let Some(raw) = item.meta("mp3-url") {
+        let url = decode_double_url_encoding(raw.trim());
+        if !url.is_empty() {
+            meta.audio = Some(AudioMeta {
+                url,
+                duration: None,
+                guid: None,
+                size_bytes: None,
+                mime: Some("audio/mpeg".to_string()),
+            });
+        }
+    }
+
+    // duration HH:MM:SS → segundos.
+    if let Some(dur) = item.meta("duration") {
+        if let Some(secs) = parse_duration_hms(dur.trim()) {
+            if let Some(audio) = meta.audio.as_mut() {
+                audio.duration = Some(secs);
+            }
+        }
+    }
+
+    // anchor-guid.
+    if let Some(guid) = item.meta("anchor-guid") {
+        let trimmed = guid.trim();
+        if !trimmed.is_empty() {
+            if let Some(audio) = meta.audio.as_mut() {
+                audio.guid = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    // _atareao_podcast_audio_length: PHP serializado → campo `bytes`.
+    if let Some(raw) = item.meta("_atareao_podcast_audio_length") {
+        if let Some(bytes) = parse_php_serialized_bytes(raw.trim()) {
+            if let Some(audio) = meta.audio.as_mut() {
+                audio.size_bytes = Some(bytes);
+            }
+        }
+    }
+
+    // youtube_url → video.
+    if let Some(yt_url) = item.meta("youtube_url") {
+        let trimmed = yt_url.trim();
+        if !trimmed.is_empty() {
+            if let Some(id) = extract_yt_id(trimmed) {
+                meta.video = Some(VideoMeta {
+                    url: trimmed.to_string(),
+                    platform: VideoPlatform::Youtube,
+                    embed_id: Some(id),
+                    duration: None,
+                });
+            }
+        }
+    }
+
+    // transcript-srt → custom.transcript_srt.
+    if let Some(srt) = item.meta("transcript-srt") {
+        let trimmed = srt.trim();
+        if !trimmed.is_empty() {
+            if meta.custom.is_null() || !meta.custom.is_object() {
+                meta.custom = serde_json::json!({});
+            }
+            if let Some(obj) = meta.custom.as_object() {
+                // Clonamos e insertamos (serde_json::Map no permite insertar
+                // una clave nueva a través del IndexMut; hay que usar insert).
+                let mut new_custom = obj.clone();
+                new_custom.insert(
+                    "transcript_srt".to_string(),
+                    serde_json::Value::String(trimmed.to_string()),
+                );
+                meta.custom = serde_json::Value::Object(new_custom);
+            }
+        }
+    }
+
+    // Si no hay audio pero hay youtube_url, creamos un audio mínimo con mime.
+    if meta.audio.is_none() && meta.video.is_some() {
+        meta.audio = Some(AudioMeta {
+            url: String::new(),
+            duration: None,
+            guid: None,
+            size_bytes: None,
+            mime: Some("audio/mpeg".to_string()),
+        });
+    }
+
+    meta
+}
+
+/// Decodifica doble URL-encoding de forma segura (iterativo, máx iteraciones).
+///
+/// Ejemplo: `%252F` → se decodifica `25` → `%` y después `2F` → `/` →
+/// el resultado es `/`. Se decodifica iterativamente hasta estabilizar.
+fn decode_double_url_encoding(input: &str) -> String {
+    let mut current = input.to_string();
+    for _ in 0..5 {
+        let decoded = percent_decode(&current);
+        if decoded == current {
+            break;
+        }
+        current = decoded;
+    }
+    current
+}
+
+/// Decodifica percent-encoding (`%XX` → bytes) de forma segura.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = &bytes[i + 1..i + 3];
+            if let Some(byte) = decode_hex_pair(hex) {
+                result.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        result.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(result).unwrap_or_else(|_| input.to_string())
+}
+
+/// Decodifica un par de bytes hex (`[A-Fa-f0-9]{2}`) a un byte.
+fn decode_hex_pair(pair: &[u8]) -> Option<u8> {
+    if pair.len() != 2 {
+        return None;
+    }
+    let hi = nibble(pair[0]);
+    let lo = nibble(pair[1]);
+    match (hi, lo) {
+        (Some(h), Some(l)) => Some((h << 4) | l),
+        _ => None,
+    }
+}
+
+fn nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Parsea un duración `HH:MM:SS` a segundos.
+fn parse_duration_hms(s: &str) -> Option<i32> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h = parts[0].trim().parse::<i32>().ok();
+    let m = parts[1].trim().parse::<i32>().ok();
+    let sec = parts[2].trim().parse::<i32>().ok();
+    match (h, m, sec) {
+        (Some(hh), Some(mm), Some(ss)) if hh >= 0 && mm >= 0 && ss >= 0 => {
+            Some(hh * 3600 + mm * 60 + ss)
+        }
+        _ => None,
+    }
+}
+
+/// Extrae el campo `bytes` de un PHP serializado `a:1:{s:5:"bytes";i:12345;}`.
+fn parse_php_serialized_bytes(s: &str) -> Option<i64> {
+    // Patrón: i:NUMERO;
+    let mut search = s;
+    while let Some(idx) = search.find("i:") {
+        let rest = &search[idx + 2..];
+        let end = rest.find(';').unwrap_or(rest.len());
+        let num_str = rest[..end].trim();
+        if let Ok(n) = num_str.parse::<i64>() {
+            return Some(n);
+        }
+        search = rest;
+    }
+    None
+}
+
+/// Construye el `EpisodeMeta` para ítems tipo `software`/`aplicaciones` y
+/// tutoriales/capítulos con vídeo embebido.
+///
+/// Extrae la URL de YouTube desde `content:encoded` con prioridad para el
+/// meta `youtube_url` explícito.
+pub fn map_show_episode_meta(item: &WxrItem) -> EpisodeMeta {
+    let mut meta = EpisodeMeta::default();
+    let explicit = item.meta("youtube_url");
+    if let Some(video) = extract_youtube_video(explicit.as_deref(), &item.content_html_raw) {
+        meta.video = Some(video);
+    }
+    meta
+}
+
+/// Serie destino para un ítem WXR según la tabla de mapeo Modelo B.
+///
+/// Devuelve `None` para `page` y `attachment` (van `pages`/`media_files`), y
+/// `Some((slug, SeriesType, title))` para el resto. El tutorial CPT produce una
+/// serie por tutorial con su slug.
+pub fn series_for_item(item: &WxrItem) -> Option<(String, SeriesType, String)> {
+    let post_type = item.post_type.trim().to_lowercase();
+    match post_type.as_str() {
+        "post" => Some(("blog".to_string(), SeriesType::Post, "Blog".to_string())),
+        "podcast" => Some((
+            "podcast".to_string(),
+            SeriesType::Podcast,
+            "Podcast".to_string(),
+        )),
+        "tutorial" => Some((
+            item.slug.trim().to_lowercase(),
+            SeriesType::Show,
+            item.title.clone(),
+        )),
+        "chapter" | "capitulo" => {
+            // Los capítulos pertenecen a la serie del tutorial padre; el slug
+            // de la serie lo resuelve posteriormente (por parent_id). Aquí
+            // devuelve None porque no podemos saber el tutorial slug sin el
+            // contexto del lote.
+            None
+        }
+        "software" => Some((
+            "software".to_string(),
+            SeriesType::Show,
+            "Software".to_string(),
+        )),
+        "aplicacion" | "aplicaciones" => Some((
+            "aplicaciones".to_string(),
+            SeriesType::Show,
+            "Aplicaciones".to_string(),
+        )),
+        "page" | "attachment" => None,
+        _ => {
+            // CPT desconocido: serie con slug = wp:post_type, type Post.
+            let slug = item.post_type.trim().to_lowercase();
+            if slug.is_empty() {
+                None
+            } else {
+                Some((slug, SeriesType::Post, item.title.clone()))
+            }
+        }
+    }
+}
+
+/// Parsea un fichero WXR y devuelve los ítems encontrados (en order).
 ///
 /// Parser por streaming: recorre `<item>` sin cargar el DOM completo.
 /// Tolera namespaces (`wp:`, `content:`, `dc:`) y campos ausentes.
@@ -113,6 +472,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
     let mut in_meta_key = false;
     let mut in_meta_value = false;
     let mut meta_text = String::new();
+    // Estado para <wp:comment>.
+    let mut in_comment = false;
+    let mut current_comment: Option<WxrCommentBuilder> = None;
 
     loop {
         match xml.read_event_into(&mut buf)? {
@@ -122,7 +484,28 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                 if name_ref == b"item" && current.is_none() {
                     current = Some(WxrItemBuilder::default());
                 } else if current.is_some() {
-                    if in_postmeta {
+                    if in_comment {
+                        if let Some(cb) = current_comment.as_mut() {
+                            match name_ref {
+                                b"wp:comment_id" => cb.id = cb.collect(&mut field_text),
+                                b"wp:comment_post_id" => cb.post_id = cb.collect(&mut field_text),
+                                b"wp:comment_author" => {
+                                    cb.author_name = cb.collect(&mut field_text)
+                                }
+                                b"wp:comment_author_email" => {
+                                    cb.author_email = cb.collect_opt(&mut field_text)
+                                }
+                                b"wp:comment_author_url" => {
+                                    cb.author_url = cb.collect_opt(&mut field_text)
+                                }
+                                b"wp:comment_content" => cb.content = cb.collect(&mut field_text),
+                                b"wp:comment_parent" => cb.parent = cb.collect_opt(&mut field_text),
+                                b"wp:comment_approved" => cb.approved = cb.collect(&mut field_text),
+                                b"wp:comment_date" => cb.date = cb.collect(&mut field_text),
+                                _ => {}
+                            }
+                        }
+                    } else if in_postmeta {
                         match name_ref {
                             b"wp:meta_key" => {
                                 in_meta_key = true;
@@ -136,6 +519,11 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                         }
                     } else {
                         match name_ref {
+                            b"wp:comment" => {
+                                in_comment = true;
+                                current_comment = Some(WxrCommentBuilder::default());
+                                field_text.clear();
+                            }
                             b"wp:postmeta" => {
                                 in_postmeta = true;
                                 meta_key = None;
@@ -178,6 +566,12 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                                 &mut field_text,
                                 Field::AttachmentUrl,
                             ),
+                            b"wp:post_parent" => {
+                                start_field(&mut current_field, &mut field_text, Field::ParentId)
+                            }
+                            b"wp:menu_order" => {
+                                start_field(&mut current_field, &mut field_text, Field::MenuOrder)
+                            }
                             _ => {
                                 // Campo no relevante: lo ignoramos (pero no tocamos current_field
                                 // si ya estamos capturando otro, cosa que no ocurre aquí).
@@ -201,7 +595,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
             }
             Event::Text(ref e) => {
                 let text = e.unescape().map_err(ImportError::Xml)?;
-                if in_meta_key || in_meta_value {
+                if in_comment {
+                    field_text.push_str(&text);
+                } else if in_meta_key || in_meta_value {
                     meta_text.push_str(&text);
                 } else if current_field.is_some() {
                     field_text.push_str(&text);
@@ -211,7 +607,9 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                 // En quick-xml 0.36 el decode de BytesCData es crate-private;
                 // el contenido CDATA no tiene escapes XML, así que UTF-8 directo es seguro.
                 let text = String::from_utf8_lossy(e.as_ref()).into_owned();
-                if in_meta_key || in_meta_value {
+                if in_comment {
+                    field_text.push_str(&text);
+                } else if in_meta_key || in_meta_value {
                     meta_text.push_str(&text);
                 } else if current_field.is_some() {
                     field_text.push_str(&text);
@@ -229,8 +627,37 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                     in_postmeta = false;
                     in_meta_key = false;
                     in_meta_value = false;
+                    in_comment = false;
+                    current_comment = None;
                 } else if let Some(item) = current.as_mut() {
-                    if in_postmeta {
+                    if in_comment {
+                        if name_ref == b"wp:comment" {
+                            if let Some(cb) = current_comment.take() {
+                                if cb.approved.trim() != "post-trashed" {
+                                    item.comments.push(cb.build());
+                                }
+                            }
+                            in_comment = false;
+                            field_text.clear();
+                        } else if let Some(cb) = current_comment.as_mut() {
+                            match name_ref {
+                                b"wp:comment_id" => cb.id = cb.take(&mut field_text),
+                                b"wp:comment_post_id" => cb.post_id = cb.take(&mut field_text),
+                                b"wp:comment_author" => cb.author_name = cb.take(&mut field_text),
+                                b"wp:comment_author_email" => {
+                                    cb.author_email = cb.take_opt(&mut field_text)
+                                }
+                                b"wp:comment_author_url" => {
+                                    cb.author_url = cb.take_opt(&mut field_text)
+                                }
+                                b"wp:comment_content" => cb.content = cb.take(&mut field_text),
+                                b"wp:comment_parent" => cb.parent = cb.take_opt(&mut field_text),
+                                b"wp:comment_approved" => cb.approved = cb.take(&mut field_text),
+                                b"wp:comment_date" => cb.date = cb.take(&mut field_text),
+                                _ => {}
+                            }
+                        }
+                    } else if in_postmeta {
                         match name_ref {
                             b"wp:meta_key" => {
                                 in_meta_key = false;
@@ -244,11 +671,13 @@ pub fn parse_wxr_reader<R: std::io::BufRead>(reader: R) -> Result<Vec<WxrItem>, 
                             }
                             b"wp:postmeta" => {
                                 if let (Some(k), Some(v)) = (meta_key.take(), meta_value.take()) {
-                                    if k.trim() == "_thumbnail_id" {
-                                        let v = v.trim().to_string();
-                                        if !v.is_empty() {
-                                            item.thumbnail_id = Some(v);
-                                        }
+                                    let key = k.trim().to_string();
+                                    let value = v.trim().to_string();
+                                    if key == "_thumbnail_id" && !value.is_empty() {
+                                        item.thumbnail_id = Some(value.clone());
+                                    }
+                                    if !key.is_empty() {
+                                        item.postmeta.push(super::WxrMeta { key, value });
                                     }
                                 }
                                 in_postmeta = false;
@@ -291,6 +720,8 @@ enum Field {
     PostDate,
     ContentEncoded,
     AttachmentUrl,
+    ParentId,
+    MenuOrder,
     Category { taxonomy: String, slug: String },
 }
 
@@ -311,6 +742,8 @@ fn field_matches_end(field: &Field, name: &[u8]) -> bool {
             | (Field::PostDate, b"wp:post_date")
             | (Field::ContentEncoded, b"content:encoded")
             | (Field::AttachmentUrl, b"wp:attachment_url")
+            | (Field::ParentId, b"wp:post_parent")
+            | (Field::MenuOrder, b"wp:menu_order")
             | (Field::Category { .. }, b"category")
     )
 }
@@ -329,6 +762,18 @@ fn apply_field(item: &mut WxrItemBuilder, field: Field, value: String) {
             let v = value.trim().to_string();
             if !v.is_empty() {
                 item.attachment_url = Some(v);
+            }
+        }
+        Field::ParentId => {
+            let v = value.trim().to_string();
+            if !v.is_empty() {
+                item.parent_id = Some(v);
+            }
+        }
+        Field::MenuOrder => {
+            let v = value.trim().to_string();
+            if !v.is_empty() {
+                item.menu_order = Some(v);
             }
         }
         Field::Category { taxonomy, slug } => {
@@ -380,13 +825,44 @@ struct WxrItemBuilder {
     status: String,
     post_date: String,
     link: String,
+    parent_id: Option<String>,
+    menu_order: Option<String>,
+    postmeta: Vec<super::WxrMeta>,
     terms: Vec<WxrTerm>,
     thumbnail_id: Option<String>,
     attachment_url: Option<String>,
+    comments: Vec<WxrComment>,
 }
 
 impl WxrItemBuilder {
     fn build(self) -> WxrItem {
+        // El fix: para los comments que no tienen un wp:comment_post_id explícito,
+        // se asigna el post_id del ítem (estándar WXR de WordPress no emite
+        // wp:comment_post_id; los comments son anidados dentro de su <item>).
+        let comments_with_inherited_post_id = self
+            .comments
+            .into_iter()
+            .map(|c| {
+                if c.post_id.trim().is_empty() {
+                    // El comment no tiene un post_id: le asignamos el del ítem.
+                    WxrComment {
+                        comment_id: c.comment_id,
+                        post_id: self.post_id.clone(),
+                        author_name: c.author_name,
+                        author_email: c.author_email,
+                        author_url: c.author_url,
+                        content: c.content,
+                        parent_id: c.parent_id,
+                        status: c.status,
+                        created_at: c.created_at,
+                    }
+                } else {
+                    // El comment ya tiene un post_id explícito: lo preserva.
+                    c
+                }
+            })
+            .collect::<Vec<_>>();
+
         WxrItem {
             post_id: self.post_id,
             post_type: self.post_type,
@@ -396,9 +872,75 @@ impl WxrItemBuilder {
             status: self.status,
             post_date: self.post_date,
             link: self.link,
+            parent_id: self.parent_id,
+            menu_order: self.menu_order,
+            postmeta: self.postmeta,
             terms: self.terms,
             thumbnail_id: self.thumbnail_id,
             attachment_url: self.attachment_url,
+            comments: comments_with_inherited_post_id,
+        }
+    }
+}
+
+/// Acumulador temporal de los campos de un `<wp:comment>` del WXR.
+#[derive(Debug, Default)]
+struct WxrCommentBuilder {
+    id: String,
+    post_id: String,
+    author_name: String,
+    author_email: Option<String>,
+    author_url: Option<String>,
+    content: String,
+    parent: Option<String>,
+    approved: String,
+    date: String,
+}
+
+impl WxrCommentBuilder {
+    /// Acaptura el texto actual y lo limpia, devolven como `String`.
+    fn take(&mut self, text: &mut String) -> String {
+        let v = std::mem::take(text).trim().to_string();
+        v
+    }
+
+    /// Como `Option<String>`: `None` si vacío.
+    fn take_opt(&mut self, text: &mut String) -> Option<String> {
+        let v = self.take(text);
+        if v.is_empty() {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    /// Alias de [`take`] para el rama de `Start` (consistencia de nombres).
+    fn collect(&mut self, text: &mut String) -> String {
+        self.take(text)
+    }
+
+    /// Alias de [`take_opt`].
+    fn collect_opt(&mut self, text: &mut String) -> Option<String> {
+        self.take_opt(text)
+    }
+
+    fn build(self) -> WxrComment {
+        // `wp:comment_parent=0` significa "sin padre" (no hilo): lo nullificamos.
+        let parent = match self.parent.as_deref().map(str::trim) {
+            Some(v) if v.is_empty() || v == "0" => None,
+            Some(v) => Some(v.to_string()),
+            None => None,
+        };
+        WxrComment {
+            comment_id: self.id.trim().to_string(),
+            post_id: self.post_id.trim().to_string(),
+            author_name: self.author_name.trim().to_string(),
+            author_email: self.author_email,
+            author_url: self.author_url,
+            content: self.content,
+            parent_id: parent,
+            status: self.approved.trim().to_string(),
+            created_at: self.date.trim().to_string(),
         }
     }
 }
@@ -408,18 +950,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn map_post_type_defaults_to_post() {
-        let empty: HashMap<String, String> = HashMap::new();
-        assert_eq!(map_post_type("unknown", &empty), PostType::Post);
-    }
-
-    #[test]
     fn map_status_unknown_defaults_to_draft() {
         assert_eq!(map_status("weird"), MappedStatus::Draft);
     }
 
     #[test]
     fn mapped_skip_becomes_none() {
-        assert_eq!(mapped_status_to_post_status(MappedStatus::Skip), None);
+        assert_eq!(mapped_status_to_episode_status(MappedStatus::Skip), None);
     }
 }

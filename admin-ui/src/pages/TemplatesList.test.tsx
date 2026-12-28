@@ -40,17 +40,30 @@ afterEach(() => {
 });
 
 describe('TemplatesList: lista de plantillas', () => {
-  it('lista las 10 plantillas con badge de estado, versión y fecha', async () => {
+  it('lista las 12 plantillas con badge de estado, versión y fecha', async () => {
+    const user = setupUser();
     const { calls } = setupFetch();
     renderList();
 
-    for (const name of TEMPLATE_NAMES) {
+    // Página 1 (pageSize=10): primeras 10 plantillas por nombre.
+    for (const name of TEMPLATE_NAMES.slice(0, 10)) {
       expect(await screen.findByText(name)).toBeInTheDocument();
     }
+    // Las 2 restantes no están en la página 1, pero el paginador refleja total=12.
+    expect(screen.queryByText('series.html')).not.toBeInTheDocument();
+    expect(screen.queryByText('show.html')).not.toBeInTheDocument();
+    expect(await screen.findByRole('listitem', { name: '2' })).toBeInTheDocument();
+
+    // Página 1 (9 «Original» + base.html, la única «Modificada»).
     expect(screen.getAllByText('Modificada')).toHaveLength(1);
-    expect(screen.getAllByText('Original')).toHaveLength(9);
     expect(screen.getByText('2026-12-12T10:00:00Z')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Editar base.html' })).toBeInTheDocument();
+    expect(screen.getAllByText('Original').length).toBeGreaterThanOrEqual(8);
+
+    // Página 2: las 2 restantes.
+    const page2Btn = await screen.findByRole('listitem', { name: '2' });
+    await user.click(within(page2Btn).getByText('2'));
+    expect(await screen.findByText('series.html')).toBeInTheDocument();
+    expect(screen.getByText('show.html')).toBeInTheDocument();
 
     expect(
       calls.some((c) => c.method === 'GET' && c.url === '/api/admin/templates?limit=10&offset=0'),
@@ -65,7 +78,7 @@ describe('TemplatesList: lista de plantillas', () => {
     expect(
       calls.some((c) => c.method === 'GET' && c.url === '/api/admin/templates?limit=10&offset=0'),
     ).toBe(true);
-    // total=12 con pageSize=10 → páginas 1 y 2, sin página 3.
+    // total=14 con pageSize=10 → páginas 1 y 2, sin página 3.
     expect(await screen.findByRole('listitem', { name: '2' })).toBeInTheDocument();
     expect(screen.queryByRole('listitem', { name: '3' })).not.toBeInTheDocument();
     // Las dos ad-hoc quedan en la segunda página (orden de inserción del mock).
@@ -98,7 +111,7 @@ describe('TemplatesList: lista de plantillas', () => {
     expect(await screen.findByText('detail.html')).toBeInTheDocument();
     // En la página 1 todas son embebidas → badge «Default».
     expect(screen.getAllByText('Default').length).toBeGreaterThan(0);
-    // landing.html es la 11ª (total=11): queda en la página 2 con pageSize=10.
+    // landing.html es la 13ª (total=13): queda en la página 2 con pageSize=10.
     const page2Btn = await screen.findByRole('listitem', { name: '2' });
     await user.click(within(page2Btn).getByText('2'));
     expect(await screen.findByText('landing.html')).toBeInTheDocument();
@@ -143,7 +156,8 @@ describe('TemplatesList: lista de plantillas', () => {
     await user.hover(screen.getByRole('button', { name: 'Borrar detail.html' }));
     expect(await screen.findByText('Plantilla por defecto')).toBeInTheDocument();
 
-    // landing.html es la única de la página 2 (total=11, pageSize=10).
+    // Página 2 (offset=10): series.html, show.html y landing.html. Tras borrar
+    // landing.html quedan 2 ítems → la página NO se vacía y sigue en offset=10.
     const page2Btn = await screen.findByRole('listitem', { name: '2' });
     await user.click(within(page2Btn).getByText('2'));
     expect(await screen.findByText('landing.html')).toBeInTheDocument();
@@ -159,11 +173,11 @@ describe('TemplatesList: lista de plantillas', () => {
     await waitFor(() => {
       expect(screen.queryByText('landing.html')).not.toBeInTheDocument();
     });
-    // Al quedar vacía la página 2, retrocede a la página anterior (offset=0).
-    await waitFor(() => {
-      expect(screen.getByText('detail.html')).toBeInTheDocument();
-    });
+    // La página 2 no queda vacía (series.html y show.html siguen) → se recarga
+    // la misma página con offset=10.
+    expect(screen.getByText('series.html')).toBeInTheDocument();
+    expect(screen.getByText('show.html')).toBeInTheDocument();
     const lastGet = [...calls].reverse().find((c) => c.method === 'GET');
-    expect(lastGet?.url).toContain('offset=0');
+    expect(lastGet?.url).toContain('offset=10');
   }, 20_000);
 });

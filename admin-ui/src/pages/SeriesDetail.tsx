@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Button,
-  Collapse,
   Drawer,
   Empty,
   Form,
   Input,
   InputNumber,
   Modal,
+  Pagination,
+  Popconfirm,
   Select,
   Space,
   Tabs,
-  Tag,
   Typography,
   message,
 } from 'antd';
@@ -24,20 +24,52 @@ import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import CommentThread from '../components/CommentThread';
 import type { CommentAction } from '../components/CommentThread';
+import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
+import { useSeriesDetail, useUpdateSeries, useArchiveSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useReorderEpisodes } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
-import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import type { NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
+import {
+  SERIES_STATUS_LABELS,
+  SERIES_TYPE_LABELS,
+} from '../utils/series-labels.ts';
+import { listTemplates } from '../api/templates.ts';
+import type { TemplateSummary } from '../types/templates.ts';
 
 const { Text } = Typography;
 const { TextArea } = Input;
+
+/** Campos ordenables de episodios (#120); whitelist coincidente con el backend. */
+type EpisodeSortField = 'season' | 'number' | 'status' | 'title';
+
+const EPISODE_SORT_OPTIONS: { value: EpisodeSortField; label: string }[] = [
+  { value: 'season', label: 'Temporada' },
+  { value: 'number', label: 'Número' },
+  { value: 'status', label: 'Estado' },
+  { value: 'title', label: 'Título' },
+];
+
+const EPISODE_STATUS_OPTIONS: { value: string; label: string }[] = [
+  { value: 'draft', label: 'Borrador' },
+  { value: 'published', label: 'Publicado' },
+  { value: 'scheduled', label: 'Programado' },
+  { value: 'archived', label: 'Archivado' },
+];
+
+/** URL pública de una serie; en dev Vite apunta al backend (mismo patrón que SeriesList). */
+function publicSeriesUrl(slug: string): string {
+  const path = `/${slug}/`;
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
+}
 
 interface SeriesGeneralForm {
   title: string;
   description?: string;
   status: SeriesStatus;
   sort_order?: number | null;
+  template: string;
+  episode_template: string | null;
 }
 
 interface EpisodeFormValues {
@@ -65,6 +97,8 @@ function toSeriesPayload(
     allow_comments_on_intro?: boolean;
     default_season?: number;
     status: string;
+    template: string;
+    episode_template: string | null;
   },
   patch: Partial<NewSeriesPayload>,
 ): NewSeriesPayload {
@@ -83,25 +117,63 @@ function toSeriesPayload(
     allow_comments_on_intro: patch.allow_comments_on_intro ?? base.allow_comments_on_intro ?? true,
     default_season: patch.default_season ?? base.default_season ?? 1,
     status: patch.status ?? base.status,
+    template: patch.template ?? base.template ?? 'series.html',
+    episode_template: patch.episode_template ?? base.episode_template ?? null,
   };
 }
 
 export function SeriesDetail() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const isMobile = useIsMobile();
 
   const { data: series, isLoading, error } = useSeriesDetail(id);
   const updateSeries = useUpdateSeries();
+  const archiveSeries = useArchiveSeries();
 
   const seriesIdNum = series?.id;
+
+  // Paginación/filtros/orden de episodios (#120): todo se resuelve en backend.
+  const [epPage, setEpPage] = useState(1);
+  const [epPageSize, setEpPageSize] = useState(10);
+  const [epSeason, setEpSeason] = useState<number | undefined>(undefined);
+  const [epStatus, setEpStatus] = useState<string | undefined>(undefined);
+  const [epQ, setEpQ] = useState('');
+  const [epSort, setEpSort] = useState<EpisodeSortField>('season');
+  const [epOrder, setEpOrder] = useState<'asc' | 'desc'>('desc');
+
+  const epOffset = (epPage - 1) * epPageSize;
   const { data: episodesData, isLoading: episodesLoading, error: episodesError } = useEpisodes(seriesIdNum, {
-    limit: 200,
-    offset: 0,
+    limit: epPageSize,
+    offset: epOffset,
+    season: epSeason,
+    status: epStatus,
+    q: epQ || undefined,
+    sort: epSort,
+    order: epOrder,
   });
 // react-query (useEpisodes) devuelve `data` reference-stable entre renders, así
 // que el memo evita recrear el array `[]` en cada render y estabiliza las
 // dependencias de abajo (#97).
   const episodes = useMemo(() => episodesData?.items ?? [], [episodesData]);
+  const epTotal = episodesData?.total ?? 0;
+
+  // Si la página actual queda vacía tras borrar/filtrar, retroceder.
+  useEffect(() => {
+    if (!episodesLoading && episodes.length === 0 && epPage > 1 && epTotal > 0) {
+      setEpPage((p) => Math.max(1, p - 1));
+    }
+  }, [episodesLoading, episodes.length, epPage, epTotal]);
+
+  // Temporadas disponibles para el filtro (a partir de la página actual).
+  const seasonOptions = useMemo(() => {
+    const seasons = Array.from(new Set(episodes.map((e) => e.season))).sort((a, b) => b - a);
+    return seasons.map((season) => ({ value: season, label: `Temporada ${season}` }));
+  }, [episodes]);
+
+  // Reorder drag-drop solo tiene sentido sin filtros/orden y en la página 1:
+  // dnd-kit no puede mover episodios entre páginas (#120).
+  const reorderEnabled = epPage === 1 && !epSeason && !epStatus && !epQ;
 
   const createEpisode = useCreateEpisode(seriesIdNum ?? 0);
   const publishEpisode = usePublishEpisode();
@@ -110,6 +182,34 @@ export function SeriesDetail() {
   const [generalForm] = Form.useForm<SeriesGeneralForm>();
   const [introMd, setIntroMd] = useState('');
   const [introDirty, setIntroDirty] = useState(false);
+
+  // Plantillas disponibles para los selects de plantilla.
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTemplates() {
+      setTemplatesLoading(true);
+      setTemplatesError(null);
+      try {
+        // Sin limit el backend aplica su default (20) y el selector
+        // quedaría truncado si hubiera más plantillas: pedir un límite
+        // amplio explícito para ofrecerlas todas.
+        const { items } = await listTemplates({ limit: 200 });
+        if (!cancelled) setTemplates(items);
+      } catch {
+        if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');
+      } finally {
+        if (!cancelled) setTemplatesLoading(false);
+      }
+    }
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Episodio: modal/drawer de creación
   const [episodeFormOpen, setEpisodeFormOpen] = useState(false);
@@ -127,6 +227,8 @@ export function SeriesDetail() {
         description: series.description ?? '',
         status: series.status,
         sort_order: series.sort_order ?? 0,
+        template: series.template ?? 'series.html',
+        episode_template: series.episode_template ?? null,
       });
       setIntroMd(series.intro_content_md ?? '');
       setIntroDirty(false);
@@ -190,6 +292,8 @@ export function SeriesDetail() {
         title: values.title.trim(),
         description: values.description?.trim() || null,
         status: values.status,
+        template: values.template ?? 'series.html',
+        episode_template: values.episode_template ?? null,
         // sort_order no forma parte de NewSeriesPayload; se gestiona via reorder endpoint.
       });
       await updateSeries.mutateAsync({ id: String(series.id), payload });
@@ -204,6 +308,17 @@ export function SeriesDetail() {
       message.error(err instanceof Error ? err.message : 'Error al guardar la serie');
     }
   }, [series, generalForm, updateSeries]);
+
+  const handleArchive = useCallback(async () => {
+    if (!series) return;
+    try {
+      await archiveSeries.mutateAsync(String(series.id));
+      message.success('Serie archivada');
+      navigate('/admin/series');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Error al archivar la serie');
+    }
+  }, [series, archiveSeries, navigate]);
 
   const handleSaveIntro = useCallback(async () => {
     if (!series) return;
@@ -365,15 +480,83 @@ export function SeriesDetail() {
           </Form.Item>
           <Form.Item label="Estado" name="status" rules={[{ required: true, message: 'El estado es obligatorio' }]}>
             <Select
-              options={[
-                { value: 'active', label: 'Activa' },
-                { value: 'archived', label: 'Archivada' },
-              ]}
+              options={(Object.keys(SERIES_STATUS_LABELS) as SeriesStatus[]).map((value) => ({
+                value,
+                label: SERIES_STATUS_LABELS[value],
+              }))}
             />
           </Form.Item>
           <Form.Item label="Orden (sort_order)" name="sort_order" extra="Valor informativo; el reordenado global se gestiona desde el listado de series.">
             <InputNumber min={0} style={{ width: isMobile ? '100%' : 200 }} />
           </Form.Item>
+          <FormField
+            label="Plantilla de la landing"
+            htmlFor="series-template"
+            extra={
+              templatesError ? (
+                <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+              ) : (
+                <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+                  Plantilla HTML para la página de inicio de la serie.
+                </div>
+              )
+            }
+          >
+            <Form.Item name="template" noStyle>
+              <Select
+                id="series-template"
+                aria-label="Plantilla de la landing"
+                loading={templatesLoading}
+                options={[
+                  ...templates
+                    .filter((t) => t.selectable_series === true)
+                    .map((t) => ({ value: t.name, label: t.name })),
+                  // Si el valor guardado no está en la lista seleccionable, conservarlo.
+                  ...(generalForm.getFieldValue('template') &&
+                  !templates.some((t) => t.selectable_series === true && t.name === generalForm.getFieldValue('template'))
+                    ? [{ value: generalForm.getFieldValue('template'), label: `${generalForm.getFieldValue('template')} (guardada)` }]
+                    : []),
+                ]}
+              />
+            </Form.Item>
+          </FormField>
+          <FormField
+            label="Plantilla por defecto de episodios"
+            htmlFor="series-episode-template"
+            extra={
+              templatesError ? (
+                <div style={{ color: '#ff4d4f' }}>{templatesError}</div>
+              ) : (
+                <div style={{ color: '#8c8c8c', fontSize: 12 }}>
+                  Plantilla para los episodios nuevos de esta serie. «Automática» usa la del tipo.
+                </div>
+              )
+            }
+          >
+            <Form.Item
+              name="episode_template"
+              noStyle
+              getValueProps={(v: string | null) => ({ value: v ?? '__automatic__' })}
+              getValueFromEvent={(v: string | null | undefined) => (v === '__automatic__' ? null : (v ?? null))}
+            >
+              <Select
+                id="series-episode-template"
+                aria-label="Plantilla por defecto de episodios"
+                loading={templatesLoading}
+                options={[
+                  { value: '__automatic__', label: 'Automática por tipo de serie' },
+                  ...templates
+                    .filter((t) => t.selectable === true)
+                    .map((t) => ({ value: t.name, label: t.name })),
+                  // Si el valor guardado no está en la lista seleccionable, conservarlo.
+                  ...(generalForm.getFieldValue('episode_template') &&
+                  !templates.some((t) => t.selectable === true && t.name === generalForm.getFieldValue('episode_template'))
+                    ? [{ value: generalForm.getFieldValue('episode_template'), label: `${generalForm.getFieldValue('episode_template')} (guardada)` }]
+                    : []),
+                ]}
+              />
+            </Form.Item>
+          </FormField>
           <Button type="primary" onClick={() => void handleSaveGeneral()} loading={updateSeries.isPending}>
             Guardar cambios
           </Button>
@@ -424,58 +607,89 @@ export function SeriesDetail() {
           ) : null}
 
           {episodesBySeasonNote}
+          <Space wrap style={{ width: '100%' }}>
+            <Input.Search
+              placeholder="Buscar por título"
+              aria-label="Buscar episodio por título"
+              allowClear
+              style={{ width: isMobile ? '100%' : 220 }}
+              onSearch={(value: string) => {
+                setEpQ(value.trim());
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Filtrar episodios por temporada"
+              placeholder="Temporada"
+              allowClear
+              style={{ width: isMobile ? '100%' : 140 }}
+              options={seasonOptions}
+              onChange={(value?: number) => {
+                setEpSeason(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Filtrar episodios por estado"
+              placeholder="Estado"
+              allowClear
+              style={{ width: isMobile ? '100%' : 140 }}
+              options={EPISODE_STATUS_OPTIONS}
+              onChange={(value?: string) => {
+                setEpStatus(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Ordenar episodios por"
+              style={{ width: isMobile ? '100%' : 170 }}
+              value={epSort}
+              options={EPISODE_SORT_OPTIONS}
+              onChange={(value: EpisodeSortField) => {
+                setEpSort(value);
+                setEpPage(1);
+              }}
+            />
+            <Select
+              aria-label="Dirección del orden de episodios"
+              style={{ width: isMobile ? '100%' : 110 }}
+              value={epOrder}
+              options={[
+                { value: 'desc', label: 'Desc' },
+                { value: 'asc', label: 'Asc' },
+              ]}
+              onChange={(value: string) => {
+                setEpOrder(value as 'asc' | 'desc');
+                setEpPage(1);
+              }}
+            />
+          </Space>
+
           <SeasonEpisodeTable
             episodes={episodes}
-            onReorder={handleReorder}
+            onReorder={reorderEnabled ? handleReorder : undefined}
+            onEdit={(episodeId) => navigate(`/admin/episodes/${episodeId}`)}
+            onPublish={(episodeId) => void handlePublishEpisode(episodeId)}
+            publishingId={
+              publishEpisode.isPending && typeof publishEpisode.variables === 'number'
+                ? publishEpisode.variables
+                : undefined
+            }
             loading={episodesLoading}
-            reorderDisabled={reorderEpisodes.isPending}
+            reorderDisabled={reorderEpisodes.isPending || !reorderEnabled}
           />
 
-          {episodes.length > 0 ? (
-            <Collapse
-              items={[
-                {
-                  key: 'publish',
-                  label: 'Publicar episodios (acción inline)',
-                  children: (
-                    <Space direction="vertical" style={{ display: 'flex', width: '100%' }}>
-                      {episodes.map((ep: Episode) => (
-                        <div
-                          key={ep.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '6px 0',
-                            borderBottom: '1px solid #f0f0f0',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <Space size="small" wrap>
-                            <Text>{ep.number}. {ep.title}</Text>
-                            <Tag color={ep.status === 'published' ? 'green' : ep.status === 'draft' ? 'default' : 'orange'}>
-                              {ep.status}
-                            </Tag>
-                            <Text type="secondary">T{ep.season}</Text>
-                          </Space>
-                          <Button
-                            size="small"
-                            type="primary"
-                            disabled={ep.status === 'published'}
-                            loading={publishEpisode.isPending && publishEpisode.variables === ep.id}
-                            onClick={() => void handlePublishEpisode(ep.id)}
-                          >
-                            {ep.status === 'published' ? 'Publicado' : 'Publicar'}
-                          </Button>
-                        </div>
-                      ))}
-                    </Space>
-                  ),
-                },
-              ]}
-            />
-          ) : null}
+          <Pagination
+            current={epPage}
+            pageSize={epPageSize}
+            total={epTotal}
+            showSizeChanger={!isMobile}
+            size={isMobile ? 'small' : undefined}
+            onChange={(p: number, ps: number) => {
+              setEpPage(p);
+              setEpPageSize(ps);
+            }}
+          />
         </Space>
       ),
     },
@@ -558,7 +772,32 @@ export function SeriesDetail() {
     <div>
       <PageHeader
         title={series.title}
-        description={`Serie (${series.type}) · ${series.status === 'active' ? 'Activa' : 'Archivada'}`}
+        description={`Serie (${SERIES_TYPE_LABELS[series.type] ?? series.type}) · ${SERIES_STATUS_LABELS[series.status] ?? series.status}`}
+        extra={
+          <Space>
+            {series.status === 'published' ? (
+              <Button
+                href={publicSeriesUrl(series.slug)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Mostrar"
+              >
+                Mostrar
+              </Button>
+            ) : null}
+            <Popconfirm
+              title="¿Archivar esta serie?"
+              description="Podrás restaurarla cambiándole el estado desde el filtro."
+              okText="Archivar"
+              cancelText="Cancelar"
+              onConfirm={() => void handleArchive()}
+            >
+              <Button aria-label="Archivar" loading={archiveSeries.isPending}>
+                Archivar
+              </Button>
+            </Popconfirm>
+          </Space>
+        }
       />
 
       <Tabs

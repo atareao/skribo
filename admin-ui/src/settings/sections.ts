@@ -13,7 +13,8 @@ export interface SettingsSectionDef {
 }
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
-  { key: 'site', label: 'Sitio', categories: ['general', 'seo'] },
+  { key: 'general', label: 'General', categories: ['general'] },
+  { key: 'seo', label: 'SEO', categories: ['seo'] },
   { key: 'media', label: 'Multimedia', categories: ['media'] },
   { key: 'auth', label: 'Autenticación (OIDC)', categories: ['auth'] },
   {

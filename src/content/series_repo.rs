@@ -25,13 +25,17 @@ pub struct NewSeries {
     pub allow_comments_on_intro: bool,
     pub default_season: i16,
     pub status: SeriesStatus,
+    /// Plantilla de la landing (`None` → `'series.html'` en create).
+    pub template: Option<String>,
+    /// Plantilla por defecto de los episodios (`None` → NULL/auto).
+    pub episode_template: Option<String>,
 }
 
 /// Query para columnas de serie.
 const SERIES_COLUMNS: &str = "id, slug, type, title, description, description_html,
     cover_image, seo_title, seo_description, seo_json_ld, intro_content_md,
     intro_content_html, allow_comments_on_intro, default_season, sort_order,
-    status, created_at, updated_at";
+    status, created_at, updated_at, template, episode_template";
 
 // Normaliza y valida un slug de serie.
 pub fn normalize_series_slug(raw: &str) -> AppResult<String> {
@@ -80,8 +84,8 @@ pub async fn create(pool: &SqlitePool, input: &NewSeries) -> AppResult<Series> {
         "INSERT INTO series (slug, type, title, description, description_html,
             cover_image, seo_title, seo_description, seo_json_ld, intro_content_md,
             intro_content_html, allow_comments_on_intro, default_season, sort_order,
-            status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            status, created_at, updated_at, template, episode_template)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&slug)
     .bind(input.r#type.to_string().as_str())
@@ -100,6 +104,14 @@ pub async fn create(pool: &SqlitePool, input: &NewSeries) -> AppResult<Series> {
     .bind(input.status.to_string())
     .bind(&now)
     .bind(&now)
+    .bind(
+        input
+            .template
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("series.html"),
+    )
+    .bind(input.episode_template.as_deref())
     .execute(pool)
     .await;
 
@@ -139,19 +151,26 @@ pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> AppResult<Series> {
     }
 }
 
-// Lista series con filtros opcionales.
+// Lista series con filtros opcionales y paginación opcional (limit/offset).
+// Devuelve `(items, total)`: `total` es el recuento real con los mismos
+// filtros (COUNT), no `items.len()`. Sin `limit` se devuelve todo.
 pub async fn list(
     pool: &SqlitePool,
     r#type: Option<SeriesType>,
     status: Option<SeriesStatus>,
-) -> AppResult<Vec<Series>> {
-    let mut where_clauses: Vec<&str> = Vec::new();
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> AppResult<(Vec<Series>, i64)> {
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
 
-    if r#type.is_some() {
-        where_clauses.push("type = ?");
+    if let Some(t) = r#type.as_ref() {
+        where_clauses.push("type = ?".to_string());
+        binds.push(t.to_string());
     }
-    if status.is_some() {
-        where_clauses.push("status = ?");
+    if let Some(s) = status.as_ref() {
+        where_clauses.push("status = ?".to_string());
+        binds.push(s.to_string());
     }
 
     let where_sql = if where_clauses.is_empty() {
@@ -160,27 +179,45 @@ pub async fn list(
         format!(" WHERE {}", where_clauses.join(" AND "))
     };
 
-    let sql = format!(
+    // Total real con los mismos filtros.
+    let count_sql = format!("SELECT COUNT(*) as cnt FROM series{where_sql}");
+    let mut cq = sqlx::query(&count_sql);
+    for b in &binds {
+        cq = cq.bind(b);
+    }
+    let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
+    let total: i64 = sqlx::Row::get(&count_row, "cnt");
+
+    // Página solicitada.
+    let limit = limit.filter(|l| *l > 0);
+    let offset = offset.filter(|o| *o > 0);
+    let mut page_sql = format!(
         "SELECT {SERIES_COLUMNS} FROM series{where_sql} ORDER BY sort_order, created_at DESC"
     );
-
-    let type_bind = r#type.as_ref().map(|t| t.to_string());
-    let status_bind = status.as_ref().map(|s| s.to_string());
-    let mut q = sqlx::query(&sql);
-    if let Some(t) = type_bind.as_deref() {
-        q = q.bind(t);
+    if limit.is_some() {
+        page_sql.push_str(" LIMIT ?");
     }
-    if let Some(s) = status_bind.as_deref() {
-        q = q.bind(s);
+    if offset.is_some() {
+        page_sql.push_str(" OFFSET ?");
+    }
+    let mut q = sqlx::query(&page_sql);
+    for b in &binds {
+        q = q.bind(b);
+    }
+    if let Some(l) = limit {
+        q = q.bind(l);
+    }
+    if let Some(o) = offset {
+        q = q.bind(o);
     }
 
     let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
-    Ok(rows.iter().map(map_series_row).collect())
+    Ok((rows.iter().map(map_series_row).collect(), total))
 }
 
 // Lista series por tipo.
-pub async fn list_by_type(pool: &SqlitePool, r#type: SeriesType) -> AppResult<Vec<Series>> {
-    list(pool, Some(r#type), None).await
+pub async fn list_by_type(pool: &SqlitePool, r#type: SeriesType) -> AppResult<(Vec<Series>, i64)> {
+    list(pool, Some(r#type), None, None, None).await
 }
 
 // Actualiza una serie.
@@ -196,6 +233,8 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
             description_html = ?, cover_image = ?, seo_title = ?, seo_description = ?,
             seo_json_ld = ?, intro_content_md = ?, intro_content_html = ?,
             allow_comments_on_intro = ?, default_season = ?, status = ?,
+            template = COALESCE(NULLIF(?, ''), 'series.html'),
+            episode_template = ?,
             updated_at = ? WHERE id = ?",
     )
     .bind(&slug)
@@ -212,6 +251,8 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
     .bind(input.allow_comments_on_intro)
     .bind(input.default_season)
     .bind(input.status.to_string())
+    .bind(input.template.as_deref().unwrap_or(""))
+    .bind(input.episode_template.as_deref())
     .bind(&now)
     .bind(id)
     .execute(pool)
@@ -224,18 +265,24 @@ pub async fn update(pool: &SqlitePool, id: &str, input: &NewSeries) -> AppResult
     get_by_id(pool, id).await
 }
 
-/// Elimina una serie.
-pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
-    // Verificar existencia
+/// Archivo suave de una serie: `status='archived'` sin borrar la fila ni
+/// sus episodios (soft delete, #125). Idempotente.
+pub async fn archive(pool: &SqlitePool, id: &str) -> AppResult<Series> {
+    // Verificar existencia (404 si no existe).
     let _ = get_by_id(pool, id).await?;
 
-    sqlx::query("DELETE FROM series WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(AppError::Database)?;
+    let result = sqlx::query(
+        "UPDATE series SET status = 'archived', updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(id)
+    .execute(pool)
+    .await;
 
-    Ok(())
+    if let Err(e) = result {
+        return Err(map_db_error(e));
+    }
+
+    get_by_id(pool, id).await
 }
 
 /// Reordena una serie (actualiza sort_order).
@@ -282,6 +329,17 @@ fn map_series_row(row: &sqlx::sqlite::SqliteRow) -> Series {
         status: series_status,
         created_at: row.try_get("created_at").unwrap_or_default(),
         updated_at: row.try_get("updated_at").unwrap_or_default(),
+        canonical_url: row.try_get("canonical_url").ok().flatten(),
+        og_title: row.try_get("og_title").ok().flatten(),
+        og_description: row.try_get("og_description").ok().flatten(),
+        robots_noindex: row.try_get("robots_noindex").unwrap_or(0),
+        focus_keyword: row.try_get("focus_keyword").ok().flatten(),
+        template: row
+            .try_get::<Option<String>, _>("template")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "series.html".to_string()),
+        episode_template: row.try_get("episode_template").ok().flatten(),
     }
 }
 

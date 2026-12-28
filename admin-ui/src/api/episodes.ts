@@ -1,10 +1,26 @@
 import type { Episode, ListEpisodesResponse, NewEpisodePayload } from '../types/content';
 
-export async function listEpisodesBySeries(seriesId: number, params: { limit?: number; offset?: number; status?: string } = {}): Promise<ListEpisodesResponse> {
+export interface ListEpisodesParams {
+  limit?: number;
+  offset?: number;
+  status?: string;
+  season?: number;
+  number?: number;
+  q?: string;
+  sort?: string;
+  order?: string;
+}
+
+export async function listEpisodesBySeries(seriesId: number, params: ListEpisodesParams = {}): Promise<ListEpisodesResponse> {
   const search = new URLSearchParams();
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
   if (params.status !== undefined) search.set('status', params.status);
+  if (params.season !== undefined) search.set('season', String(params.season));
+  if (params.number !== undefined) search.set('number', String(params.number));
+  if (params.q !== undefined && params.q !== '') search.set('q', params.q);
+  if (params.sort !== undefined) search.set('sort', params.sort);
+  if (params.order !== undefined) search.set('order', params.order);
   const qs = search.toString();
   const url = `/api/admin/series/${seriesId}/episodes${qs ? `?${qs}` : ''}`;
 
@@ -25,7 +41,7 @@ export async function listEpisodesBySeries(seriesId: number, params: { limit?: n
   return resp.json() as Promise<ListEpisodesResponse>;
 }
 
-export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: Record<string, unknown> | null }): Promise<Episode> {
+export async function createEpisode(seriesId: number, payload: { number?: number | null; season?: number | null; slug?: string | null; title: string; content_md: string; content_html?: string | null; excerpt?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; status?: string | null; published_at?: string | null; meta?: Record<string, unknown> | null; template?: string | null }): Promise<Episode> {
   const resp = await fetch(`/api/admin/series/${seriesId}/episodes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

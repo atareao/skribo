@@ -45,7 +45,7 @@ impl FromStr for EpisodeStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Episode {
     pub id: i64,
-    pub series_id: i64,
+    pub series_id: Option<i64>,
     pub number: i32,
     pub season: i16,
     pub slug: String,
@@ -63,4 +63,12 @@ pub struct Episode {
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
+    pub canonical_url: Option<String>,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub robots_noindex: i32,
+    pub focus_keyword: Option<String>,
+    /// Plantilla del episodio (cascada #116): `None` = automático
+    /// (`series.episode_template` → default por tipo de serie).
+    pub template: Option<String>,
 }

@@ -6,13 +6,84 @@ Define la API REST JSON para la gestión de series, episodios, páginas, comenta
 ## Requirements
 
 ### Requirement: Gestión de Series
-La API admin SHALL exponer CRUD completo para series (`/series`), incluyendo endpoints para listar, crear, obtener, actualizar y eliminar series, soportando paginación y filtros (tipo, estado). La creación requiere un `slug` único y un tipo (`SeriesType`) definido, y la eliminación es suave (`status=archived`) a menos que existan episodios.
+
+El sistema SHALL proveer CRUD completo de Series vía `/api/admin/series`:
+
+- `GET /api/admin/series` — listado con paginación real en SQL (`limit`,
+  `offset`) y filtros por `type` y `status`. La respuesta SHALL incluir
+  `items`, `total` (recuento real con los mismos filtros, no `items.len()`),
+  `limit` y `offset`.
+- `POST /api/admin/series` — creación.
+- `GET /api/admin/series/:id` — detalle.
+- `PUT /api/admin/series/:id` — actualización.
+- `DELETE /api/admin/series/:id` — **borrado suave**: SHALL marcar la serie
+  `status='archived'` sin eliminar la fila ni sus episodios, y responder
+  `{"ok":true,"status":"archived"}`. La operación SHALL ser idempotente
+  (archivar una serie ya archivada → 200) y 404 si la serie no existe.
+
+Filtros:
+
+- `type`: uno de `post`, `podcast`, `show` (los únicos del schema). Valor
+  desconocido → fallback silencioso a `post` (comportamiento actual tolerante).
+- `status`: uno de `draft`, `published`, `archived`. Valor desconocido →
+  fallback silencioso a `draft` (comportamiento actual tolerante).
+
 #### Scenario: Creación de serie valida slug único
+
 - **GIVEN** no hay series con el slug "blog"
 - **WHEN** se llama a POST `/api/admin/series` con `slug="blog"`
 - **THEN** 201 Created, serie devuelta
 - **WHEN** se llama a POST nuevamente con el mismo slug
 - **THEN** 409 Conflict
+
+#### Scenario: Paginación con total real
+
+- **Given** 25 series en la BD
+- **When** `GET /api/admin/series?limit=10&offset=0`
+- **Then** `items.length === 10`
+- **And** `total === 25`
+
+#### Scenario: Paginación con filtro por tipo
+
+- **Given** 10 series de tipo `podcast` y 15 de tipo `post`
+- **When** `GET /api/admin/series?type=podcast&limit=5&offset=0`
+- **Then** `items.length === 5`
+- **And** `total === 10`
+- **And** todos los items tienen `type === "podcast"`
+
+#### Scenario: Filtro por estado
+
+- **Given** series con status `draft`, `published` y `archived`
+- **When** `GET /api/admin/series?status=published`
+- **Then** solo se devuelven series con `status === "published"`
+- **And** `total` coincide con el número de series publicadas
+
+#### Scenario: Offset en segunda página
+
+- **Given** 25 series
+- **When** `GET /api/admin/series?limit=10&offset=20`
+- **Then** `items.length === 5`
+- **And** `total === 25`
+
+#### Scenario: DELETE archiva la serie conservando episodios
+
+- **GIVEN** una serie publicada con 3 episodios
+- **WHEN** se llama a `DELETE /api/admin/series/:id`
+- **THEN** 200 con `{"ok":true,"status":"archived"}`
+- **AND** `GET /api/admin/series/:id` devuelve la serie con `status:"archived"`
+- **AND** los 3 episodios siguen listados en `GET /api/admin/series/:id/episodes`
+
+#### Scenario: Archivar es idempotente
+
+- **GIVEN** una serie ya con `status='archived'`
+- **WHEN** se llama a `DELETE /api/admin/series/:id`
+- **THEN** 200 (sin error)
+
+#### Scenario: DELETE sobre serie inexistente devuelve 404
+
+- **GIVEN** no existe serie con id 999999
+- **WHEN** se llama a `DELETE /api/admin/series/999999`
+- **THEN** 404
 
 ### Requirement: Gestión de Episodios
 La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
@@ -91,6 +162,49 @@ La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyen
 - **WHEN** se llama a PUT con `status="draft"` (restaurar)
 - **THEN** 200 OK, estado = `draft`
 
+#### Scenario: Listado de episodios pagina en backend con total real
+
+- **GIVEN** una serie con 25 episodios
+- **WHEN** se llama a GET `/api/admin/series/1/episodes?limit=10&offset=0`
+- **THEN** 200 OK, `items.length === 10`
+- **AND** `total === 25` (conteo real, no tamaño de página)
+- **AND** `limit === 10` y `offset === 0`
+
+#### Scenario: Offset en segunda página de episodios
+
+- **GIVEN** una serie con 25 episodios
+- **WHEN** se llama a GET `/api/admin/series/1/episodes?limit=10&offset=20`
+- **THEN** `items.length === 5`
+- **AND** `total === 25`
+
+#### Scenario: Filtros de episodios por temporada, número, estado y título
+
+- **GIVEN** una serie con episodios en temporadas 1 y 2, estados mixed y títulos "Docker desde cero" y "Podcast semanal"
+- **WHEN** se llama a GET con `?season=2`
+- **THEN** solo episodios de temporada 2 y `total` correcto
+- **WHEN** se llama a GET con `?number=3`
+- **THEN** solo el episodio número 3
+- **WHEN** se llama a GET con `?status=published`
+- **THEN** solo episodios publicados
+- **WHEN** se llama a GET con `?q=DOCKER`
+- **THEN** solo "Docker desde cero" (búsqueda case-insensitive)
+
+#### Scenario: Orden por defecto conserva el orden original
+
+- **GIVEN** una serie con episodios de temporadas 1 y 2
+- **WHEN** se llama a GET sin params de orden
+- **THEN** el primer item conserva el orden original (`sort_order ASC, season ASC, number ASC`), preservando la paginación pública de la landing y el drag-drop
+
+#### Scenario: Orden explícito por campo y dirección
+
+- **GIVEN** una serie con varios episodios
+- **WHEN** se llama a GET con `?sort=title&order=asc`
+- **THEN** los items vienen ordenados por título ascendente
+- **WHEN** se llama a GET con `?sort=season&order=desc`
+- **THEN** los items vienen por temporada descendente, con `number DESC` como desempate
+- **WHEN** se llama a GET con `sort` o `order` inválidos
+- **THEN** se aplica el default (orden original) sin error
+
 ### Requirement: Gestión de Páginas
 La API admin SHALL gestionar páginas estáticas (`/pages`), incluyendo CRUD completo, con soporte para la selección de plantillas (ej. `page.html.j2`) y metadatos SEO.
 #### Scenario: Gestión de páginas
@@ -143,3 +257,67 @@ La API admin SHALL exponer endpoints para obtener y actualizar configuraciones (
 - **GIVEN** acceso a la API
 - **WHEN** se realiza cualquier llamada
 - **THEN** requiere `Authorization: Bearer <skribo_session>` (OIDC)
+
+### Requirement: Plantillas en Series
+La API admin SHALL aceptar en el payload de creación y actualización de serie los campos opcionales `template` (ausente o cadena vacía → `'series.html'`) y `episode_template` (null o cadena vacía → NULL). SHALL validar `template` contra `{series.html}` ∪ ad-hoc existentes y `episode_template` contra `{post.html, podcast.html, show.html, detail.html}` ∪ ad-hoc o NULL; un valor fuera de esos conjuntos SHALL devolver error de validación (`AppError::Validation`, 422/400) sin persistir cambios. La respuesta de serie SHALL incluir `template: String` y `episode_template: Option<String>`.
+
+#### Scenario: Creación de serie con plantillas válidas
+- **GIVEN** un admin autenticado y una ad-hoc `landing.html` vigente
+- **WHEN** se llama a `POST /api/admin/series` con `{slug, type, title, template: "landing.html", episode_template: "podcast.html"}`
+- **THEN** 201 Created y la respuesta incluye `template = "landing.html"` y `episode_template = "podcast.html"`
+
+#### Scenario: Creación sin plantillas usa defaults
+- **GIVEN** un admin autenticado
+- **WHEN** se llama a `POST /api/admin/series` sin los campos `template` ni `episode_template`
+- **THEN** 201 Created con `template = "series.html"` y `episode_template = null`
+
+#### Scenario: Valor no seleccionable rechazado
+- **GIVEN** un admin autenticado
+- **WHEN** se crea o actualiza una serie con `template = "podcast.html"` o `episode_template = "home.html"`
+- **THEN** la API responde error de validación (422/400) con mensaje descriptivo
+- **AND** la serie no se crea ni se modifica
+
+#### Scenario: Update sin el campo conserva el valor actual
+- **GIVEN** una serie con `template = "landing.html"` y `episode_template = "show.html"`
+- **WHEN** se llama a `PUT /api/admin/series/{id}` con un payload que no incluye esos campos
+- **THEN** 200 OK y la serie conserva ambos valores
+
+#### Scenario: Update a null vacía episode_template
+- **GIVEN** una serie con `episode_template = "show.html"`
+- **WHEN** se llama a `PUT /api/admin/series/{id}` con `episode_template: null` (o `""`)
+- **THEN** 200 OK y `episode_template` queda NULL (automático)
+
+### Requirement: Plantilla en Episodios
+La API admin SHALL gestionar la plantilla del episodio bajo el campo `template: Option<String>`: null o cadena vacía significan automático (NULL en BD); si viene un valor, SHALL validarse contra `{post.html, podcast.html, show.html, detail.html}` ∪ ad-hoc existentes y un valor inválido —incluido `episode.html`— SHALL devolver error de validación sin persistir. En `PUT`, si el campo no viene en el payload SHALL conservarse el valor actual. La respuesta de episodio SHALL serializar `template: Option<String>` en lugar de `template_name: String`.
+
+#### Scenario: Creación de episodio con plantilla válida
+- **GIVEN** un admin autenticado y una serie existente
+- **WHEN** se llama a `POST /api/admin/series/{id}/episodes` con `template = "detail.html"`
+- **THEN** 201 Created y la respuesta incluye `template = "detail.html"`
+
+#### Scenario: null o cadena vacía significan automático
+- **GIVEN** un admin autenticado
+- **WHEN** se crea un episodio con `template = null` o `template = ""`
+- **THEN** 201 Created y en BD `episodes.template IS NULL`
+
+#### Scenario: episode.html rechazado como valor explícito
+- **GIVEN** un admin autenticado
+- **WHEN** se crea o actualiza un episodio con `template = "episode.html"`
+- **THEN** la API responde error de validación (422/400)
+- **AND** el episodio no se crea ni se modifica
+
+#### Scenario: Valor no seleccionable rechazado
+- **GIVEN** un admin autenticado y una ad-hoc `landing.html` borrada
+- **WHEN** se intenta asignar `template = "landing.html"` a un episodio
+- **THEN** la API responde error de validación sin persistir
+
+#### Scenario: Update sin el campo conserva la plantilla actual
+- **GIVEN** un episodio con `template = "detail.html"`
+- **WHEN** se llama a `PUT /api/admin/episodes/{id}` con un payload que no incluye `template`
+- **THEN** 200 OK y el episodio conserva `template = "detail.html"`
+
+#### Scenario: Respuesta serializa template opcional
+- **GIVEN** un episodio con `template IS NULL`
+- **WHEN** se hace `GET /api/admin/episodes/{id}` o se lista la serie
+- **THEN** el JSON incluye `"template": null`
+- **AND** no incluye la clave `template_name`

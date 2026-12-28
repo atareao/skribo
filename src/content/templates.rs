@@ -51,8 +51,10 @@ pub struct TemplateSummary {
     pub is_default: bool,
     /// `true` si es una plantilla ad-hoc (no embebida).
     pub is_custom: bool,
-    /// `true` si se puede seleccionar como `template_name` de un post.
+    /// `true` si se puede seleccionar como `episodes.template` de un episodio.
     pub selectable: bool,
+    /// `true` si se puede seleccionar como `series.template` (landing de serie).
+    pub selectable_series: bool,
 }
 
 /// Detalle de una plantilla: source vigente + original embebido.
@@ -67,6 +69,7 @@ pub struct TemplateDetail {
     pub is_default: bool,
     pub is_custom: bool,
     pub selectable: bool,
+    pub selectable_series: bool,
 }
 
 /// Una versión histórica de una plantilla.
@@ -133,6 +136,10 @@ fn selectable_flag(name: &str, is_default: bool) -> bool {
     crate::public::templates::is_selectable_template(name) || !is_default
 }
 
+fn selectable_series_flag(name: &str, is_default: bool) -> bool {
+    crate::public::templates::is_selectable_series_template(name) || !is_default
+}
+
 /// Lista las plantillas embebidas + las ad-hoc existentes, con su estado.
 ///
 /// Devuelve `(items, total)` paginado en memoria (el dataset es pequeño:
@@ -168,6 +175,7 @@ pub async fn list_templates(
     for name in crate::public::templates::embedded_template_names() {
         let is_default = true;
         let selectable = selectable_flag(&name, is_default);
+        let selectable_series = selectable_series_flag(&name, is_default);
         match by_name.get(&name) {
             Some((version, source, updated_at)) => out.push(TemplateSummary {
                 is_modified: embedded_source(&name).as_deref() != Some(source.as_str()),
@@ -178,6 +186,7 @@ pub async fn list_templates(
                 is_default,
                 is_custom: false,
                 selectable,
+                selectable_series,
             }),
             None => out.push(TemplateSummary {
                 name,
@@ -188,6 +197,7 @@ pub async fn list_templates(
                 is_default,
                 is_custom: false,
                 selectable,
+                selectable_series,
             }),
         }
     }
@@ -208,6 +218,7 @@ pub async fn list_templates(
             is_default: false,
             is_custom: true,
             selectable: true,
+            selectable_series: true,
         });
     }
 
@@ -227,6 +238,7 @@ pub async fn get_template_detail(pool: &SqlitePool, name: &str) -> AppResult<Tem
     let original = embedded_source(name).unwrap_or_default();
     let is_default = is_allowlisted(name);
     let selectable = selectable_flag(name, is_default);
+    let selectable_series = selectable_series_flag(name, is_default);
     let row = sqlx::query(
         "SELECT t.updated_at AS updated_at, v.version AS version, v.source AS source \
          FROM templates t JOIN template_versions v ON v.id = t.current_version_id \
@@ -249,6 +261,7 @@ pub async fn get_template_detail(pool: &SqlitePool, name: &str) -> AppResult<Tem
                 is_default,
                 is_custom: !is_default,
                 selectable,
+                selectable_series,
             })
         }
         None => {
@@ -264,6 +277,7 @@ pub async fn get_template_detail(pool: &SqlitePool, name: &str) -> AppResult<Tem
                 is_default,
                 is_custom: !is_default,
                 selectable,
+                selectable_series,
             })
         }
     }
@@ -444,3 +458,44 @@ pub async fn version_source(pool: &SqlitePool, name: &str, version: i64) -> AppR
 // actual antes de persistir; esa orquestación (lock + validate + publish +
 // reload + verificación) está en `crate::api::templates`. Exponer aquí un
 // publish directo sin validación reintroduciría la divergencia DB/runtime.
+
+#[cfg(test)]
+mod tests {
+    /// `is_selectable_template` solo admite plantillas de detalle seleccionables.
+    #[test]
+    fn is_selectable_template_accepts_detail_templates_only() {
+        for name in ["post.html", "podcast.html", "show.html", "detail.html"] {
+            assert!(
+                crate::public::templates::is_selectable_template(name),
+                "{name} debería ser seleccionable"
+            );
+        }
+        for name in ["episode.html", "home.html", "series.html"] {
+            assert!(
+                !crate::public::templates::is_selectable_template(name),
+                "{name} NO debería ser seleccionable"
+            );
+        }
+    }
+
+    /// `is_selectable_series_template` solo admite plantillas de landing de serie.
+    #[test]
+    fn is_selectable_series_template_accepts_series_templates_only() {
+        assert!(crate::public::templates::is_selectable_series_template(
+            "series.html"
+        ));
+        for name in [
+            "post.html",
+            "podcast.html",
+            "show.html",
+            "detail.html",
+            "episode.html",
+            "home.html",
+        ] {
+            assert!(
+                !crate::public::templates::is_selectable_series_template(name),
+                "{name} NO debería ser seleccionable como plantilla de serie"
+            );
+        }
+    }
+}

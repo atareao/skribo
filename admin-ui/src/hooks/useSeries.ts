@@ -38,7 +38,7 @@ export function useUpdateSeries() {
   });
 }
 
-export function useDeleteSeries() {
+export function useArchiveSeries() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => deleteSeries(id),

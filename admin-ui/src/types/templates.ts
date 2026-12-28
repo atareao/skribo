@@ -16,6 +16,8 @@ export interface TemplateSummary {
   is_custom: boolean;
   /** true si se puede seleccionar como template_name de un post. */
   selectable: boolean;
+  /** true si se puede seleccionar como plantilla de landing de serie. */
+  selectable_series: boolean;
 }
 
 export interface TemplateDetail {
@@ -31,6 +33,8 @@ export interface TemplateDetail {
   is_custom: boolean;
   /** true si se puede seleccionar como template_name de un post. */
   selectable: boolean;
+  /** true si se puede seleccionar como plantilla de landing de serie. */
+  selectable_series: boolean;
 }
 
 export interface TemplateVersion {

@@ -112,19 +112,26 @@ mod tests {
             seo_title: None,
             seo_description: None,
             seo_json_ld: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            robots_noindex: 0,
+            focus_keyword: None,
             allow_comments_on_intro: false,
             default_season: 1,
             sort_order: 0,
             status: SeriesStatus::Published,
             created_at: "2026-01-01 00:00:00".to_string(),
             updated_at: "2026-01-01 00:00:00".to_string(),
+            template: "series.html".to_string(),
+            episode_template: None,
         }
     }
 
     fn sample_episode() -> Episode {
         Episode {
             id: 10,
-            series_id: 1,
+            series_id: Some(1),
             number: 3,
             season: 1,
             slug: "hola-mundo".to_string(),
@@ -135,6 +142,11 @@ mod tests {
             seo_title: None,
             seo_description: None,
             seo_json_ld: None,
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            robots_noindex: 0,
+            focus_keyword: None,
             status: EpisodeStatus::Published,
             published_at: None,
             scheduled_at: None,
@@ -142,6 +154,7 @@ mod tests {
             sort_order: 0,
             created_at: "2026-01-01 00:00:00".to_string(),
             updated_at: "2026-01-01 00:00:00".to_string(),
+            template: None,
         }
     }
 

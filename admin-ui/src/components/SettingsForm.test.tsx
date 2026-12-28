@@ -230,7 +230,7 @@ describe('SettingsForm: carga, error y estados vacíos', () => {
     renderForm();
 
     await user.click(await screen.findByRole('button', { name: /reintentar/i }));
-    expect(await screen.findByRole('tab', { name: /sitio/i })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /general/i })).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'GET').length).toBe(2);
   });
 
@@ -255,7 +255,8 @@ describe('SettingsForm: secciones y campos', () => {
 
     const tabs = await screen.findAllByRole('tab');
     expect(tabs.map((t) => t.textContent?.trim())).toEqual([
-      'Sitio',
+      'General',
+      'SEO',
       'Autenticación (OIDC)',
       'Integraciones',
       'Contacto',
@@ -263,12 +264,12 @@ describe('SettingsForm: secciones y campos', () => {
     ]);
   });
 
-  it('renderiza los controles de la sección Sitio con etiquetas amigables y orden alfabético', async () => {
+  it('renderiza los controles de la sección General con etiquetas amigables y orden alfabético', async () => {
     const user = setupUser();
     makeFetch();
     renderForm();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /General/i });
     // Subgrupos General y SEO (la sección agrupa dos categorías)
     expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'SEO' })).toBeInTheDocument();
@@ -302,13 +303,13 @@ describe('SettingsForm: secciones y campos', () => {
     makeFetch();
     const spy = vi.spyOn(Grid, 'useBreakpoint').mockReturnValue({ md: true } as never);
     const { container, unmount } = renderForm();
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     expect(container.querySelector('.ant-tabs')).toHaveClass('ant-tabs-left');
     unmount();
 
     spy.mockReturnValue({ md: false } as never);
     const mobile = renderForm();
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     expect(mobile.container.querySelector('.ant-tabs')).toHaveClass('ant-tabs-top');
   });
 });
@@ -349,7 +350,7 @@ describe('SettingsForm: secretos enmascarados', () => {
     const { calls } = makeFetch();
     renderForm();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     expect(await screen.findByText('Ajustes guardados')).toBeInTheDocument();
 
@@ -429,7 +430,7 @@ describe('SettingsForm: guardado', () => {
     const { calls } = makeFetch();
     renderForm({ onSaved });
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     expect(await screen.findByText('Ajustes guardados')).toBeInTheDocument();
 
@@ -445,7 +446,7 @@ describe('SettingsForm: guardado', () => {
     makeFetch({ putResponse: () => jsonResponse(400, { error: 'URL de la API inválida' }) });
     renderForm();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
 
     expect(await screen.findByText('URL de la API inválida')).toBeInTheDocument();
@@ -468,7 +469,7 @@ describe('SettingsForm: guardado', () => {
     );
     renderForm();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     // delay:null (issue #91) altera el flush de React: el estado loading es
     // intermedio y asíncrono; waitFor lo observa sin depender de temporización.
@@ -486,7 +487,7 @@ describe('SettingsForm: guardado', () => {
     const { calls } = makeFetch();
     renderForm();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /general/i });
     const robots = screen.getByLabelText('robots.txt');
     await user.clear(robots);
     await user.type(robots, 'User-agent: *');

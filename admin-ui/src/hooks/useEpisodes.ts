@@ -1,8 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listEpisodesBySeries, getEpisode, createEpisode, publishEpisode, reorderEpisodes, updateEpisode, deleteEpisode } from '../api/episodes';
+import type { ListEpisodesParams } from '../api/episodes';
 import type { NewEpisodePayload, ListEpisodesResponse, Episode } from '../types/content';
 
-export function useEpisodes(seriesId: number | undefined, params: { limit?: number; offset?: number; status?: string } = {}) {
+export function useEpisodes(seriesId: number | undefined, params: ListEpisodesParams = {}) {
   return useQuery<ListEpisodesResponse>({
     queryKey: ['episodes', seriesId, params],
     queryFn: () => listEpisodesBySeries(seriesId as number, params),

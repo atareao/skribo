@@ -74,16 +74,29 @@ pub async fn federate_comment_to_mastodon(
             return Ok(());
         }
     };
-    let series =
-        match crate::content::series_repo::get_by_id(&db.read_pool, &episode.series_id.to_string())
-            .await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                warn!(comment_id, error = %e, "Mastodon federation: series not found");
-                return Ok(());
-            }
-        };
+
+    // Episodes sin serie (pages) no tienen serie para federation
+    let series_id = episode.series_id;
+    if series_id.is_none() {
+        debug!(
+            comment_id,
+            "Mastodon federation: episode sin serie (page), skipping"
+        );
+        return Ok(());
+    }
+
+    let series = match crate::content::series_repo::get_by_id(
+        &db.read_pool,
+        &series_id.unwrap().to_string(),
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            warn!(comment_id, error = %e, "Mastodon federation: series not found");
+            return Ok(());
+        }
+    };
 
     let status_text =
         build_status_text(&comment, &cfg.general.site_url, &series.slug, &episode.slug);

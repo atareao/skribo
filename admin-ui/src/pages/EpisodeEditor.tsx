@@ -20,11 +20,15 @@ import PageHeader from '../components/PageHeader.tsx';
 import MarkdownEditor from '../components/MarkdownEditor.tsx';
 import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
+import TemplateSection from '../components/post-editor/TemplateSection.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useDeleteEpisode, useEpisode, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
 import { useSeries } from '../hooks/useSeries';
 import type { EpisodeStatus, NewEpisodePayload, SeriesType } from '../types/content';
+import { listTemplates } from '../api/templates.ts';
+import type { TemplateSummary } from '../types/templates.ts';
 import { parsePublishedAt, validateEpisodeSlug } from './episode-helpers';
+import { SERIES_TYPE_LABELS } from '../utils/series-labels.ts';
 import type { Dayjs } from 'dayjs';
 
 const { Text } = Typography;
@@ -37,13 +41,7 @@ const STATUS_OPTIONS: { value: EpisodeStatus; label: string }[] = [
   { value: 'archived', label: 'Archivado' },
 ];
 
-const TYPE_LABELS: Record<string, string> = {
-  post: 'Artículos',
-  podcast: 'Podcast',
-  show: 'Vídeo',
-  lesson: 'Lección',
-  newsletter: 'Newsletter',
-};
+const TYPE_LABELS = SERIES_TYPE_LABELS;
 
 type TabKey = 'contenido' | 'metadatos' | 'seo' | 'publicacion';
 
@@ -62,6 +60,7 @@ interface EpisodeFormState {
   status: EpisodeStatus;
   published_at: Dayjs | null;
   scheduled_at: Dayjs | null;
+  template: string | null;
 }
 
 function buildPayload(form: EpisodeFormState): NewEpisodePayload {
@@ -84,6 +83,7 @@ function buildPayload(form: EpisodeFormState): NewEpisodePayload {
       form.status === 'scheduled'
         ? (form.scheduled_at ? form.scheduled_at.toISOString() : null)
         : null,
+    template: form.template,
   };
 }
 
@@ -157,7 +157,36 @@ export default function EpisodeEditor() {
     status: 'draft',
     published_at: null,
     scheduled_at: null,
+    template: null,
   });
+
+  // Plantillas disponibles para el selector de plantilla del episodio.
+  const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTemplates() {
+      setTemplatesLoading(true);
+      setTemplatesError(null);
+      try {
+        // Sin limit el backend aplica su default (20) y el selector
+        // quedaría truncado si hubiera más plantillas: pedir un límite
+        // amplio explícito para ofrecerlas todas.
+        const { items } = await listTemplates({ limit: 200 });
+        if (!cancelled) setTemplates(items);
+      } catch {
+        if (!cancelled) setTemplatesError('No se pudieron cargar las plantillas');
+      } finally {
+        if (!cancelled) setTemplatesLoading(false);
+      }
+    }
+    void loadTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sincroniza el formulario cuando llega/cambia el episodio (p.ej. tras PUT).
   const lastSyncKey = useRef<string | null>(null);
@@ -180,6 +209,7 @@ export default function EpisodeEditor() {
       status: episode.status,
       published_at: parsePublishedAt(episode.published_at),
       scheduled_at: parsePublishedAt(episode.scheduled_at),
+      template: episode.template ?? null,
     });
   }, [episode, syncKey]);
 
@@ -398,6 +428,13 @@ export default function EpisodeEditor() {
           placeholder="Contenido del episodio en Markdown..."
         />
       </div>
+      <TemplateSection
+        templateName={form.template}
+        templates={templates}
+        loading={templatesLoading}
+        loadError={templatesError}
+        onTemplateNameChange={(v) => setForm((f) => ({ ...f, template: v }))}
+      />
     </div>
   );
 

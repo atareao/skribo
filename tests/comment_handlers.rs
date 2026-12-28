@@ -351,3 +351,58 @@ async fn federate_comment_to_mastodon_persists_url_and_handles_500() {
         skribo::integrations::mastodon::federate_comment_to_mastodon(&db, &settings, 21, 1).await;
     assert!(result.is_ok(), "500 must not propagate error");
 }
+
+// ── issue #115: slug "podcast" debe resolverse por el resolutor genérico ────
+// (fix-podcast-reserved-slug): POST de comentario sobre la serie publicada con
+// slug "podcast" NO puede quedar bloqueada por is_reserved_slug. RED hasta que
+// se retire "podcast" de la lista de slugs reservados.
+
+/// Serie publicada con slug "podcast" + episodio publicado → POST de comentario
+/// válido devuelve 303 con Location /podcast/episodio-1/#comments y persiste el
+/// comentario en estado pending.
+#[tokio::test]
+async fn public_comment_submit_podcast_slug_returns_303_and_persists_pending() {
+    let (server, db, _settings, _dir) = setup().await;
+
+    // Serie publicada con slug reservado "podcast" y episodio publicado.
+    sqlx::query(
+        "INSERT INTO series (id, slug, type, title, status) VALUES (2, 'podcast', 'podcast', 'Podcast Principal', 'published')",
+    )
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO episodes (id, series_id, number, season, slug, title, content_md, content_html, status, meta, sort_order, created_at, updated_at)
+         VALUES (2, 2, 1, 1, 'episodio-1', 'Episodio Uno', '# hola', '<p>hola</p>', 'published', '{}', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+    )
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    let resp = server
+        .post("/podcast/episodio-1/comments/")
+        .form(&[
+            ("author_name", "Alice"),
+            ("content_md", "Hola mundo desde el podcast"),
+        ])
+        .await;
+
+    assert_eq!(resp.status_code().as_u16(), 303, "body: {}", resp.text());
+    let location = resp
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(location, "/podcast/episodio-1/#comments");
+
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT status, content_html FROM comments WHERE episode_id = 2",
+    )
+    .fetch_one(&db.read_pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "pending");
+    assert!(row.1.contains("Hola mundo desde el podcast"));
+}

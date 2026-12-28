@@ -524,27 +524,35 @@ async fn reserved_paths_are_not_captured_by_generic_series_route() {
 }
 
 #[tokio::test]
-async fn legacy_routes_still_work() {
+async fn reserved_slug_inbox_is_not_resolved_as_series() {
     let (server, _dir, db) = create_test_server().await;
-    // Legacy /page/{slug}/ route is preserved (registered). It resolves against the
-    // legacy posts table (post_type='page'). We seed a legacy-style page row there.
-    let page_id = uuid::Uuid::now_v7().to_string();
-    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    sqlx::query(
-        "INSERT INTO posts (id, slug, post_type, title, summary, content_md, content_html, status, visibility, chapter_order, created_at, updated_at, published_at)          VALUES (?, 'legacy-page', 'page', 'Legacy Page', 's', 'md', '<p>Legacy</p>', 'published', 'public', 0, ?, ?, ?)",
+
+    // Una serie publicada con slug reservado real (POST /inbox de ActivityPub):
+    // el handler genérico NO debe resolverla como landing de serie (#125).
+    let series_id = ensure_series(&db, "inbox", "post", "Caja de entrada").await;
+    seed_episode_raw(
+        &db,
+        series_id,
+        1,
+        "ep-inbox",
+        "Ep Inbox",
+        "CONTENIDO INBOX",
+        "published",
     )
-    .bind(&page_id)
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
-    .execute(&db.write_pool)
-    .await
-    .unwrap();
-    let res = server.get("/page/legacy-page/").await;
-    assert_eq!(
-        res.status_code(),
-        200,
-        "legacy /page/ route must still work: {}",
+    .await;
+
+    let res = server.get("/inbox/").await;
+    // 404 (handler genérico lo trata como reservado) o 405 (la ruta dedicada
+    // POST /inbox intercepta el path); lo que NO puede pasar es 200 con la
+    // landing de la serie.
+    let status = res.status_code().as_u16();
+    assert!(
+        status == 404 || status == 405,
+        "reserved slug 'inbox' must not render a series landing (got {status})"
+    );
+    assert!(
+        !res.text().contains("CONTENIDO INBOX"),
+        "series content must not leak for reserved slug 'inbox': {}",
         res.text()
     );
 }
@@ -991,4 +999,137 @@ async fn manual_seo_json_ld_with_script_breakout_is_sanitized_page() {
         !body.contains("<script>alert(1)"),
         "raw script tag must not appear: {body}"
     );
+}
+
+// ── issue #115: slug "podcast" debe resolverse por el resolutor genérico ────
+// (fix-podcast-reserved-slug): la serie publicada con slug "podcast" NO puede
+// quedar bloqueada por is_reserved_slug. Estos tests son RED hasta que se
+// retire "podcast" de la lista de slugs reservados.
+
+/// Serie publicada con slug "podcast" → GET /podcast/ devuelve 200 con la
+/// intro de la serie y enlaces a los episodios (NO 404).
+#[tokio::test]
+async fn series_detail_podcast_slug_returns_200_with_intro_and_episode_links() {
+    let (server, _dir, db) = create_test_server().await;
+    let series_id = ensure_series(&db, "podcast", "podcast", "Podcast Principal").await;
+
+    sqlx::query(
+        "UPDATE series SET intro_content_md = 'Intro del podcast', intro_content_html = '<p>Intro del podcast</p>' WHERE id = ?",
+    )
+    .bind(series_id)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    seed_episode_raw(
+        &db,
+        series_id,
+        1,
+        "episodio-1",
+        "Episodio Uno",
+        "# Episodio Uno",
+        "published",
+    )
+    .await;
+    seed_episode_raw(
+        &db,
+        series_id,
+        2,
+        "episodio-2",
+        "Episodio Dos",
+        "# Episodio Dos",
+        "published",
+    )
+    .await;
+
+    let res = server.get("/podcast/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("Intro del podcast"),
+        "series intro must be present: {body}"
+    );
+    assert!(
+        body.contains("/podcast/episodio-1/")
+            || body.contains("&#x2f;podcast&#x2f;episodio-1&#x2f;"),
+        "episode 1 link must use /podcast/<slug>/: {body}"
+    );
+    assert!(
+        body.contains("/podcast/episodio-2/")
+            || body.contains("&#x2f;podcast&#x2f;episodio-2&#x2f;"),
+        "episode 2 link must use /podcast/<slug>/: {body}"
+    );
+}
+
+/// Episodio por slug dentro de la serie "podcast" → 200 con contenido y
+/// JSON-LD PodcastEpisode.
+#[tokio::test]
+async fn episode_detail_podcast_slug_by_slug_returns_200_with_json_ld() {
+    let (server, _dir, db) = create_test_server().await;
+    let series_id = ensure_series(&db, "podcast", "podcast", "Podcast Principal").await;
+    seed_episode_raw(
+        &db,
+        series_id,
+        1,
+        "episodio-1",
+        "Episodio Uno",
+        "# Episodio Uno",
+        "published",
+    )
+    .await;
+
+    let res = server.get("/podcast/episodio-1/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains("Episodio Uno"),
+        "episode title must appear: {body}"
+    );
+    let json_ld = extract_json_ld(&body);
+    let v: serde_json::Value = serde_json::from_str(&json_ld).expect("json-ld must be valid JSON");
+    assert_eq!(v["@type"], "PodcastEpisode");
+}
+
+/// Episodio por número dentro de la serie "podcast" → 200 y mismo episodio
+/// que se resuelve por slug (precedencia número primero).
+#[tokio::test]
+async fn episode_detail_podcast_slug_by_number_returns_200_same_episode() {
+    let (server, _dir, db) = create_test_server().await;
+    let series_id = ensure_series(&db, "podcast", "podcast", "Podcast Principal").await;
+    seed_episode_raw(
+        &db,
+        series_id,
+        42,
+        "episodio-42",
+        "Episodio Cuarenta y Dos",
+        "# Episodio Cuarenta y Dos",
+        "published",
+    )
+    .await;
+
+    let by_number = server.get("/podcast/42/").await;
+    assert_eq!(by_number.status_code(), 200, "body: {}", by_number.text());
+    let body_num = by_number.text();
+    assert!(
+        body_num.contains("Episodio Cuarenta y Dos"),
+        "episode must resolve by number: {body_num}"
+    );
+
+    // Mismo episodio resuelto por slug.
+    let by_slug = server.get("/podcast/episodio-42/").await;
+    assert_eq!(by_slug.status_code(), 200, "body: {}", by_slug.text());
+    let body_slug = by_slug.text();
+    assert!(
+        body_slug.contains("Episodio Cuarenta y Dos"),
+        "same episode must resolve by slug: {body_slug}"
+    );
+}
+
+/// Sin serie ni página publicada con slug "podcast" y sin redirect → 404.
+#[tokio::test]
+async fn podcast_slug_without_series_returns_404() {
+    let (server, _dir, _db) = create_test_server().await;
+    // No se siembra nada: precedencia serie → página → redirects → 404.
+    let res = server.get("/podcast/").await;
+    assert_eq!(res.status_code(), 404, "body: {}", res.text());
 }

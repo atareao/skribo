@@ -20,6 +20,11 @@ pub struct Page {
     pub template: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub canonical_url: Option<String>,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub robots_noindex: i32,
+    pub focus_keyword: Option<String>,
 }
 
 /// Estado de página (mismo enum que series por simplicidad en esta Fase 1;
@@ -44,9 +49,14 @@ impl Default for Page {
             seo_description: None,
             seo_json_ld: None,
             status: PageStatus::Draft,
-            template: String::from("page.html.j2"),
+            template: String::from("page.html"),
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            canonical_url: None,
+            og_title: None,
+            og_description: None,
+            robots_noindex: 0,
+            focus_keyword: None,
         }
     }
 }

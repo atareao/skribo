@@ -1,25 +1,17 @@
-//! Dominio de contenidos: tipos, validación y CRUD de posts.
+//! Dominio de contenidos: series, episodios, páginas y comentarios (Model B).
 
 pub mod comment_repo;
-pub mod db;
 pub mod episode_repo;
 pub mod models;
 pub mod page_repo;
 pub mod redirect_repo;
+pub mod reindex;
 pub mod repos;
 pub mod series_repo;
 pub mod templates;
 
 #[allow(unused_imports)]
-pub use db::{
-    create_post, delete_post, get_admin_post, get_podcast_meta, get_post_by_id, get_software_meta,
-    get_term_slugs, list_posts, search_posts, update_post, ListPostsQuery,
-};
-#[allow(unused_imports)]
-pub use models::{
-    AdminPostResponse, NewPost, PodcastMeta, Post, PostStatus, PostType, SearchHit,
-    SearchPostsQuery, SoftwareMeta, Visibility,
-};
+pub use models::{PostStatus, Visibility};
 #[allow(unused_imports)]
 pub use templates::{
     create_custom_template, current_overrides, delete_custom_template, exists_custom_template,
@@ -30,7 +22,7 @@ pub use templates::{
 // Re-exports from series_repo for convenience
 #[allow(unused_imports)]
 pub use crate::content::series_repo::{
-    create as create_series, delete as delete_series, get_by_id as get_by_id_series,
+    archive as archive_series, create as create_series, get_by_id as get_by_id_series,
     get_by_slug as get_by_slug_series, list as list_series, list_by_type as list_by_type_series,
     normalize_series_slug, reorder as reorder_series, update as update_series, NewSeries,
 };
@@ -40,9 +32,9 @@ pub use crate::content::series_repo::{
 pub use crate::content::episode_repo::{
     create as create_episode, delete as delete_episode, get_by_id as get_by_id_episode,
     get_by_number as get_by_number_episode, get_by_slug as get_by_slug_episode,
-    list_by_series as list_by_series_episode, next_number as next_number_episode,
-    publish as publish_episode, search_fts as search_fts_episode, update as update_episode,
-    EpisodeWithSeries, NewEpisode,
+    list_by_series as list_by_series_episode, list_pages_without_series,
+    next_number as next_number_episode, publish as publish_episode,
+    search_fts as search_fts_episode, update as update_episode, EpisodeWithSeries, NewEpisode,
 };
 
 // Re-exports from page_repo for convenience

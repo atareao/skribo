@@ -55,7 +55,7 @@ fn row_to_page(r: &sqlx::sqlite::SqliteRow) -> Page {
         ),
         template: r
             .try_get("template")
-            .unwrap_or_else(|_| "page.html.j2".to_string()),
+            .unwrap_or_else(|_| "page.html".to_string()),
         created_at: parse_db_datetime(
             r.try_get::<String, _>("created_at")
                 .unwrap_or_else(|_| "".to_string())
@@ -66,6 +66,11 @@ fn row_to_page(r: &sqlx::sqlite::SqliteRow) -> Page {
                 .unwrap_or_else(|_| "".to_string())
                 .as_str(),
         ),
+        canonical_url: r.try_get("canonical_url").ok().flatten(),
+        og_title: r.try_get("og_title").ok().flatten(),
+        og_description: r.try_get("og_description").ok().flatten(),
+        robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
+        focus_keyword: r.try_get("focus_keyword").ok().flatten(),
     }
 }
 

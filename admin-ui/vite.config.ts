@@ -28,18 +28,36 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    rollupOptions: {
+    // Splitting de vendors (issue #91): antd y react dominaban el chunk
+    // principal >500 kB; aislarlos los deja cacheables por separado del
+    // código de la app. En vite 8 (motor rolldown) se declara con
+    // codeSplitting.groups: el manualChunks de rollup queda deprecado y
+    // rolldown llegaba a fundir vendor-react dentro de vendor-antd.
+    rolldownOptions: {
       output: {
-        // Splitting de vendors (issue #91): antd y react dominaban el
-        // chunk principal >500 kB; aislarlos los deja cacheables por
-        // separado del código de la app.
-        manualChunks(id: string) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('/antd/') || id.includes('@ant-design') || id.includes('@rc-component/'))
-            return 'vendor-antd';
-          if (id.includes('react-router')) return 'vendor-router';
-          if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/'))
-            return 'vendor-react';
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-antd',
+              test: (id: string) =>
+                id.includes('node_modules') &&
+                (id.includes('/antd/') ||
+                  id.includes('@ant-design') ||
+                  id.includes('@rc-component/')),
+            },
+            {
+              name: 'vendor-router',
+              test: (id: string) => id.includes('node_modules') && id.includes('react-router'),
+            },
+            {
+              name: 'vendor-react',
+              test: (id: string) =>
+                id.includes('node_modules') &&
+                (id.includes('/react-dom/') ||
+                  id.includes('/react/') ||
+                  id.includes('/scheduler/')),
+            },
+          ],
         },
       },
     },

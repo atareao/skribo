@@ -57,7 +57,7 @@ describe('Página Settings (/admin/settings)', () => {
     );
     renderPage();
 
-    expect(await screen.findByRole('tab', { name: /sitio/i })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /General/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /integraciones/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /guardar/i })).toBeInTheDocument();
   });
@@ -71,7 +71,7 @@ describe('Página Settings (/admin/settings)', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage();
 
-    await screen.findByRole('tab', { name: /sitio/i });
+    await screen.findByRole('tab', { name: /General/i });
     await user.click(screen.getByRole('button', { name: /guardar/i }));
     expect(await screen.findByText('Ajustes guardados')).toBeInTheDocument();
 

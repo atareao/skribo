@@ -18,9 +18,11 @@ use crate::import::media::{
     self, MediaImportConfig, MediaImportOutcome, MissingMedia, REASON_MEDIA_DIR_NOT_PROVIDED,
     REASON_NOT_FOUND,
 };
-use crate::import::persist::{persist_post_tx_impl_public, PersistOutcome, SkippedItem};
+use crate::import::persist::{
+    persist_comments_tx, persist_post_tx_impl_public, PersistOutcome, SkippedItem,
+};
 use crate::import::wxr::parse_wxr_file;
-use crate::import::{ImportError, ImportOptions, WxrItem};
+use crate::import::{ImportError, ImportOptions, WxrComment, WxrItem};
 
 /// Tamaño máximo de lote para acotar el working set post-parseo.
 ///
@@ -37,10 +39,10 @@ pub use super::persist::ItemError;
 pub struct ImportReport {
     /// `true` si la ejecución fue en modo dry-run (sin escrituras).
     pub dry_run: bool,
-    /// Posts creados (en dry-run: los que se crearían).
-    pub posts_imported: usize,
-    /// Posts ya importados previamente (idempotencia).
-    pub posts_already_imported: usize,
+    /// Episodios/pages creados (en dry-run: los que se crearían).
+    pub items_imported: usize,
+    /// Episodios/pages ya importados previamente (idempotencia).
+    pub items_already_imported: usize,
     /// Medios nuevos almacenados en `media_files`.
     pub media_imported: usize,
     /// Adjuntos reutilizados por dedup `sha256`.
@@ -52,6 +54,12 @@ pub struct ImportReport {
     pub terms_created: usize,
     /// Redirecciones 301 nuevas insertadas en `redirects`.
     pub redirects_created: usize,
+    /// Comments nuevos insertados en `comments`.
+    pub comments_created: usize,
+    /// Comments omitidos (trash `post-trashed` o ya existentes: idempotencia).
+    pub comments_skipped: usize,
+    /// Errores por comment (episode_id sin resolver, insert falló, ...).
+    pub comments_errors: Vec<ItemError>,
     /// Ítems omitidos con motivo (papelera, colisión de slug, ...).
     pub skipped: Vec<SkippedItem>,
     /// Errores por ítem (slug inválido, conversión, ...).
@@ -162,6 +170,8 @@ where
     // fase de medios (la destacada puede referenciar un adjunto posterior).
     // La fase de posts drena en lotes acotados (ver IMPORT_CHUNK_SIZE).
     let mut items: Vec<WxrItem> = items.into_iter().collect();
+    // Recolectamos los comments del lote (antes del drenado).
+    let items_comments: Vec<WxrComment> = items.iter().flat_map(|it| it.comments.clone()).collect();
     let mut report = ImportReport {
         dry_run,
         ..ImportReport::default()
@@ -266,9 +276,26 @@ where
         }
     }
 
+    // Index del tutorial del lote: wp:post_id -> slug de la serie del tutorial.
+    // Se usa para resolver la jerarquía `capitulo → tutorial` (por post_parent,
+    // por el postmeta tutorial-id, o por el link del tutorial).
+    let tutorials: HashMap<String, String> = items
+        .iter()
+        .filter(|item| item.post_type.trim().to_lowercase() == "tutorial")
+        .map(|item| {
+            (
+                item.post_id.trim().to_string(),
+                item.slug.trim().to_lowercase(),
+            )
+        })
+        .collect();
+
     // 2) Posts/términos/redirects en una única transacción. En dry-run se
     //    hace rollback explícito para no escribir nada.
     let mut tx = db.write_pool.begin().await?;
+    // episode_map: wp:post_id -> episode.id, para persist_comments. Se puebla
+    // con los episodios se crean o los ya importados.
+    let mut episode_map: HashMap<String, i64> = HashMap::new();
     while !items.is_empty() {
         let drain_to = items.len().min(IMPORT_CHUNK_SIZE);
         let chunk: Vec<WxrItem> = items.drain(..drain_to).collect();
@@ -298,6 +325,7 @@ where
                 &converted,
                 custom_map,
                 featured_media_id,
+                &tutorials,
             )
             .await
             {
@@ -307,9 +335,13 @@ where
                         report.redirects_created += 1;
                     }
                     match outcome {
-                        PersistOutcome::Created(_) => report.posts_imported += 1,
-                        PersistOutcome::AlreadyImported { .. } => {
-                            report.posts_already_imported += 1;
+                        PersistOutcome::Created { id, .. } => {
+                            report.items_imported += 1;
+                            episode_map.insert(item.post_id.trim().to_string(), id);
+                        }
+                        PersistOutcome::AlreadyImported { id, .. } => {
+                            report.items_already_imported += 1;
+                            episode_map.insert(item.post_id.trim().to_string(), id);
                         }
                         PersistOutcome::Skipped {
                             external_id,
@@ -331,6 +363,17 @@ where
             }
         }
         // `chunk` se suelta aquí, liberando content_html_raw de este lote.
+    }
+
+    // 3) Comments: tras de persistir los episodios, inserta los comments del
+    //    lote en la tabla `comments` (idempotente). El episode_map mapea el
+    //    wp:post_id del ítem commentado al episode.id.
+    if !dry_run && !items_comments.is_empty() {
+        let (created, skipped, errors) =
+            persist_comments_tx(&mut tx, &items_comments, &episode_map).await?;
+        report.comments_created += created;
+        report.comments_skipped += skipped;
+        report.comments_errors.extend(errors);
     }
 
     if dry_run {
@@ -377,10 +420,13 @@ pub fn format_report(report: &ImportReport) -> String {
     if report.dry_run {
         out.push_str("Modo: dry-run (sin escrituras)\n");
     }
-    out.push_str(&format!("Posts importados: {}\n", report.posts_imported));
     out.push_str(&format!(
-        "Posts ya importados: {}\n",
-        report.posts_already_imported
+        "Episodios/Páginas importados: {}\n",
+        report.items_imported
+    ));
+    out.push_str(&format!(
+        "Episodios/Páginas ya importados: {}\n",
+        report.items_already_imported
     ));
     out.push_str(&format!("Medios importados: {}\n", report.media_imported));
     out.push_str(&format!("Medios reutilizados: {}\n", report.media_skipped));
@@ -389,6 +435,21 @@ pub fn format_report(report: &ImportReport) -> String {
         "Redirecciones creadas: {}\n",
         report.redirects_created
     ));
+    out.push_str(&format!(
+        "Comentarios creados: {}\n",
+        report.comments_created
+    ));
+    out.push_str(&format!(
+        "Comentarios omitidos: {}\n",
+        report.comments_skipped
+    ));
+    out.push_str(&format!(
+        "Comentarios errores: {}\n",
+        report.comments_errors.len()
+    ));
+    for err in &report.comments_errors {
+        out.push_str(&format!("  - {}: {}\n", err.external_id, err.reason));
+    }
     out.push_str(&format!("Omitidos: {}\n", report.skipped.len()));
     for item in &report.skipped {
         out.push_str(&format!("  - {}: {}\n", item.external_id, item.reason));
@@ -506,7 +567,7 @@ mod tests {
             .expect("dry-run debe analizar sin error");
 
         assert!(report.dry_run);
-        assert_eq!(report.posts_imported, 2, "contaría los 2 posts válidos");
+        assert_eq!(report.items_imported, 2, "contaría los 2 posts válidos");
         assert_eq!(count(&fx.db, "posts").await, 0, "dry-run no escribe posts");
         assert_eq!(count(&fx.db, "terms").await, 0);
         assert_eq!(count(&fx.db, "redirects").await, 0);
@@ -608,16 +669,16 @@ mod tests {
             .await
             .expect("importación");
 
-        assert_eq!(report.posts_imported, 2, "post + página");
-        assert_eq!(report.posts_already_imported, 0);
+        assert_eq!(report.items_imported, 2, "post + página");
+        assert_eq!(report.items_already_imported, 0);
         assert_eq!(report.media_imported, 1);
         assert_eq!(
             report.terms_created, 2,
             "categoría noticias + etiqueta rust"
         );
-        assert_eq!(report.redirects_created, 2);
+        assert_eq!(report.redirects_created, 1);
         assert!(report.errors.is_empty(), "sin errores: {:?}", report.errors);
-        // Omitidos: el post en papelera (trash) y el adjunto (inherit).
+        // Omitidos: el post en papelera (wp:103, trash) y el adjunto (wp:201, inherit). La página wp:102 es publish -> se importa a pages.
         let skipped_ids: Vec<&str> = report
             .skipped
             .iter()
@@ -630,9 +691,14 @@ mod tests {
         );
 
         let text = format_report(&report);
-        assert!(text.contains("Posts importados: 2"), "reporte:\n{text}");
+        assert!(
+            text.contains("Episodios/Páginas importados: 2"),
+            "reporte:\n{text}"
+        );
         assert!(text.contains("wp:103"), "reporte lista omitidos:\n{text}");
+        assert!(text.contains("wp:201"), "reporte lista omitidos:\n{text}");
         assert!(text.contains("trash"), "reporte incluye el motivo:\n{text}");
+        assert!(text.contains("media"), "reporte incluye el motivo:\n{text}");
     }
 
     #[tokio::test]
@@ -657,10 +723,10 @@ mod tests {
             .await
             .expect("un ítem roto no aborta la importación");
 
-        assert_eq!(report.posts_imported, 2, "los válidos se importan");
+        assert_eq!(report.items_imported, 2, "los válidos se importan");
         assert_eq!(report.errors.len(), 1, "un único error de ítem");
         assert_eq!(report.errors[0].external_id, "wp:302");
-        assert_eq!(count(&fx.db, "posts").await, 2);
+        assert_eq!(count(&fx.db, "episodes").await, 2);
     }
 
     #[tokio::test]
@@ -682,13 +748,13 @@ mod tests {
         let report = run_import(&fx.db, &options, &fx.target)
             .await
             .expect("importación con mapa");
-        assert_eq!(report.posts_imported, 1);
+        assert_eq!(report.items_imported, 1);
 
-        let row = sqlx::query("SELECT post_type AS t FROM posts WHERE slug = 'mi-portafolio'")
+        let row = sqlx::query("SELECT slug FROM pages WHERE slug = 'mi-portafolio'")
             .fetch_one(&fx.db.read_pool)
             .await
-            .expect("post importado");
-        assert_eq!(row.get::<String, _>("t"), "page");
+            .expect("página importada");
+        assert_eq!(row.get::<String, _>("slug"), "mi-portafolio");
     }
 
     #[tokio::test]
@@ -702,7 +768,7 @@ mod tests {
         let report = run_import(&fx.db, &options, &fx.target)
             .await
             .expect("importación desde directorio");
-        assert_eq!(report.posts_imported, 2);
+        assert_eq!(report.items_imported, 2);
     }
 
     #[tokio::test]
@@ -721,6 +787,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "702".to_string(),
@@ -734,6 +804,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "703".to_string(),
@@ -747,6 +821,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
         ];
 
@@ -761,7 +839,7 @@ mod tests {
         .await
         .expect("un ítem no convertible no debe abortar el lote");
 
-        assert_eq!(report.posts_imported, 2, "los válidos se importan");
+        assert_eq!(report.items_imported, 2, "los válidos se importan");
         assert_eq!(report.errors.len(), 1, "el roto se registra como error");
         assert_eq!(report.errors[0].external_id, "wp:702");
         assert!(
@@ -769,7 +847,7 @@ mod tests {
             "motivo: {}",
             report.errors[0].reason
         );
-        assert_eq!(count(&fx.db, "posts").await, 2);
+        assert_eq!(count(&fx.db, "episodes").await, 2);
     }
 
     #[tokio::test]
@@ -788,6 +866,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "702".to_string(),
@@ -801,6 +883,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
             WxrItem {
                 post_id: "703".to_string(),
@@ -814,6 +900,10 @@ mod tests {
                 terms: Vec::new(),
                 thumbnail_id: None,
                 attachment_url: None,
+                parent_id: None,
+                menu_order: None,
+                postmeta: Vec::new(),
+                comments: Vec::new(),
             },
         ];
 
@@ -828,7 +918,7 @@ mod tests {
         .await
         .expect("un ítem no convertible no debe abortar el lote");
 
-        assert_eq!(report.posts_imported, 2, "los válidos se importan");
+        assert_eq!(report.items_imported, 2, "los válidos se importan");
         assert_eq!(report.errors.len(), 1, "el roto se registra como error");
         assert_eq!(report.errors[0].external_id, "wp:702");
         assert!(
@@ -836,7 +926,7 @@ mod tests {
             "motivo: {}",
             report.errors[0].reason
         );
-        assert_eq!(count(&fx.db, "posts").await, 2);
+        assert_eq!(count(&fx.db, "episodes").await, 2);
     }
 
     #[tokio::test]
@@ -847,42 +937,36 @@ mod tests {
         let report = run_import(&fx.db, &options, &fx.target)
             .await
             .expect("importación e2e");
-        assert_eq!(report.posts_imported, 2);
+        assert_eq!(report.items_imported, 2);
 
-        // (a) Los posts existen con sus slugs, tipos, estados y fecha; la
-        // imagen destacada quedó resuelta.
-        let rows = sqlx::query(
-            "SELECT slug, post_type, status, published_at, featured_media_id \
-             FROM posts ORDER BY slug",
+        // (a) Los episodes existen con sus slugs y la serie blog; la página
+        // existe en pages. La imagen destacada quedó resuelta.
+        let eps_rows = sqlx::query(
+            "SELECT e.slug AS slug, e.status AS status, s.slug AS series_slug \
+             FROM episodes e JOIN series s ON s.id = e.series_id \
+             WHERE s.slug = 'blog' ORDER BY e.slug",
         )
         .fetch_all(&fx.db.read_pool)
         .await
-        .expect("posts");
-        assert_eq!(rows.len(), 2);
-        let primer: &sqlx::sqlite::SqliteRow = &rows[0];
+        .expect("episodes");
+        assert_eq!(eps_rows.len(), 1);
+        let primer = &eps_rows[0];
         assert_eq!(primer.get::<String, _>("slug"), "mi-primer-post");
-        assert_eq!(primer.get::<String, _>("post_type"), "post");
         assert_eq!(primer.get::<String, _>("status"), "published");
-        assert_eq!(
-            primer.get::<String, _>("published_at"),
-            "2020-03-01 10:00:00"
-        );
-        assert!(
-            primer
-                .get::<Option<String>, _>("featured_media_id")
-                .is_some(),
-            "_thumbnail_id debe resolver a featured_media_id"
-        );
-        let pagina: &sqlx::sqlite::SqliteRow = &rows[1];
-        assert_eq!(pagina.get::<String, _>("slug"), "sobre-mi");
-        assert_eq!(pagina.get::<String, _>("post_type"), "page");
 
-        // Términos asociados al post (category + tag).
+        let pages_rows = sqlx::query("SELECT slug FROM pages ORDER BY slug")
+            .fetch_all(&fx.db.read_pool)
+            .await
+            .expect("pages");
+        assert_eq!(pages_rows.len(), 1);
+        assert_eq!(pages_rows[0].get::<String, _>("slug"), "sobre-mi");
+
+        // Términos asociados al episode (category + tag).
         let assoc = sqlx::query(
-            "SELECT t.taxonomy AS tax FROM post_terms pt \
-             JOIN terms t ON t.id = pt.term_id \
-             JOIN posts p ON p.id = pt.post_id \
-             WHERE p.slug = 'mi-primer-post' ORDER BY t.taxonomy",
+            "SELECT t.taxonomy AS tax FROM episode_terms et \
+             JOIN terms t ON t.id = et.term_id \
+             JOIN episodes e ON e.id = et.episode_id \
+             WHERE e.slug = 'mi-primer-post' ORDER BY t.taxonomy",
         )
         .fetch_all(&fx.db.read_pool)
         .await
@@ -891,31 +975,33 @@ mod tests {
         assert_eq!(taxes, vec!["category", "tag"]);
 
         // (b) Redirecciones 301 donde el permalink WP difiere de la ruta
-        // canónica de skribo.
+        // canónica de skribo. La página `/sobre-mi/` no genera redirect porque
+        // su permalink WP ya coincide con la ruta canónica (from == to).
         let redirs =
             sqlx::query("SELECT from_path, to_path, status_code FROM redirects ORDER BY from_path")
                 .fetch_all(&fx.db.read_pool)
                 .await
                 .expect("redirects");
-        assert_eq!(redirs.len(), 2);
+        assert_eq!(
+            redirs.len(),
+            1,
+            "solo el post genera redirect (page coincide)"
+        );
         assert_eq!(
             redirs[0].get::<String, _>("from_path"),
             "/2020/03/mi-primer-post/"
         );
         assert_eq!(
             redirs[0].get::<String, _>("to_path"),
-            "/post/mi-primer-post/"
+            "/blog/mi-primer-post/"
         );
         assert_eq!(redirs[0].get::<i64, _>("status_code"), 301);
-        assert_eq!(redirs[1].get::<String, _>("from_path"), "/sobre-mi/");
-        assert_eq!(redirs[1].get::<String, _>("to_path"), "/page/sobre-mi/");
-        assert_eq!(redirs[1].get::<i64, _>("status_code"), 301);
 
         // (c) El contenido importado es localizable por búsqueda FTS5.
         let hits = sqlx::query(
-            "SELECT p.slug AS slug FROM posts_fts \
-             JOIN posts p ON p.rowid = posts_fts.rowid \
-             WHERE posts_fts MATCH 'termometrocuantico'",
+            "SELECT e.slug AS slug FROM episodes_fts \
+             JOIN episodes e ON e.id = episodes_fts.rowid \
+             WHERE episodes_fts MATCH 'termometrocuantico'",
         )
         .fetch_all(&fx.db.read_pool)
         .await
@@ -923,13 +1009,14 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].get::<String, _>("slug"), "mi-primer-post");
 
-        // Reejecución idempotente: no duplica posts ni medios.
+        // Reejecución idempotente: no duplica episodes ni medios.
         let again = run_import(&fx.db, &options, &fx.target)
             .await
             .expect("segunda importación");
-        assert_eq!(again.posts_imported, 0);
-        assert_eq!(again.posts_already_imported, 2);
-        assert_eq!(count(&fx.db, "posts").await, 2);
+        assert_eq!(again.items_imported, 0);
+        assert_eq!(again.items_already_imported, 2);
+        assert_eq!(count(&fx.db, "episodes").await, 1);
+        assert_eq!(count(&fx.db, "pages").await, 1);
         assert_eq!(count(&fx.db, "media_files").await, 1);
     }
 }

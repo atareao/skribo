@@ -28,6 +28,8 @@ use crate::web::AppState;
 use super::seo::canonical_for;
 
 /// No-op: la caché RAM del sitemap se retiró; se genera bajo demanda.
+/// Se mantiene como API pública por compatibilidad de call-sites (p. ej. MCP).
+#[allow(dead_code)]
 pub async fn invalidate(_state: &AppState) {}
 
 fn xml_escape(s: &str) -> String {
@@ -92,14 +94,21 @@ fn abs_url(site_url: &str, path: &str) -> String {
 
 pub async fn sitemap_index(State(state): State<Arc<AppState>>) -> Response {
     let site_url = state.settings.get().general.site_url.clone();
-    let series =
-        match series_repo::list(&state.db.read_pool, None, Some(SeriesStatus::Published)).await {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "sitemap index error");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        };
+    let series = match series_repo::list(
+        &state.db.read_pool,
+        None,
+        Some(SeriesStatus::Published),
+        None,
+        None,
+    )
+    .await
+    {
+        Ok((v, _total)) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "sitemap index error");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
 
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -180,11 +189,14 @@ async fn sitemap_series(state: &Arc<AppState>, slug: &str) -> Response {
     let episodes = match episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
-        Some(EpisodeStatus::Published),
+        episode_repo::EpisodeListFilter {
+            status: Some(EpisodeStatus::Published),
+            ..Default::default()
+        },
     )
     .await
     {
-        Ok(v) => v,
+        Ok((v, _total)) => v,
         Err(e) => {
             tracing::error!(error = %e, "sitemap series episodes error");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -388,11 +400,14 @@ pub async fn series_podcast_feed(state: &Arc<AppState>, slug: &str) -> Option<Re
     let episodes = match episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
-        Some(EpisodeStatus::Published),
+        episode_repo::EpisodeListFilter {
+            status: Some(EpisodeStatus::Published),
+            ..Default::default()
+        },
     )
     .await
     {
-        Ok(v) => v,
+        Ok((v, _total)) => v,
         Err(e) => {
             tracing::error!(error = %e, "podcast feed episodes error");
             return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());

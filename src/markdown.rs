@@ -8,7 +8,7 @@ use once_cell::sync::Lazy;
 use std::collections::HashSet;
 
 /// Entrada de la tabla de contenidos.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TocEntry {
     pub level: u8,
     pub id: String,
@@ -16,7 +16,7 @@ pub struct TocEntry {
 }
 
 /// Resultado del renderizado.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Rendered {
     pub html: String,
     pub toc: Vec<TocEntry>,

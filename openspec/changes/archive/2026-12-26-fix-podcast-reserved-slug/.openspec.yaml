@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-26
+goal: Servir /podcast/ y /podcast/<slug>/ para la serie importada con slug podcast

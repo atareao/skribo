@@ -34,7 +34,7 @@ export async function listSeries(params: { limit?: number; offset?: number; type
   return resp.json() as Promise<ListSeriesResponse>;
 }
 
-export async function createSeries(payload: { slug: string; type: string; title: string; description?: string | null; description_html?: string | null; cover_image?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; intro_content_md?: string | null; intro_content_html?: string | null; allow_comments_on_intro?: boolean; default_season?: number; status: string }): Promise<Series> {
+export async function createSeries(payload: { slug: string; type: string; title: string; description?: string | null; description_html?: string | null; cover_image?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; intro_content_md?: string | null; intro_content_html?: string | null; allow_comments_on_intro?: boolean; default_season?: number; template?: string | null; episode_template?: string | null; status: string }): Promise<Series> {
   const resp = await fetch('/api/admin/series', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -71,7 +71,7 @@ export async function getSeries(id: string): Promise<Series> {
   return resp.json() as Promise<Series>;
 }
 
-export async function updateSeries(id: string, payload: { slug: string; type: string; title: string; description?: string | null; description_html?: string | null; cover_image?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; intro_content_md?: string | null; intro_content_html?: string | null; allow_comments_on_intro?: boolean; default_season?: number; status: string }): Promise<Series> {
+export async function updateSeries(id: string, payload: { slug: string; type: string; title: string; description?: string | null; description_html?: string | null; cover_image?: string | null; seo_title?: string | null; seo_description?: string | null; seo_json_ld?: string | null; intro_content_md?: string | null; intro_content_html?: string | null; allow_comments_on_intro?: boolean; default_season?: number; template?: string | null; episode_template?: string | null; status: string }): Promise<Series> {
   const resp = await fetch(`/api/admin/series/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

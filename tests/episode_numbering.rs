@@ -47,7 +47,7 @@ async fn test_pool() -> (SqlitePool, TempDir) {
 
 fn new_episode(series_id: i64, number: i32, season: i16, slug: &str, title: &str) -> NewEpisode {
     NewEpisode {
-        series_id,
+        series_id: Some(series_id),
         number,
         season,
         slug: slug.to_string(),
@@ -63,6 +63,7 @@ fn new_episode(series_id: i64, number: i32, season: i16, slug: &str, title: &str
         scheduled_at: None,
         meta: skribo::models::EpisodeMeta::default(),
         sort_order: 0,
+        template: None,
     }
 }
 

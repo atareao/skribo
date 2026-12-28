@@ -1,0 +1,15 @@
+target/
+.git/
+media/
+/node_modules/
+admin-ui/node_modules/
+*.db
+*.db-shm
+*.db-wal
+plans/
+docs/
+openspec/
+.opencode/
+tests/
+HANDOFF.md
+PLAN.md
