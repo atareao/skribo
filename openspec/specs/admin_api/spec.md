@@ -138,7 +138,7 @@ El detalle `GET /api/admin/series/:id` NO SHALL incluir estos campos agregados.
 - **THEN** 404
 
 ### Requirement: Gestión de Episodios
-La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
+La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`), edición completa vía PUT y resolución por slug (`/episodes/by-slug/:series_slug/:episode_slug`). La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). GET `/episodes/by-slug/:series_slug/:episode_slug` SHALL resolver el episodio a partir del slug de su serie y del slug del episodio, devolviendo `{episode, prev, next}`: el episodio completo y sus vecinos por orden temporada→número dentro de la serie (`prev`/`next` = `{id, title, slug, season, number}` o `null` en los extremos, sin-envolver); 404 si la serie o el episodio no existen por slug. PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
 
 #### Scenario: Creación de episodio genera número automáticamente
 - **GIVEN** una serie con 3 episodios (números 1, 2, 3)
@@ -256,6 +256,19 @@ La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyen
 - **THEN** los items vienen por temporada descendente, con `number DESC` como desempate
 - **WHEN** se llama a GET con `sort` o `order` inválidos
 - **THEN** se aplica el default (orden original) sin error
+
+#### Scenario: Obtener episodio por slug de serie con vecinos
+- **GIVEN** una serie con slug `mi-serie` y episodios (T1N1 `ep-uno`, T1N2 `ep-dos`, T2N1 `ep-tres`)
+- **WHEN** se llama a GET `/api/admin/episodes/by-slug/mi-serie/ep-dos`
+- **THEN** 200 OK con el campo `episode` completo
+- **AND** `prev` = `{id, title, slug: "ep-uno", season: 1, number: 1}`
+- **AND** `next` = `{id, title, slug: "ep-tres", season: 2, number: 1}`
+- **WHEN** se pide `ep-uno` (primer episodio por season→number)
+- **THEN** `prev` es `null`
+- **WHEN** se pide `ep-tres` (último episodio)
+- **THEN** `next` es `null`
+- **WHEN** la serie o el episodio no existen por slug
+- **THEN** 404 Not Found
 
 ### Requirement: Gestión de Páginas
 La API admin SHALL gestionar páginas estáticas (`/pages`), incluyendo CRUD completo, con soporte para la selección de plantillas (ej. `page.html.j2`) y metadatos SEO.

@@ -37,4 +37,4 @@
 
 - [x] 4.1 `vitest run` (suite admin-ui), `eslint src/`, `tsc -b`, `npm run build`.
 - [x] 4.2 `openspec validate episode-editor-redesign`.
-- [ ] 4.3 PR a `development`.
+- [x] 4.3 PR a `development` (#139, mergeado `a7c6548`).
