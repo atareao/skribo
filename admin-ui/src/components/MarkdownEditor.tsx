@@ -19,21 +19,125 @@ export interface MarkdownEditorProps {
   placeholder?: string;
 }
 
-function renderInline(text: string, keyPrefix: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
-  return parts.map((part, i) => {
-    const key = `${keyPrefix}-${i}`;
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={key}>{part.slice(2, -2)}</strong>;
+/**
+ * Parsea `[texto](href)` o `![alt](src)` empezando en el corchete de apertura.
+ * Cuenta profundidad de corchetes para soportar anidado (imagen dentro de
+ * enlace, patrón migrado de WordPress). Devuelve null si la sintaxis no
+ * cierra (se trata como texto literal).
+ */
+function parseLinkLike(text: string, start: number) {
+  let depth = 1;
+  let i = start + 1;
+  while (i < text.length && depth > 0) {
+    if (text[i] === '[') depth += 1;
+    else if (text[i] === ']') depth -= 1;
+    i += 1;
+  }
+  if (depth !== 0 || text[i] !== '(') return null;
+  const close = text.indexOf(')', i + 1);
+  if (close === -1) return null;
+  return { inner: text.slice(start + 1, i - 1), target: text.slice(i + 1, close), end: close + 1 };
+}
+
+/** Solo permite http(s) y URLs relativas; bloquea javascript:, data:, etc. */
+function safeUrl(raw: string): string | null {
+  const url = raw.trim();
+  if (!url) return null;
+  if (url.startsWith('/')) return url;
+  const scheme = url.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (!scheme) return url;
+  return /^https?$/i.test(scheme[1]) ? url : null;
+}
+
+/** Separa la URL del título opcional: `src "Título"` → { url, title }. */
+function splitUrlTitle(target: string): { url: string; title: string } {
+  const [urlPart, ...rest] = target.trim().split(/\s+/);
+  return { url: urlPart ?? '', title: rest.join(' ').replace(/^["']|["']$/g, '') };
+}
+
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let buffer = '';
+  let i = 0;
+  let k = 0;
+  const flush = () => {
+    if (buffer) {
+      nodes.push(<span key={`${keyPrefix}-t${k++}`}>{buffer}</span>);
+      buffer = '';
     }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={key}>{part.slice(1, -1)}</code>;
+  };
+  while (i < text.length) {
+    const ch = text[i];
+    const parsed =
+      (ch === '!' && text[i + 1] === '[' ? parseLinkLike(text, i + 1) : null) ??
+      (ch === '[' ? parseLinkLike(text, i) : null);
+    if (parsed) {
+      const isImage = ch === '!';
+      const { url, title } = splitUrlTitle(parsed.target);
+      const safe = safeUrl(url);
+      flush();
+      const key = `${keyPrefix}-${k++}`;
+      if (isImage) {
+        nodes.push(
+          safe === null ? (
+            <span key={key}>{parsed.inner}</span>
+          ) : (
+            <img
+              key={key}
+              src={safe}
+              alt={parsed.inner}
+              title={title || undefined}
+              style={{ maxWidth: '100%' }}
+            />
+          ),
+        );
+      } else if (safe === null) {
+        // Enlace con esquema inseguro: se muestra el texto sin anchor.
+        nodes.push(<span key={key}>{renderInline(parsed.inner, key)}</span>);
+      } else {
+        nodes.push(
+          <a key={key} href={safe} target="_blank" rel="noopener noreferrer">
+            {renderInline(parsed.inner, key)}
+          </a>,
+        );
+      }
+      i = parsed.end;
+      continue;
     }
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-      return <em key={key}>{part.slice(1, -1)}</em>;
+    if (ch === '*' && text[i + 1] === '*') {
+      const end = text.indexOf('**', i + 2);
+      if (end !== -1) {
+        flush();
+        nodes.push(
+          <strong key={`${keyPrefix}-${k++}`}>{text.slice(i + 2, end)}</strong>,
+        );
+        i = end + 2;
+        continue;
+      }
     }
-    return <span key={key}>{part}</span>;
-  });
+    if (ch === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end !== -1) {
+        flush();
+        nodes.push(<code key={`${keyPrefix}-${k++}`}>{text.slice(i + 1, end)}</code>);
+        i = end + 1;
+        continue;
+      }
+    }
+    if (ch === '*') {
+      const end = text.indexOf('*', i + 1);
+      if (end !== -1 && end > i + 1) {
+        flush();
+        nodes.push(<em key={`${keyPrefix}-${k++}`}>{text.slice(i + 1, end)}</em>);
+        i = end + 1;
+        continue;
+      }
+    }
+    buffer += ch;
+    i += 1;
+  }
+  flush();
+  return nodes;
 }
 
 function MarkdownPreview({ markdown }: { markdown: string }) {

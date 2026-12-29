@@ -89,6 +89,51 @@ describe('MarkdownEditor', () => {
     expect(container.style.background).not.toBe(lightRef.style.background);
   });
 
+  it('la vista previa renderiza imágenes con src y alt', async () => {
+    const user = setupUser();
+    render(<Harness initial="![Portada](https://example.com/img.jpg)" />);
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const img = await screen.findByRole('img', { name: 'Portada' });
+    expect(img).toHaveAttribute('src', 'https://example.com/img.jpg');
+  });
+
+  it('la vista previa renderiza enlaces seguros abriéndolos en pestaña nueva', async () => {
+    const user = setupUser();
+    render(<Harness initial="[atareao](https://atareao.es)" />);
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const link = await screen.findByRole('link', { name: 'atareao' });
+    expect(link).toHaveAttribute('href', 'https://atareao.es');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('la vista previa no renderiza enlaces con esquema javascript:', async () => {
+    const user = setupUser();
+    render(<Harness initial="[click](javascript:alert(1))" />);
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(await screen.findByText('click')).toBeInTheDocument();
+  });
+
+  it('la vista previa soporta imagen dentro de enlace (patrón migrado de WordPress)', async () => {
+    const user = setupUser();
+    render(
+      <Harness
+        initial='[![Portada](https://example.com/img.jpg "Título")](https://example.com/post)'
+      />,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const link = await screen.findByRole('link');
+    expect(link).toHaveAttribute('href', 'https://example.com/post');
+    const img = screen.getByRole('img', { name: 'Portada' });
+    expect(link).toContainElement(img);
+    expect(img).toHaveAttribute('src', 'https://example.com/img.jpg');
+  });
+
   it('la toolbar aplica negrita sobre la selección sin perder el foco', async () => {
     const user = setupUser();
     const onChange = vi.fn();
