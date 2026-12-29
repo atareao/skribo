@@ -139,9 +139,9 @@ Las acciones por fila de esta tabla SHALL ser:
 - **Editar**: navega a `/admin/episodes/:id`.
 - **Mostrar**: abre la URL pública `/<series-slug>/<episode-slug-o-número>/`
   en pestaña nueva (solo si el episodio está `published`).
-- **Publicar/Des-Publicar**: botón con conmutador — «Publicar» si el episodio
+- **Publicar/Borrador**: botón con conmutador — «Publicar» si el episodio
   no está publicado (`POST /api/admin/episodes/:id/publish` con
-  `published_at: "now"`), «Des-Publicar» si lo está (lo devuelve a `draft` vía
+  `published_at: "now"`), «Borrador» si lo está (lo devuelve a `draft` vía
   `PUT /api/admin/episodes/:id` con `status:"draft"`).
 
 La pestaña SHALL ofrecer filtros por temporada (`season`), estado (`status`) y
@@ -186,8 +186,8 @@ por fila.
 - **GIVEN** la pestaña Episodios con un episodio en borrador y otro publicado
 - **WHEN** el usuario pulsa "Publicar" en la fila del borrador
 - **THEN** se llama a POST `/api/admin/episodes/:id/publish` con `published_at: "now"`
-- **AND** la lista se refresca y esa fila pasa a mostrar "Des-Publicar"
-- **WHEN** el usuario pulsa "Des-Publicar" en la fila del publicado
+- **AND** la lista se refresca y esa fila pasa a mostrar "Borrador"
+- **WHEN** el usuario pulsa "Borrador" en la fila del publicado
 - **THEN** se llama a PUT `/api/admin/episodes/:id` con `status:"draft"`
 - **AND** la lista se refresca y esa fila pasa a mostrar "Publicar"
 

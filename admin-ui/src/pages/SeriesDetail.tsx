@@ -375,7 +375,7 @@ export function SeriesDetail() {
     [publishEpisode],
   );
 
-  // Des-publicar: devuelve el episodio a borrador. El update del backend NO
+  // Botón «Borrador»: devuelve el episodio a borrador. El update del backend NO
   // preserva content_md/excerpt/seo_*/meta cuando no se envían, así que se
   // reenvía el episodio completo (el listado ya trae todos los campos) cambiando
   // solo el estado. La transición published→draft la permite la máquina de estados.
@@ -402,7 +402,7 @@ export function SeriesDetail() {
         });
         message.success('Episodio devuelto a borrador');
       } catch (err) {
-        message.error(err instanceof Error ? err.message : 'Error al des-publicar el episodio');
+        message.error(err instanceof Error ? err.message : 'Error al devolver el episodio a borrador');
       }
     },
     [updateEpisode],
@@ -521,11 +521,11 @@ export function SeriesDetail() {
           {ep.status === 'published' ? (
             <Button
               size="small"
-              aria-label={`Des-Publicar ${ep.title}`}
+              aria-label={`Borrador ${ep.title}`}
               loading={updateEpisode.isPending && updateEpisode.variables?.id === ep.id}
               onClick={() => void handleUnpublish(ep)}
             >
-              Des-Publicar
+              Borrador
             </Button>
           ) : (
             <Button

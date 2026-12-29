@@ -20,8 +20,8 @@ los cambios pedidos:
    formulario de creación de episodio).
 5. **Episodios en tabla plana**: sin agrupación por temporadas; columnas
    **Temporada, Número, Título, Estado, Fecha y Acciones**. Acciones:
-   **Editar**, **Mostrar** (URL pública) y conmutador **Publicar/Des-Publicar**
-   (Des-Publicar devuelve a borrador). Sin drag-drop.
+   **Editar**, **Mostrar** (URL pública) y conmutador **Publicar/Borrador**
+   («Borrador» devuelve el episodio a borrador). Sin drag-drop.
 6. **SEO editable**: la pestaña SEO permite editar `seo_title` y
    `seo_description` (hoy son solo lectura / auto-generada).
 7. **Sin pestaña Comentarios**: se elimina; los comentarios se mostrarán en los
@@ -41,9 +41,9 @@ los cambios pedidos:
   desde el campo **Estado** de la pestaña General (`status='archived'`).
 - **MarkdownEditor global**: la edición/preview pasa a pestañas dentro del
   propio componente (todos sus usos), no solo en la pestaña Intro.
-- **Acciones de episodio**: Editar, Mostrar y Publicar/Des-Publicar.
+- **Acciones de episodio**: Editar, Mostrar y Publicar/Borrador.
   «Publicar» usa `POST /api/admin/episodes/:id/publish` (existente);
-  «Des-Publicar» devuelve a `draft` vía `PUT /api/admin/episodes/:id` con
+  «Borrador» devuelve a `draft` vía `PUT /api/admin/episodes/:id` con
   `status:"draft"` (la transición published→draft ya está soportada por
   `update_episode`). **Archivar desaparece** de la fila de episodios.
 - **Tabla plana de episodios**: se retira el reordenamiento drag-drop de esta
@@ -62,7 +62,7 @@ los cambios pedidos:
 - `src/api.rs`: ruta `GET /series/by-slug/{slug}` dentro del scope `/api/admin`
   (segmento estático `by-slug`, sin conflicto con `/series/{id}`).
 - Sin cambios en episodios: Publicar usa el endpoint publish existente y
-  Des-Publicar usa `PUT /api/admin/episodes/:id`.
+  «Borrador» usa `PUT /api/admin/episodes/:id`.
 
 ### Frontend (admin-ui)
 
@@ -78,7 +78,7 @@ los cambios pedidos:
     `navigate('/admin/series/<nuevo>', { replace: true })`.
   - Intro: hereda las pestañas de `MarkdownEditor` (editar/preview).
   - Episodios: tabla **plana** (Temporada, Número, Título, Estado, Fecha,
-    Acciones) con Editar / Mostrar / Publicar-DesPublicar; fuera
+    Acciones) con Editar / Mostrar / Publicar-Borrador; fuera
     `SeasonEpisodeTable` + drag-drop; se mantienen filtros, orden y paginación.
   - SEO: `seo_title` + `seo_description` editables + botón «Guardar».
   - Fuera la pestaña **Comentarios** + todo su código muerto (hooks de
