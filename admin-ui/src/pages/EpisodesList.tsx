@@ -97,8 +97,10 @@ export function EpisodesList() {
 
   const navigate = useNavigate();
   const handleEdit = useCallback((id: number) => {
-    navigate(`/admin/episodes/${id}`);
-  }, [navigate]);
+    const ep = (episodesData?.items ?? []).find((e) => e.id === id);
+    if (!ep || !selectedSeries) return;
+    navigate(`/admin/series/${selectedSeries.slug}/${ep.slug}`);
+  }, [navigate, episodesData, selectedSeries]);
   const handleReorder = useCallback(
     (orderedIds: number[]) => {
       reorderEpisodes.mutate(

@@ -64,17 +64,17 @@ export const routes: RouteObject[] = [
         },
       },
       {
+        path: 'series/:slug/:episodeSlug',
+        lazy: async () => {
+          const mod = await import('./pages/EpisodeEditor.tsx');
+          return { Component: mod.default };
+        },
+      },
+      {
         path: 'episodes',
         lazy: async () => {
           const mod = await import('./pages/EpisodesList.tsx');
           return { Component: mod.EpisodesList };
-        },
-      },
-      {
-        path: 'episodes/:id',
-        lazy: async () => {
-          const mod = await import('./pages/EpisodeEditor.tsx');
-          return { Component: mod.default };
         },
       },
       {
