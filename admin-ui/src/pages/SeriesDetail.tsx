@@ -24,6 +24,7 @@ import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import FormField from '../components/FormField.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
+import { useSiteUrl } from '../hooks/useSiteUrl';
 import { useSeriesDetail, useUpdateSeries } from '../hooks/useSeries';
 import { useEpisodes, useCreateEpisode, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
 import type { Episode, NewEpisodePayload, NewSeriesPayload, SeriesStatus } from '../types/content';
@@ -145,6 +146,7 @@ export function SeriesDetail() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const siteUrl = useSiteUrl();
 
   const { data: series, isLoading, error } = useSeriesDetail(slug);
   const updateSeries = useUpdateSeries();
@@ -454,6 +456,7 @@ export function SeriesDetail() {
           value={episodeContentMd}
           onChange={setEpisodeContentMd}
           placeholder="Contenido del episodio en Markdown..."
+          siteUrl={siteUrl}
         />
       </Form.Item>
       <Form.Item label="Metadatos del episodio">
@@ -660,6 +663,7 @@ export function SeriesDetail() {
               setIntroDirty(true);
             }}
             placeholder="Escribe la introducción de la serie..."
+            siteUrl={siteUrl}
           />
           <div>
             <Button type="primary" onClick={() => void handleSaveIntro()} loading={updateSeries.isPending} disabled={!introDirty}>

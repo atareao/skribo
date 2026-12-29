@@ -25,6 +25,7 @@ import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import TemplateSection from '../components/post-editor/TemplateSection.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
+import { useSiteUrl } from '../hooks/useSiteUrl';
 import { useDeleteEpisode, useEpisodeDetail, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
 import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
 import { useSeries, useSeriesDetail } from '../hooks/useSeries';
@@ -135,6 +136,7 @@ export default function EpisodeEditor() {
   const { slug, episodeSlug } = useParams<{ slug: string; episodeSlug: string }>();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const siteUrl = useSiteUrl();
 
   const { data: detail, isLoading, error } = useEpisodeDetail(slug, episodeSlug);
   const { data: seriesDetail } = useSeriesDetail(slug);
@@ -481,6 +483,7 @@ export default function EpisodeEditor() {
         value={form.content_md}
         onChange={(md) => patchForm({ content_md: md })}
         placeholder="Contenido del episodio en Markdown..."
+        siteUrl={siteUrl}
       />
     </div>
   );

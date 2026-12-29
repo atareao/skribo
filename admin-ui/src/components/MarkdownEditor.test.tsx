@@ -10,9 +10,11 @@ import MarkdownEditor from './MarkdownEditor';
 function Harness({
   initial = '',
   onChange,
+  siteUrl,
 }: {
   initial?: string;
   onChange?: (value: string) => void;
+  siteUrl?: string;
 }) {
   const [value, setValue] = useState(initial);
   return (
@@ -23,6 +25,7 @@ function Harness({
         onChange?.(next);
       }}
       placeholder="Contenido aquí"
+      siteUrl={siteUrl}
     />
   );
 }
@@ -132,6 +135,31 @@ describe('MarkdownEditor', () => {
     const img = screen.getByRole('img', { name: 'Portada' });
     expect(link).toContainElement(img);
     expect(img).toHaveAttribute('src', 'https://example.com/img.jpg');
+  });
+
+  it('reescribe a relativas las URLs absolutas propias del sitio en la vista previa', async () => {
+    const user = setupUser();
+    render(
+      <Harness
+        siteUrl="https://atareao.es/"
+        initial="![Portada](https://atareao.es/wp-content/uploads/2018/01/foto.jpg)"
+      />,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const img = await screen.findByRole('img', { name: 'Portada' });
+    expect(img).toHaveAttribute('src', '/wp-content/uploads/2018/01/foto.jpg');
+  });
+
+  it('sin siteUrl la vista previa conserva las URLs absolutas', async () => {
+    const user = setupUser();
+    render(
+      <Harness initial="![Portada](https://atareao.es/wp-content/uploads/2018/01/foto.jpg)" />,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const img = await screen.findByRole('img', { name: 'Portada' });
+    expect(img).toHaveAttribute('src', 'https://atareao.es/wp-content/uploads/2018/01/foto.jpg');
   });
 
   it('la toolbar aplica negrita sobre la selección sin perder el foco', async () => {
