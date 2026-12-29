@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
+  Breadcrumb,
   Button,
   DatePicker,
   Empty,
@@ -18,16 +19,19 @@ import {
 } from 'antd';
 import PageHeader from '../components/PageHeader.tsx';
 import MarkdownEditor from '../components/MarkdownEditor.tsx';
+import CommentThread from '../components/CommentThread';
+import type { CommentAction } from '../components/CommentThread';
 import EpisodeMetaForm from '../components/EpisodeMetaForm';
 import type { EpisodeMetaValue } from '../components/EpisodeMetaForm';
 import TemplateSection from '../components/post-editor/TemplateSection.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
-import { useDeleteEpisode, useEpisode, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
-import { useSeries } from '../hooks/useSeries';
+import { useDeleteEpisode, useEpisodeDetail, usePublishEpisode, useUpdateEpisode } from '../hooks/useEpisodes';
+import { useComments, useApproveComment, useSpamComment, useReplyComment, useDeleteComment } from '../hooks/useComments';
+import { useSeries, useSeriesDetail } from '../hooks/useSeries';
 import type { EpisodeStatus, NewEpisodePayload, SeriesType } from '../types/content';
 import { listTemplates } from '../api/templates.ts';
 import type { TemplateSummary } from '../types/templates.ts';
-import { parsePublishedAt, validateEpisodeSlug } from './episode-helpers';
+import { firstParagraphMd, parsePublishedAt, validateEpisodeSlug } from './episode-helpers';
 import { SERIES_TYPE_LABELS } from '../utils/series-labels.ts';
 import type { Dayjs } from 'dayjs';
 
@@ -43,7 +47,7 @@ const STATUS_OPTIONS: { value: EpisodeStatus; label: string }[] = [
 
 const TYPE_LABELS = SERIES_TYPE_LABELS;
 
-type TabKey = 'contenido' | 'metadatos' | 'seo' | 'publicacion';
+type TabKey = 'general' | 'contenido' | 'metadatos' | 'seo' | 'publicacion' | 'comentarios';
 
 interface EpisodeFormState {
   title: string;
@@ -128,20 +132,34 @@ function Field({
  * el 100% del ancho y las acciones se envuelven en pantallas pequeñas.
  */
 export default function EpisodeEditor() {
-  const { id } = useParams<{ id: string }>();
+  const { slug, episodeSlug } = useParams<{ slug: string; episodeSlug: string }>();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
 
-  const parsedId = id ? Number(id) : NaN;
-  const episodeId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : undefined;
-
-  const { data: episode, isLoading, error } = useEpisode(episodeId);
+  const { data: detail, isLoading, error } = useEpisodeDetail(slug, episodeSlug);
+  const { data: seriesDetail } = useSeriesDetail(slug);
   const { data: seriesData } = useSeries({ limit: 200, offset: 0 });
   const updateEpisode = useUpdateEpisode();
   const publishEpisode = usePublishEpisode();
   const deleteEpisode = useDeleteEpisode();
 
-  const [activeTab, setActiveTab] = useState<TabKey>('contenido');
+  const episode = detail?.episode;
+  const prev = detail?.prev ?? null;
+  const next = detail?.next ?? null;
+
+  const [activeTab, setActiveTab] = useState<TabKey>('general');
+  const [commentsVisited, setCommentsVisited] = useState(false);
+
+  const { data: commentsData, isLoading: commentsLoading } = useComments(
+    episode ? { episode_id: episode.id, page: 1, per_page: 100 } : { page: 1, per_page: 100 },
+    commentsVisited && !!episode,
+  );
+  const comments = commentsData?.items ?? [];
+  const approveComment = useApproveComment();
+  const spamComment = useSpamComment();
+  const replyComment = useReplyComment();
+  const deleteComment = useDeleteComment();
+  const [commentActionId, setCommentActionId] = useState<number | null>(null);
   const [form, setForm] = useState<EpisodeFormState>({
     title: '',
     slug: '',
@@ -197,7 +215,10 @@ export default function EpisodeEditor() {
     setForm({
       title: episode.title,
       slug: episode.slug ?? '',
-      excerpt: episode.excerpt ?? '',
+      excerpt:
+        episode.excerpt && episode.excerpt.trim() !== ''
+          ? episode.excerpt
+          : firstParagraphMd(episode.content_md ?? ''),
       content_md: episode.content_md ?? '',
       season: episode.season ?? null,
       number: episode.number ?? null,
@@ -239,12 +260,12 @@ export default function EpisodeEditor() {
     if (!episode) return;
     if (!form.title.trim()) {
       message.error('El título es obligatorio');
-      setActiveTab('contenido');
+      setActiveTab('general');
       return;
     }
     if (slugError) {
       message.error(slugError);
-      setActiveTab('contenido');
+      setActiveTab('general');
       return;
     }
     const seriesChanged = form.series_id !== null && form.series_id !== episode.series_id;
@@ -264,7 +285,7 @@ export default function EpisodeEditor() {
     if (!episode) return;
     if (slugError || !form.title.trim()) {
       message.error(!form.title.trim() ? 'El título es obligatorio' : slugError ?? '');
-      setActiveTab('contenido');
+      setActiveTab('general');
       return;
     }
     try {
@@ -282,9 +303,9 @@ export default function EpisodeEditor() {
         id: episode.id,
         payload: { ...buildPayload(form), status: 'draft' },
       });
-      message.success('Episodio despublicado (borrador)');
+      message.success('Episodio devuelto a borrador');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'Error al despublicar el episodio');
+      message.error(err instanceof Error ? err.message : 'Error al devolver el episodio a borrador');
     }
   }, [episode, form, updateEpisode]);
 
@@ -308,7 +329,33 @@ export default function EpisodeEditor() {
     });
   }, [episode, deleteEpisode, navigate]);
 
-  if (!episodeId) {
+  const handleCommentAction = useCallback(
+    async (action: CommentAction, commentId: number, payload?: { content_md: string }) => {
+      setCommentActionId(commentId);
+      try {
+        if (action === 'approve') {
+          await approveComment.mutateAsync(commentId);
+          message.success('Comentario aprobado');
+        } else if (action === 'spam') {
+          await spamComment.mutateAsync(commentId);
+          message.success('Comentario marcado como spam');
+        } else if (action === 'delete') {
+          await deleteComment.mutateAsync(commentId);
+          message.success('Comentario borrado');
+        } else if (action === 'reply') {
+          await replyComment.mutateAsync({ id: commentId, payload: { content_md: payload?.content_md ?? '' } });
+          message.success('Respuesta enviada');
+        }
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : 'Error al ejecutar la acción');
+      } finally {
+        setCommentActionId(null);
+      }
+    },
+    [approveComment, spamComment, deleteComment, replyComment],
+  );
+
+  if (!slug || !episodeSlug) {
     return (
       <Result
         status="404"
@@ -369,7 +416,7 @@ export default function EpisodeEditor() {
       </Button>
       {episode.status === 'published' ? (
         <Button onClick={() => void handleUnpublish()} loading={updateEpisode.isPending}>
-          Despublicar
+          Borrador
         </Button>
       ) : (
         <Button onClick={() => void handlePublish()} loading={publishEpisode.isPending}>
@@ -382,7 +429,7 @@ export default function EpisodeEditor() {
     </Space>
   );
 
-  const contentTab = (
+  const generalTab = (
     <div style={{ maxWidth: 820, width: '100%' }}>
       <Field label="Título" htmlFor="episode-title">
         <Input
@@ -418,16 +465,6 @@ export default function EpisodeEditor() {
           onChange={(e) => patchForm({ excerpt: e.target.value })}
         />
       </Field>
-      <div>
-        <Text strong style={{ display: 'block', marginBottom: 8 }}>
-          Contenido
-        </Text>
-        <MarkdownEditor
-          value={form.content_md}
-          onChange={(next) => patchForm({ content_md: next })}
-          placeholder="Contenido del episodio en Markdown..."
-        />
-      </div>
       <TemplateSection
         templateName={form.template}
         templates={templates}
@@ -435,6 +472,30 @@ export default function EpisodeEditor() {
         loadError={templatesError}
         onTemplateNameChange={(v) => setForm((f) => ({ ...f, template: v }))}
       />
+    </div>
+  );
+
+  const contentTab = (
+    <div style={{ maxWidth: 820, width: '100%' }}>
+      <MarkdownEditor
+        value={form.content_md}
+        onChange={(md) => patchForm({ content_md: md })}
+        placeholder="Contenido del episodio en Markdown..."
+      />
+    </div>
+  );
+
+  const comentariosTab = (
+    <div style={{ maxWidth: 820, width: '100%' }}>
+      {commentsLoading ? (
+        <Text type="secondary">Cargando comentarios...</Text>
+      ) : (
+        <CommentThread
+          comments={comments}
+          onAction={(action, commentId, payload) => void handleCommentAction(action, commentId, payload)}
+          actionLoadingId={commentActionId}
+        />
+      )}
     </div>
   );
 
@@ -582,23 +643,58 @@ export default function EpisodeEditor() {
   );
 
   const tabItems = [
+    { key: 'general', label: 'General', children: generalTab },
     { key: 'contenido', label: 'Contenido', children: contentTab },
     { key: 'metadatos', label: 'Metadatos', children: metaTab },
     { key: 'seo', label: 'SEO', children: seoTab },
     { key: 'publicacion', label: 'Publicación', children: publishTab },
+    { key: 'comentarios', label: 'Comentarios', children: comentariosTab },
   ];
 
   return (
     <div>
-      <PageHeader
-        title={episode.title || 'Editor de episodio'}
-        description={`Episodio ${episode.number} · Temporada ${episode.season}`}
-        extra={actions}
-      />
+      <PageHeader title={episode.title || 'Editor de episodio'} extra={actions} />
+
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          rowGap: 8,
+          marginBottom: 16,
+        }}
+      >
+        <Breadcrumb
+          items={[
+            { title: <Link to={`/admin/series/${slug}`}>{seriesDetail?.title ?? slug}</Link> },
+            { title: episode.title || episodeSlug },
+          ]}
+        />
+        <Space size="small">
+          <Button
+            size="small"
+            disabled={!prev}
+            onClick={() => prev && navigate(`/admin/series/${slug}/${prev.slug}`)}
+          >
+            ← Anterior
+          </Button>
+          <Button
+            size="small"
+            disabled={!next}
+            onClick={() => next && navigate(`/admin/series/${slug}/${next.slug}`)}
+          >
+            Siguiente →
+          </Button>
+        </Space>
+      </div>
 
       <Tabs
         activeKey={activeTab}
-        onChange={(key) => setActiveTab(key as TabKey)}
+        onChange={(key) => {
+          setActiveTab(key as TabKey);
+          if (key === 'comentarios') setCommentsVisited(true);
+        }}
         items={tabItems}
         tabBarGutter={isMobile ? 12 : 24}
         tabBarStyle={{ whiteSpace: 'nowrap' }}

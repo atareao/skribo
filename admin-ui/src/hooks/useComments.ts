@@ -3,10 +3,11 @@ import { listComments, approveComment, spamComment, replyComment, deleteComment 
 import type { ListCommentsParams } from '../api/comments';
 import type { ListCommentsResponse } from '../types/content';
 
-export function useComments(params: ListCommentsParams = {}) {
+export function useComments(params: ListCommentsParams = {}, enabled = true) {
   return useQuery<ListCommentsResponse>({
     queryKey: ['comments', params],
     queryFn: () => listComments(params),
+    enabled,
   });
 }
 

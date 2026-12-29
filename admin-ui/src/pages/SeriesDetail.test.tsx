@@ -163,6 +163,7 @@ function renderDetail(slug = 'mi-serie') {
     [
       { path: '/admin/series', element: <div>Lista de series</div> },
       { path: '/admin/series/:slug', element: <SeriesDetail /> },
+      { path: '*', element: <div>Editor de episodio</div> },
     ],
     { initialEntries: [`/admin/series/${slug}`] },
   );
@@ -560,6 +561,21 @@ describe('SeriesDetail: pestaña Episodios paginada (#120)', () => {
       expect(put).toBeTruthy();
       // Se reenvía el episodio completo cambiando solo el estado.
       expect(put?.body).toMatchObject({ status: 'draft', content_md: '# Contenido', excerpt: 'Resumen' });
+    });
+  });
+
+  it('Editar por fila navega a la ruta por slug de serie y episodio', async () => {
+    const user = setupUser();
+    const episodes = [makeEpisode({ id: 77, season: 1, number: 1, title: 'Pendiente', status: 'draft' })];
+    setupFetch(makeSeries(), episodes, 1);
+    const { router } = await loadDetail();
+    await openEpisodesTab(user);
+
+    await screen.findByText('Pendiente');
+    await user.click(screen.getByRole('button', { name: 'Editar Pendiente' }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/admin/series/mi-serie/episodio-1');
     });
   });
 

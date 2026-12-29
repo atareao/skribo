@@ -1,4 +1,4 @@
-import type { Episode, ListEpisodesResponse, NewEpisodePayload } from '../types/content';
+import type { Episode, EpisodeWithNeighbors, ListEpisodesResponse, NewEpisodePayload } from '../types/content';
 
 export interface ListEpisodesParams {
   limit?: number;
@@ -76,6 +76,24 @@ export async function getEpisode(id: number): Promise<Episode> {
   }
 
   return resp.json() as Promise<Episode>;
+}
+
+export async function getEpisodeBySlugs(seriesSlug: string, episodeSlug: string): Promise<EpisodeWithNeighbors> {
+  const resp = await fetch(`/api/admin/episodes/by-slug/${encodeURIComponent(seriesSlug)}/${encodeURIComponent(episodeSlug)}`, {
+    method: 'GET',
+    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+    credentials: 'include',
+  });
+
+  if (resp.status === 401 || resp.status === 403) {
+    throw new Error('Sesión expirada o no autorizada');
+  }
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(text || 'Error al obtener episodio');
+  }
+
+  return resp.json() as Promise<EpisodeWithNeighbors>;
 }
 
 export async function publishEpisode(id: number): Promise<Episode> {

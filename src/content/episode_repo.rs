@@ -341,6 +341,75 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
     }
 }
 
+/// Vecino ligero para la navegación anterior/siguiente del editor de episodios
+/// (episode-editor-redesign): orden temporada→número dentro de la serie.
+#[derive(Debug, Clone, Serialize)]
+pub struct EpisodeNeighbor {
+    pub id: i64,
+    pub title: String,
+    pub slug: String,
+    pub season: i16,
+    pub number: i32,
+}
+
+/// Devuelve el episodio anterior y siguiente a uno dado, por orden
+/// (season, number) dentro de la serie, excluyéndose a sí mismo
+/// (`exclude_id`). `None` en los extremos (sin-envolver).
+pub async fn get_neighbors(
+    pool: &SqlitePool,
+    series_id: i64,
+    season: i16,
+    number: i32,
+    exclude_id: i64,
+) -> AppResult<(Option<EpisodeNeighbor>, Option<EpisodeNeighbor>)> {
+    // Anterior: episodios con (season, number) menor, el más cercano primero.
+    let prev_sql = "SELECT id, title, slug, season, number FROM episodes
+        WHERE series_id = ? AND id != ?
+          AND (season < ? OR (season = ? AND number < ?))
+        ORDER BY season DESC, number DESC, id DESC
+        LIMIT 1";
+    // Siguiente: episodios con (season, number) mayor, el más cercano primero.
+    let next_sql = "SELECT id, title, slug, season, number FROM episodes
+        WHERE series_id = ? AND id != ?
+          AND (season > ? OR (season = ? AND number > ?))
+        ORDER BY season ASC, number ASC, id ASC
+        LIMIT 1";
+
+    let prev = sqlx::query(prev_sql)
+        .bind(series_id)
+        .bind(exclude_id)
+        .bind(season)
+        .bind(season)
+        .bind(number)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?
+        .map(|r| EpisodeNeighbor {
+            id: r.try_get("id").unwrap_or(0),
+            title: r.try_get("title").unwrap_or_default(),
+            slug: r.try_get("slug").unwrap_or_default(),
+            season: r.try_get("season").unwrap_or(1),
+            number: r.try_get("number").unwrap_or(1),
+        });
+    let next = sqlx::query(next_sql)
+        .bind(series_id)
+        .bind(exclude_id)
+        .bind(season)
+        .bind(season)
+        .bind(number)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?
+        .map(|r| EpisodeNeighbor {
+            id: r.try_get("id").unwrap_or(0),
+            title: r.try_get("title").unwrap_or_default(),
+            slug: r.try_get("slug").unwrap_or_default(),
+            season: r.try_get("season").unwrap_or(1),
+            number: r.try_get("number").unwrap_or(1),
+        });
+    Ok((prev, next))
+}
+
 // Filtros/orden/paginación para `list_by_series` (#120).
 #[derive(Debug, Clone, Default)]
 pub struct EpisodeListFilter {

@@ -256,6 +256,22 @@ export interface Episode {
   updated_at?: string;
 }
 
+/** Vecino ligero para la navegación anterior/siguiente del editor. */
+export interface EpisodeNeighbor {
+  id: number;
+  title: string;
+  slug: string;
+  season: number;
+  number: number;
+}
+
+/** Respuesta de GET /api/admin/episodes/by-slug/:series_slug/:episode_slug. */
+export interface EpisodeWithNeighbors {
+  episode: Episode;
+  prev: EpisodeNeighbor | null;
+  next: EpisodeNeighbor | null;
+}
+
 export interface NewEpisodePayload {
   number?: number | null;
   season?: number | null;

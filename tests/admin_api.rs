@@ -776,6 +776,88 @@ async fn admin_api_episodes_create_auto_number() {
     );
 }
 
+/// episode-editor-redesign: resolución de episodio por slug de serie + slug de
+/// episodio, con vecinos prev/next por orden temporada→número (sin-envolver).
+#[tokio::test]
+async fn admin_api_episode_get_by_slugs() {
+    let (mut server, _dir, _db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    let s = server
+        .post("/api/admin/series")
+        .json(&json!({"slug":"mi-serie","title":"Mi serie","type":"podcast"}))
+        .await;
+    assert_eq!(s.status_code(), 201, "create series: {}", s.text());
+    let series: serde_json::Value = s.json();
+    let series_id = series["id"].as_i64().unwrap();
+
+    // Seed: S1N1 ep-uno, S1N2 ep-dos, S2N3 ep-tres. `number` es UNIQUE por
+    // serie (no por temporada), así que los números son globales y crecientes.
+    for (slug, title, season, number) in [
+        ("ep-uno", "Ep uno", 1i32, 1i32),
+        ("ep-dos", "Ep dos", 1, 2),
+        ("ep-tres", "Ep tres", 2, 3),
+    ] {
+        let r = server
+            .post(&format!("/api/admin/series/{series_id}/episodes"))
+            .json(&json!({
+                "title": title,
+                "slug": slug,
+                "season": season,
+                "number": number,
+                "content_md": "x",
+                "meta": {"audio": {"url": "https://example.com/a.mp3", "mime_type": "audio/mpeg", "bytes": 1, "duration_seconds": 10}}
+            }))
+            .await;
+        assert_eq!(r.status_code(), 201, "seed {slug}: {}", r.text());
+    }
+
+    // Episodio del medio: prev = ep-uno (T1N1), next = ep-tres (T2N1).
+    let res = server
+        .get("/api/admin/episodes/by-slug/mi-serie/ep-dos")
+        .await;
+    assert_eq!(res.status_code(), 200, "by-slug ep-dos: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["episode"]["slug"], "ep-dos");
+    assert_eq!(body["episode"]["title"], "Ep dos");
+    assert_eq!(body["prev"]["slug"], "ep-uno");
+    assert_eq!(body["prev"]["season"], 1);
+    assert_eq!(body["prev"]["number"], 1);
+    assert_eq!(body["next"]["slug"], "ep-tres");
+    assert_eq!(body["next"]["season"], 2);
+    assert_eq!(body["next"]["number"], 3);
+
+    // Primer episodio: prev = null.
+    let res = server
+        .get("/api/admin/episodes/by-slug/mi-serie/ep-uno")
+        .await;
+    assert_eq!(res.status_code(), 200);
+    let body: serde_json::Value = res.json();
+    assert!(body["prev"].is_null(), "prev del primero es null");
+    assert_eq!(body["next"]["slug"], "ep-dos");
+
+    // Último episodio: next = null.
+    let res = server
+        .get("/api/admin/episodes/by-slug/mi-serie/ep-tres")
+        .await;
+    assert_eq!(res.status_code(), 200);
+    let body: serde_json::Value = res.json();
+    assert!(body["next"].is_null(), "next del último es null");
+    assert_eq!(body["prev"]["slug"], "ep-dos");
+
+    // Episodio inexistente → 404.
+    let res = server
+        .get("/api/admin/episodes/by-slug/mi-serie/no-existe")
+        .await;
+    assert_eq!(res.status_code(), 404);
+
+    // Serie inexistente → 404.
+    let res = server
+        .get("/api/admin/episodes/by-slug/serie-mala/ep-dos")
+        .await;
+    assert_eq!(res.status_code(), 404);
+}
+
 /// Episodio: list por serie
 #[tokio::test]
 async fn admin_api_episodes_list_by_series() {

@@ -503,7 +503,7 @@ export function SeriesDetail() {
           <Button
             size="small"
             aria-label={`Editar ${ep.title}`}
-            onClick={() => navigate(`/admin/episodes/${ep.id}`)}
+            onClick={() => navigate(`/admin/series/${series.slug}/${ep.slug}`)}
           >
             Editar
           </Button>
