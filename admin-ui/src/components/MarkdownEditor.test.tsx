@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
+import { ConfigProvider, theme } from 'antd';
+import type { GlobalToken } from 'antd';
 import { setupUser } from '../test-utils/user';
+import { darkTheme } from '../theme/tokens';
 import MarkdownEditor from './MarkdownEditor';
 
 function Harness({
@@ -54,6 +57,36 @@ describe('MarkdownEditor', () => {
     expect(await screen.findByRole('heading', { name: 'Título' })).toBeInTheDocument();
     const items = await screen.findAllByRole('listitem');
     expect(items.map((i) => i.textContent)).toEqual(['uno', 'dos']);
+  });
+
+  it('en modo oscuro el contenedor de vista previa usa el fondo del tema, no un hardcoded claro', async () => {
+    const user = setupUser();
+    let darkToken: GlobalToken | null = null;
+    function TokenProbe() {
+      darkToken = theme.useToken().token;
+      return null;
+    }
+    render(
+      <ConfigProvider theme={darkTheme}>
+        <TokenProbe />
+        <Harness initial="# Hola" />
+      </ConfigProvider>,
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Vista previa' }));
+    const heading = await screen.findByRole('heading', { name: 'Hola' });
+    // h1 → div de bloques → contenedor con estilo del preview.
+    const container = heading.parentElement?.parentElement as HTMLElement;
+    expect(container).toBeTruthy();
+
+    // Normalizamos igual que hace el DOM para comparar sin depender del formato.
+    const darkRef = document.createElement('div');
+    darkRef.style.background = darkToken!.colorBgContainer;
+    const lightRef = document.createElement('div');
+    lightRef.style.background = '#fafafa';
+
+    expect(container.style.background).toBe(darkRef.style.background);
+    expect(container.style.background).not.toBe(lightRef.style.background);
   });
 
   it('la toolbar aplica negrita sobre la selección sin perder el foco', async () => {
