@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Tabs, Tooltip, Typography } from 'antd';
+import { Alert, Button, Input, Tabs, Tooltip, Typography, theme } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import {
   BoldOutlined,
@@ -37,6 +37,7 @@ function renderInline(text: string, keyPrefix: string) {
 }
 
 function MarkdownPreview({ markdown }: { markdown: string }) {
+  const { token } = theme.useToken();
   const blocks = useMemo(() => {
     if (!markdown.trim()) return null;
     const result: React.ReactNode[] = [];
@@ -64,7 +65,12 @@ function MarkdownPreview({ markdown }: { markdown: string }) {
       result.push(
         <pre
           key={`pre-${result.length}`}
-          style={{ background: '#f6f6f6', padding: '0.75rem', borderRadius: 6, overflowX: 'auto' }}
+          style={{
+            background: token.colorFillTertiary,
+            padding: '0.75rem',
+            borderRadius: 6,
+            overflowX: 'auto',
+          }}
         >
           {code}
         </pre>,
@@ -122,7 +128,7 @@ function MarkdownPreview({ markdown }: { markdown: string }) {
     flushList();
     flushCode();
     return result;
-  }, [markdown]);
+  }, [markdown, token]);
 
   if (!blocks) {
     return <Text type="secondary">La previsualización aparecerá aquí.</Text>;
@@ -160,6 +166,7 @@ function getTextarea(ref: React.RefObject<TextAreaRef | null>): HTMLTextAreaElem
  * dependencias nuevas).
  */
 export default function MarkdownEditor({ value, onChange, placeholder }: MarkdownEditorProps) {
+  const { token } = theme.useToken();
   const textareaRef = useRef<TextAreaRef | null>(null);
   const [activeKey, setActiveKey] = useState('edit');
 
@@ -218,10 +225,10 @@ export default function MarkdownEditor({ value, onChange, placeholder }: Markdow
           ) : (
             <div
               style={{
-                border: '1px solid #f0f0f0',
+                border: `1px solid ${token.colorBorderSecondary}`,
                 borderRadius: 8,
                 padding: '0.75rem 1rem',
-                background: '#fafafa',
+                background: token.colorBgContainer,
                 minWidth: 0,
                 overflowWrap: 'anywhere',
               }}
