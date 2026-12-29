@@ -9,6 +9,7 @@ import {
 import { useMemo, useRef, useState } from 'react';
 import { applyActionToTextarea } from '../utils/markdownFormat';
 import type { MarkdownAction } from '../utils/markdownFormat';
+import { rewriteMarkdownTargets, siteOrigin } from '../utils/siteUrl';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -17,6 +18,12 @@ export interface MarkdownEditorProps {
   value: string;
   onChange: (next: string) => void;
   placeholder?: string;
+  /**
+   * URL del sitio (general.site_url): la vista previa reescribe a relativas
+   * las URLs absolutas propias (p. ej. wp-content migrado de WordPress)
+   * para que carguen desde la instancia actual. Solo afecta al render.
+   */
+  siteUrl?: string;
 }
 
 /**
@@ -140,12 +147,14 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   return nodes;
 }
 
-function MarkdownPreview({ markdown }: { markdown: string }) {
+function MarkdownPreview({ markdown, siteUrl }: { markdown: string; siteUrl?: string }) {
   const { token } = theme.useToken();
+  const origin = useMemo(() => siteOrigin(siteUrl), [siteUrl]);
   const blocks = useMemo(() => {
-    if (!markdown.trim()) return null;
+    const effective = origin ? rewriteMarkdownTargets(markdown, origin) : markdown;
+    if (!effective.trim()) return null;
     const result: React.ReactNode[] = [];
-    const lines = markdown.split('\n');
+    const lines = effective.split('\n');
     let listItems: string[] = [];
     let codeLines: string[] | null = null;
 
@@ -232,7 +241,7 @@ function MarkdownPreview({ markdown }: { markdown: string }) {
     flushList();
     flushCode();
     return result;
-  }, [markdown, token]);
+  }, [markdown, token, origin]);
 
   if (!blocks) {
     return <Text type="secondary">La previsualización aparecerá aquí.</Text>;
@@ -269,7 +278,7 @@ function getTextarea(ref: React.RefObject<TextAreaRef | null>): HTMLTextAreaElem
  * ambas a la vez. Reutiliza `applyActionToTextarea` del proyecto (sin
  * dependencias nuevas).
  */
-export default function MarkdownEditor({ value, onChange, placeholder }: MarkdownEditorProps) {
+export default function MarkdownEditor({ value, onChange, placeholder, siteUrl }: MarkdownEditorProps) {
   const { token } = theme.useToken();
   const textareaRef = useRef<TextAreaRef | null>(null);
   const [activeKey, setActiveKey] = useState('edit');
@@ -337,7 +346,7 @@ export default function MarkdownEditor({ value, onChange, placeholder }: Markdow
                 overflowWrap: 'anywhere',
               }}
             >
-              <MarkdownPreview markdown={value} />
+              <MarkdownPreview markdown={value} siteUrl={siteUrl} />
             </div>
           ),
         },

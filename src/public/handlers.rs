@@ -54,6 +54,8 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/search/", get(search_page))
         .route("/static/{*path}", get(serve_static))
         .route("/media/{*path}", get(serve_media))
+        // URLs legacy de WordPress preservadas (requisito duro de migración).
+        .route("/wp-content/uploads/{*path}", get(serve_legacy_uploads))
         // Model B routes (lowest priority):
         // Single segment: series or page resolver (series → page → redirects → 404).
         .route("/{slug}/", get(series_or_page_detail))
@@ -1311,7 +1313,27 @@ pub async fn serve_media(
     headers: axum::http::HeaderMap,
     Path(path): Path<String>,
 ) -> Response {
-    let Some(full) = crate::media::resolve_media_path(&state.config.media_dir, &path) else {
+    serve_media_rel(&state, headers, &path).await
+}
+
+/// Sirve `<media_dir>/_data/<path>` preservando las URLs legacy de WordPress
+/// (`/wp-content/uploads/...`): el contenido migrado (1110+ episodios) las
+/// referencia en absoluto y el requisito duro es no romperlas. El árbol
+/// `_data/` es el layout del volumen de uploads compartido con wprs.
+pub async fn serve_legacy_uploads(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Path(path): Path<String>,
+) -> Response {
+    serve_media_rel(&state, headers, &format!("_data/{path}")).await
+}
+
+async fn serve_media_rel(
+    state: &Arc<AppState>,
+    headers: axum::http::HeaderMap,
+    rel: &str,
+) -> Response {
+    let Some(full) = crate::media::resolve_media_path(&state.config.media_dir, rel) else {
         return (StatusCode::NOT_FOUND, "No encontrado").into_response();
     };
     let meta = match tokio::fs::metadata(&full).await {
