@@ -16,6 +16,10 @@ El sistema SHALL proveer CRUD completo de Series vía `/api/admin/series`:
   incluir además `episodes_count` y `last_episode_at` (ver abaixo).
 - `POST /api/admin/series` — creación.
 - `GET /api/admin/series/:id` — detalle.
+- `GET /api/admin/series/by-slug/:slug` — detalle por slug (respalda la ruta
+  admin `/admin/series/:slug`). Devuelve la serie completa; 404 si el slug no
+  existe. `series.slug` es globalmente `UNIQUE`, por lo que la búsqueda es
+  inequívoca.
 - `PUT /api/admin/series/:id` — actualización.
 - `DELETE /api/admin/series/:id` — **borrado suave**: SHALL marcar la serie
   `status='archived'` sin eliminar la fila ni sus episodios, y responder
@@ -123,6 +127,15 @@ El detalle `GET /api/admin/series/:id` NO SHALL incluir estos campos agregados.
 - **WHEN** se llama a `GET /api/admin/series`
 - **THEN** el item de esa serie tiene `episodes_count === 0`
 - **And** `last_episode_at` es `null`
+
+#### Scenario: Obtener serie por slug
+
+- **GIVEN** una serie con slug `mi-serie` que tiene intro, SEO y plantilla
+- **WHEN** se llama a `GET /api/admin/series/by-slug/mi-serie`
+- **THEN** 200 con la serie completa (incluye `intro_content_md`, `seo_title`,
+  `seo_description` y `template`)
+- **WHEN** se llama a `GET /api/admin/series/by-slug/no-existe`
+- **THEN** 404
 
 ### Requirement: Gestión de Episodios
 La API admin SHALL gestionar episodios (`/series/:series_id/episodes`), incluyendo CRUD, publicación (`/episodes/:id/publish`), reordenamiento (`/episodes/reorder`) y edición completa vía PUT. La creación de episodios requiere metadatos específicos según el tipo de serie (`podcast` o `show`). PUT `/episodes/{id}` SHALL respetar y persistir `published_at`, `scheduled_at` y `series_id` cuando vienen en el payload, SHALL aplicar la máquina de estados de episodios (`draft`, `published`, `scheduled`, `archived`) y SHALL rechazar con 4xx las transiciones inválidas y los datos inconsistentes.
