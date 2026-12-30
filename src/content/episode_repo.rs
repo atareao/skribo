@@ -647,6 +647,46 @@ pub async fn list_by_series(
     Ok((items, total))
 }
 
+/// Temporada más reciente con al menos un episodio publicado (paridad
+/// atareao.es: el landing del podcast abre por la última temporada).
+/// Serie sin episodios publicados → `None`.
+pub async fn latest_published_season(pool: &SqlitePool, series_id: i64) -> AppResult<Option<i16>> {
+    let published = EpisodeStatus::Published.to_string();
+    let row =
+        sqlx::query("SELECT MAX(season) as s FROM episodes WHERE series_id = ? AND status = ?")
+            .bind(series_id)
+            .bind(&published)
+            .fetch_one(pool)
+            .await
+            .map_err(AppError::Database)?;
+    Ok(row.try_get::<Option<i16>, _>("s").unwrap_or(None))
+}
+
+/// Temporadas con episodios publicados y su recuento, DESC (dropdown de
+/// temporadas y «N episodios» del listing podcast).
+pub async fn season_counts(pool: &SqlitePool, series_id: i64) -> AppResult<Vec<(i16, i64)>> {
+    let published = EpisodeStatus::Published.to_string();
+    let rows = sqlx::query(
+        "SELECT season, COUNT(*) as cnt FROM episodes \
+         WHERE series_id = ? AND status = ? \
+         GROUP BY season ORDER BY season DESC",
+    )
+    .bind(series_id)
+    .bind(&published)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::Database)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            (
+                r.try_get::<i16, _>("season").unwrap_or(1),
+                r.try_get::<i64, _>("cnt").unwrap_or(0),
+            )
+        })
+        .collect())
+}
+
 // Actualiza un episodio.
 pub async fn update(pool: &SqlitePool, id: &str, input: &NewEpisode) -> AppResult<Episode> {
     let _existing = get_by_id(pool, id).await?;

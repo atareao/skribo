@@ -14,8 +14,10 @@ agrupados por temporada, con paridad con el listado real de atareao.es:
   temporada por defecto (sin 404).
 - La paginación SHALL ser de **50 episodios por página**, con ruta
   `GET /<slug>/page/{p}/?season={n}` dentro de la temporada.
-- El **canonical SHALL ser siempre la URL base** `/<slug>/`, en todas las
-  variantes (temporada, página, `?season`). No SHALL emitirse `rel=next`/`rel=prev`
+- El **canonical SHALL ser la URL base** `/<slug>/` en la variante base y en
+  `?season={n}`. En `/<slug>/page/{p}/?season={n}` (p>1) el canonical SHALL ser
+  la propia URL `/<slug>/page/{p}/` (paridad con el sitio real: WordPress emite
+  canonical por página, sin query). No SHALL emitirse `rel=next`/`rel=prev`
   de paginación plana.
 - La respuesta SHALL incluir navegación de temporadas: dropdown con las
   temporadas existentes (T_máx…T_1), botones prev/next temporada
@@ -57,8 +59,9 @@ otros tipos SHALL conservar su comportamiento actual.
 - **WHEN** se pide `GET /podcast/page/2/?season=1`
 - **THEN** la respuesta es 200 y muestra los episodios 51-100 (número DESC:
   posiciones 51-100 del orden de la temporada)
-- **AND** el canonical es la base `/<slug>/`
-- **AND** la navegación enlaza `page/1?season=1` y `page/3?season=1`
+- **AND** el canonical es la propia URL `/podcast/page/2/` (paridad real)
+- **AND** la navegación enlaza `/podcast/?season=1` (anterior, página 1 → base)
+  y `/podcast/page/3/?season=1` (siguiente)
 
 #### Scenario: URLs legacy de paginación plana
 - **GIVEN** una serie podcast publicada
