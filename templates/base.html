@@ -29,7 +29,7 @@
     <header class="site-header">
         <a href="/">{{ site_name }}</a>
     </header>
-    <main>
+    <main class="{{ main_class | default('', true) }}">
     {% block content %}{% endblock %}
     </main>
     <script src="/static/js/public.js"></script>

@@ -1,21 +1,38 @@
 {% extends "base.html" %}
-{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}<link rel="stylesheet" href="/static/css/podcast.css">{% endblock %}
 {% block content %}
-<article class="episode-detail">
-  <header class="episode-header">
-    <p class="episode-series">
-      <a href="/{{ series.slug }}/">{{ series.title }}</a>
-      {% if episode.season %} · Temporada {{ episode.season }}{% endif %}
-      {% if episode.number %} · Episodio {{ episode.number }}{% endif %}
-    </p>
-    <h1>{{ episode.title }}</h1>
-    {% if episode.published_at %}<p class="episode-date"><time datetime="{{ episode.published_at }}">{{ episode.published_at }}</time></p>{% endif %}
-    {% if episode.summary %}<p class="episode-summary">{{ episode.summary }}</p>{% endif %}
+<article class="episode-detail podcast-single">
+  {# Paridad atareao.es: h1 + imagen destacada (cuando exista el backfill de #}
+  {# featured_media_id) + línea podcast-meta. La fecha ISO cruda y el enlace #}
+  {# a serie ya no se muestran (la referencia no los lleva).               #}
+  <header class="podcast-single-header">
+    <h1 class="podcast-single-title">{{ episode.title }}</h1>
+    {% if episode.image_url %}
+    <figure class="podcast-single-thumb"><img src="{{ episode.image_url }}" alt="" loading="lazy"></figure>
+    {% endif %}
+    <p class="podcast-meta">Temporada {{ episode.season }} · Episodio {{ episode.number }}{% if episode.duration_display %} · Duración: {{ episode.duration_display }}{% endif %}</p>
   </header>
 
   <section class="episode-content">
     {{ episode.content_html | safe }}
   </section>
+
+  {% if prev_episode or next_episode %}
+  <nav class="podcast-navigation" aria-label="Navegación de episodios">
+    <div class="podcast-navigation-link-previous">
+      {% if prev_episode %}
+      <span class="podcast-navigation-link__label">Episodio anterior</span>
+      <a href="{{ prev_episode.url }}" rel="prev">{{ prev_episode.title }}</a>
+      {% endif %}
+    </div>
+    <div class="podcast-navigation-link-next">
+      {% if next_episode %}
+      <span class="podcast-navigation-link__label">Episodio siguiente</span>
+      <a href="{{ next_episode.url }}" rel="next">{{ next_episode.title }}</a>
+      {% endif %}
+    </div>
+  </nav>
+  {% endif %}
 
   <section class="episode-comments" id="comments">
     <h2>Comentarios</h2>

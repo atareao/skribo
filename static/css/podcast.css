@@ -1,0 +1,48 @@
+/* ── Podcast: paridad visual con atareao.es (wprs atareao-theme) ─────────
+   CSS específico de las páginas podcast (listado /podcast/ y detalle
+   /podcast/<slug>/), enlazado solo desde series.html (rama podcast) y
+   podcast.html. El tema 'global' de main.css queda intacto (invariante:
+   seed v1 == FALLBACK_CSS; los cambios globales van por versionado admin).
+
+   Valores portados del theme.css de referencia: grid 1/2/3 columnas
+   (quiebres 700px/1000px), títulos 36px, fecha 13px, meta 0.8125rem,
+   paginación y nav anterior/siguiente. Contenedores: 1200px listado,
+   720px detalle. Modo oscuro: paleta de skribo (la referencia es light). */
+main.podcast-main-wide{max-width:1200px;padding:1.5rem 1rem}
+main.podcast-main-narrow{max-width:720px;padding:1.5rem 1rem}
+.podcast-archive,.podcast-single{font-size:1.0625rem}
+.podcast-grid{display:grid;grid-template-columns:1fr;gap:2rem;margin-top:1.5rem;padding:0;list-style:none}
+.podcast-card{min-width:0}
+.podcast-card-thumb{margin:0 0 1rem;overflow:hidden;border-radius:.5rem;background:#f6f7f7}
+.podcast-card-thumb img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover}
+.podcast-card-title{font-size:36px;line-height:1.3;margin:0 0 .5rem;word-break:break-word}
+.podcast-card-title a{color:#2271b1;text-decoration:none}
+.podcast-card-title a:hover{text-decoration:underline}
+.podcast-card-date{font-size:13px;margin-bottom:1rem}
+.podcast-card-excerpt{margin-top:1.5rem}
+.podcast-card-excerpt p{margin:0 0 1rem}
+.podcast-card-excerpt p:last-child{margin-bottom:0}
+.podcast-card-more a,.podcast-archive-description a{color:#2271b1}
+.podcast-pagination{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.5rem;margin-top:2rem}
+.podcast-pagination-numbers{display:flex;flex-wrap:wrap;gap:.5rem}
+.page-numbers{display:inline-block;padding:.5rem 1rem;background:#f6f7f7;color:#1d2327;text-decoration:none;border:1px solid #dcdcde;border-radius:.5rem;transition:all .2s ease}
+a.page-numbers:hover,.page-numbers.current{background:#2271b1;color:#fff;border-color:#2271b1}
+.page-numbers.dots{padding:.5rem .25rem;background:none;border-color:transparent}
+.podcast-single-title{font-size:42px;line-height:1.3;margin:0 0 1.5rem;word-break:break-word}
+.podcast-single-thumb{margin:0 0 1.5rem}
+.podcast-single-thumb img{border-radius:.5rem}
+.podcast-meta{display:flex;flex-wrap:wrap;gap:1rem;font-size:.8125rem;color:#50575e;margin:0 0 1.5rem}
+.podcast-navigation{display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;margin-top:2rem}
+.podcast-navigation-link__label{display:block;font-size:.8125rem;color:#50575e}
+.podcast-navigation a{color:#2271b1}
+.podcast-navigation-link-next{text-align:right;margin-left:auto}
+@media(max-width:599px){.podcast-meta{font-size:.75rem;gap:.5rem}}
+@media(prefers-color-scheme:dark){
+main.podcast-main-wide,main.podcast-main-narrow{color-scheme:dark}
+.podcast-card-thumb{background:#1f2937}
+.page-numbers{background:#1f2937;border-color:#374151;color:var(--fg)}
+a.page-numbers:hover,.page-numbers.current{background:var(--accent);border-color:var(--accent);color:#fff}
+.page-numbers.dots{background:none;border-color:transparent}
+.podcast-card-title a,.podcast-card-more a,.podcast-navigation a{color:var(--accent)}
+.podcast-meta,.podcast-navigation-link__label{color:#9ca3af}
+}

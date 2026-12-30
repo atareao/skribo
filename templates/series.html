@@ -1,6 +1,50 @@
 {% extends "base.html" %}
-{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% endblock %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% if series.type == 'podcast' %}<link rel="stylesheet" href="/static/css/podcast.css">{% endif %}{% endblock %}
 {% block content %}
+{% if series.type == 'podcast' %}
+{# Paridad atareao.es: grid de tarjetas 1/2/3 columnas, sin agrupación por #}
+{# temporadas. La imagen destacada llega cuando exista el backfill de    #}
+{# episodes.featured_media_id (image_url = Null → tarjeta solo texto).   #}
+<div class="podcast-archive">
+  <h1 class="podcast-archive-title">{{ series.title }}</h1>
+  {% if series.description %}<p class="podcast-archive-description">{{ series.description }}</p>{% endif %}
+  {% if series.intro_content_html %}
+  <div class="podcast-archive-intro">{{ series.intro_content_html | safe }}</div>
+  {% endif %}
+  {% if episodes and episodes|length > 0 %}
+  <ul class="podcast-grid">
+    {% for ep in episodes %}
+    <li class="podcast-card">
+      {% if ep.image_url %}
+      <figure class="podcast-card-thumb"><a href="{{ ep.url }}" aria-hidden="true" tabindex="-1"><img src="{{ ep.image_url }}" alt="" loading="lazy"></a></figure>
+      {% endif %}
+      <h2 class="podcast-card-title"><a href="{{ ep.url }}">{{ ep.title }}</a></h2>
+      {% if ep.published_at %}<div class="podcast-card-date"><time datetime="{{ ep.published_at }}">{{ ep.published_at_display }}</time></div>{% endif %}
+      <div class="podcast-card-excerpt">
+        {% if ep.summary %}<p class="podcast-card-excerpt-text">{{ ep.summary }}</p>{% endif %}
+        <p class="podcast-card-more"><a href="{{ ep.url }}">Escuchar</a></p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="podcast-empty">No hay episodios publicados todavía.</p>
+  {% endif %}
+  {% if total_pages > 1 %}
+  <nav class="podcast-pagination" aria-label="Pagination">
+    {% if has_prev %}<a class="page-numbers podcast-pagination-prev" href="{{ prev_url }}">Previous Page</a>{% endif %}
+    <div class="podcast-pagination-numbers">
+      {% for item in page_numbers %}
+        {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
+        {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
+        {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
+      {% endfor %}
+    </div>
+    {% if has_next %}<a class="page-numbers podcast-pagination-next" href="{{ next_url }}">Next Page</a>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% else %}
 <section class="series-detail">
   <header class="series-header">
     <h1>{{ series.title }}</h1>
@@ -115,4 +159,5 @@
   </nav>
   {% endif %}
 </section>
+{% endif %}
 {% endblock %}
