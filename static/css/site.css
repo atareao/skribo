@@ -1,55 +1,176 @@
-/* ── Chrome del sitio: cabecera + pie (paridad atareao.es / wprs atareao-theme) ──
-   Enlazado desde base.html (todas las páginas públicas). El tema 'global' de
-   main.css queda intacto (invariante: seed v1 == FALLBACK_CSS). Valores
-   portados del theme.css de referencia: cabecera sticky con nav justificada a
-   la derecha, hamburguesa ≤781px, pie en 3 columnas (título, Enlaces,
-   Sígueme) + separador + copyright CC BY 4.0. Modo oscuro: paleta de skribo
-   (la referencia es light), mismo convenio que podcast.css. */
-.site-header{position:sticky;top:0;z-index:1000;padding:.625rem 1rem;background:var(--bg);border-bottom:1px solid var(--border);box-shadow:0 1px 4px rgba(0,0,0,.06)}
-.site-header-inner{display:flex;align-items:center;justify-content:space-between;gap:1rem;max-width:1200px;margin:0 auto}
-.site-title{margin:0;font-size:1.25rem;font-weight:700;line-height:1.1}
-.site-title a{color:#1d2327;text-decoration:none}
-.menu-toggle{display:none;flex-direction:column;justify-content:center;gap:4px;width:44px;height:44px;padding:0;background:none;border:1px solid var(--border);border-radius:.5rem;cursor:pointer}
-.menu-toggle span{display:block;width:20px;height:2px;margin:0 auto;background-color:#1d2327;transition:transform .2s ease,opacity .2s ease}
-.menu-toggle[aria-expanded="true"] span:nth-child(1){transform:translateY(6px) rotate(45deg)}
-.menu-toggle[aria-expanded="true"] span:nth-child(2){opacity:0}
-.menu-toggle[aria-expanded="true"] span:nth-child(3){transform:translateY(-6px) rotate(-45deg)}
-.site-nav ul{display:flex;align-items:center;gap:.25rem;margin:0;padding:0;list-style:none}
-.site-nav a{display:inline-flex;align-items:center;padding:.45rem .6rem;color:#1d2327;font-size:.875rem;font-weight:600;text-decoration:none;border-radius:.5rem;transition:background .2s ease,color .2s ease}
-.site-nav a:hover,.site-nav a.is-current{background:#f6f7f7;color:#2271b1}
-.site-footer{margin-top:2rem;padding:3rem 1rem 1.5rem;background:#f6f7f7;border-top:1px solid #dcdcde;color:#50575e;font-size:.875rem}
-.footer-content{display:grid;grid-template-columns:1fr;gap:1.5rem;max-width:1200px;margin:0 auto;text-align:left}
-.footer-col .site-title{font-size:1.25rem}
-.footer-col h2{margin:0 0 1rem;font-size:1.25rem;color:#1d2327}
-.footer-col ul{margin:0;padding:0;list-style:none}
-.footer-col li{margin-bottom:.5rem}
-.footer-col a{color:#50575e;text-decoration:none}
-.footer-col a:hover{color:#2271b1}
-.social-links{display:flex;flex-wrap:wrap;gap:.75rem}
-.social-links li{margin:0}
-.social-links a{display:inline-flex;color:#50575e}
-.social-links a:hover{color:#2271b1}
-.social-links svg{fill:currentColor}
-.footer-sep{max-width:1200px;margin:2rem auto;border:0;border-top:1px solid #dcdcde}
-.footer-copy{max-width:1200px;margin:0 auto;text-align:center;font-size:.8125rem}
-.footer-copy a{color:#50575e}
-@media(min-width:700px){.footer-content{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:781px){
-.site-header-inner{flex-wrap:wrap}
-.menu-toggle{display:flex}
-.site-nav{display:none;flex-basis:100%}
-.site-nav.is-open{display:block}
-.site-nav ul{flex-direction:column;align-items:stretch;width:100%;padding:.5rem 0}
-.site-nav a{padding:.65rem .5rem}
+/* ── Chrome del sitio: paridad con el real de atareao.es (atareao-theme
+   v1.30.0). Enlazado desde base.html (todas las páginas públicas). El tema
+   'global' de main.css queda intacto (invariante: seed v1 == FALLBACK_CSS):
+   este fichero se enliza después y sus reglas [data-theme] ganan al bloque
+   prefers-color-scheme del CSS global (misma especificidad, hoja posterior).
+   Paleta y reglas portadas del theme real (style.css v1.30.0). */
+
+/* Variables de tema de color (real: :root light + [data-theme="dark"]) */
+:root{
+--color-primary:#2563eb;
+--color-primary-700:#1d4ed8;
+--focus-ring:rgba(37,99,235,0.12);
+--color-secondary:#64748b;
+--color-text:#1e293b;
+--color-text-light:#475569;
+--color-background:#ffffff;
+--color-surface:#f8fafc;
+--color-border:#e2e8f0;
+--font-primary:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+--font-mono:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;
+--max-width:900px;
+--spacing-unit:1rem;
+--border-radius:0.5rem;
+--transition:0.2s ease;
+color-scheme:light
 }
-@media(prefers-color-scheme:dark){
-.site-header{box-shadow:none}
-.site-title a,.site-nav a{color:var(--fg)}
-.menu-toggle span{background-color:var(--fg)}
-.site-nav a:hover,.site-nav a.is-current{background:#1f2937;color:var(--accent)}
-.site-footer{background:#1f2937;border-top-color:#374151;color:#9ca3af}
-.footer-col h2,.footer-col .site-title a{color:var(--fg)}
-.footer-col a,.social-links a,.footer-copy a{color:#9ca3af}
-.footer-col a:hover,.social-links a:hover{color:var(--accent)}
-.footer-sep{border-top-color:#374151}
+[data-theme="dark"]{
+--color-primary:#3b82f6;
+--color-secondary:#94a3b8;
+--color-text:#e2e8f0;
+--color-text-light:#94a3b8;
+--color-background:#0f172a;
+--color-surface:#1e293b;
+--color-border:#334155;
+color-scheme:dark
+}
+/* Fallback real (atareao-theme): paleta oscura cuando no hay data-theme="light"
+   (servidor pinta data-theme="dark"; sin JS esta regla aplica la paleta dark).
+   Gana a [data-theme="dark"] por especificidad — igual que en el real. */
+:root:not([data-theme="light"]){
+--color-text:#f1f5f9;
+--color-text-light:#cbd5e1;
+--color-background:#151617;
+--color-surface:#1d1f21;
+--color-border:#334155
+}
+
+/* Tipografía base y transiciones de tema (ganan al body de main.css) */
+body{font-family:var(--font-primary);font-size:1.1rem;line-height:1.6;color:var(--color-text);background-color:var(--color-background);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+body,.site-header,.nav-search-box,article,.site-footer{transition:background-color .25s ease,color .25s ease,border-color .25s ease}
+
+/* Contenedor principal (real: .site-main; main.css pone 42rem — esto gana
+   por orden de hoja; las clases main.podcast-main-* de podcast.css siguen
+   ganando por especificidad) */
+main{max-width:var(--max-width);width:100%;margin:0 auto;padding:var(--spacing-unit)}
+
+/* ── Cabecera ── */
+.site-header{background-color:var(--color-background);border-bottom:1px solid var(--color-border);padding:0.625rem var(--spacing-unit);position:sticky;top:0;z-index:1000;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+[data-theme="dark"] .site-header{background-color:var(--color-surface)}
+.site-header-inner{max-width:var(--max-width);margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:1rem}
+
+/* Branding: logo + nombre (dos enlaces hermanos dentro .site-branding) */
+.site-branding{display:flex;align-items:center;flex-shrink:0}
+.site-branding-link{display:flex;align-items:center;text-decoration:none;color:inherit}
+.site-logo img,.site-logo svg{width:40px;height:40px;display:block}
+.site-name{display:flex;flex-direction:column;justify-content:center;line-height:1.15;margin-left:10px}
+.site-name-main,.site-name-sub{font-size:1rem;font-weight:600;color:var(--color-text);transition:color var(--transition);letter-spacing:0}
+.site-branding-link:hover .site-name-main{color:var(--color-primary)}
+
+/* ── Navegación ── */
+.main-navigation{flex-shrink:0}
+.main-nav-list{list-style:none;display:flex;align-items:center;gap:0.125rem;margin:0;padding:0}
+.nav-item{position:relative}
+.nav-link,.nav-btn{display:flex;align-items:center;gap:0.375rem;padding:0.45rem 0.6rem;color:var(--color-text);text-decoration:none;border-radius:var(--border-radius);font-size:0.875rem;font-weight:600;background:none;border:none;cursor:pointer;transition:background var(--transition),color var(--transition);white-space:nowrap}
+.nav-label{text-transform:uppercase;font-size:0.95rem;letter-spacing:0.04em}
+.nav-link:hover,.nav-btn:hover,.nav-link.is-active{background-color:var(--color-primary);color:#fff}
+.nav-icon{display:flex;align-items:center;flex-shrink:0}
+.nav-icon svg{width:1.1rem;height:1.1rem;display:block}
+
+/* Buscador desplegable (hover/focus en escritorio; .search-open vía JS en táctil) */
+.nav-item--search{position:relative;display:flex;flex-direction:column;align-items:center}
+.nav-search-box{left:50%!important;right:auto!important;width:90vw!important;min-width:0!important;max-width:320px!important;transform:translateX(-50%) translateY(-6px)!important;position:absolute;top:calc(100% + 0.5rem);background:var(--color-background);border:1px solid var(--color-border);border-radius:var(--border-radius);box-shadow:0 4px 16px rgba(0,0,0,.12);padding:0.5rem;display:flex;align-items:center;gap:0.25rem;opacity:0;pointer-events:none;transition:opacity 0.2s ease,transform 0.2s ease;z-index:200}
+.nav-item--search:hover .nav-search-box,.nav-item--search:focus-within .nav-search-box,.nav-item--search.search-open .nav-search-box{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)!important}
+.nav-search-box form{display:flex;align-items:center;width:100%;gap:0.25rem}
+.nav-search-input{flex:1;border:1px solid var(--color-border);border-radius:calc(var(--border-radius) - 2px);padding:0.375rem 0.625rem;font-size:0.875rem;line-height:1.4;outline:none;color:var(--color-text);background:var(--color-surface);transition:border-color var(--transition)}
+.nav-search-input:focus{border-color:var(--color-primary)}
+.nav-search-submit{display:flex;align-items:center;justify-content:center;background:var(--color-primary);border:none;border-radius:calc(var(--border-radius) - 2px);color:#fff;padding:0.375rem 0.5rem;cursor:pointer;transition:opacity var(--transition);flex-shrink:0}
+.nav-search-submit:hover{opacity:0.85}
+.nav-search-submit svg{width:1rem;height:1rem;display:block}
+
+/* Toggle de tema: swap de iconos pilotado por CSS (real) */
+:root .theme-icon-light,[data-theme="light"] .theme-icon-light{display:none}
+:root .theme-icon-dark,[data-theme="light"] .theme-icon-dark{display:flex}
+[data-theme="dark"] .theme-icon-dark{display:none}
+[data-theme="dark"] .theme-icon-light{display:flex}
+
+/* ── Pie: 3 columnas escritorio, apilado móvil ── */
+.site-footer{background-color:var(--color-surface);border-top:1px solid var(--color-border);padding:var(--spacing-unit);margin-top:calc(var(--spacing-unit) * 1);text-align:center;color:var(--color-text-light);font-size:0.875rem}
+.footer-content{max-width:var(--max-width);margin:0 auto;padding:0 var(--spacing-unit)}
+.footer-flex{display:flex;gap:2rem;align-items:flex-start;justify-content:space-between;margin-bottom:calc(var(--spacing-unit) * 1)}
+.footer-col{flex:1 1 0}
+.footer-col h4{margin:0 0 0.5rem 0;font-size:1rem;color:var(--color-text)}
+.footer-col a{color:var(--color-text-light);text-decoration:none}
+.footer-col a:hover{color:var(--color-primary)}
+.footer-links{list-style:none;margin:0;padding:0}
+.footer-links li{display:block;margin:0.25rem 0}
+.footer-links a{display:inline-flex;align-items:center;gap:0.4rem}
+.footer-links a .nav-icon{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.footer-links a .nav-icon svg{width:18px;height:18px}
+.footer-links a .social-icon{display:inline-flex;width:18px;height:18px;margin-right:0.5rem;vertical-align:middle}
+.footer-links a .social-icon svg{width:18px;height:18px;display:block;fill:currentColor}
+.footer-links a .social-label{vertical-align:middle}
+.social-icon svg{width:18px;height:18px;display:inline-block;object-fit:contain}
+.social-icon.cc>svg{width:48px;height:24px}
+.svg-icon{display:inline-block;width:24px;height:24px;fill:currentColor;vertical-align:middle}
+[data-theme="dark"] .social-icon svg{filter:brightness(0) invert(1)}
+.footer-logo-license{margin-bottom:0.5rem}
+.footer-logo-license .icon-cc-by,.footer-logo-license img{max-width:100px;width:100%;height:auto;display:inline-block}
+.footer-copyright{margin:0.25rem 0}
+.footer-author{margin:0.25rem 0}
+.footer-author-linkedin{margin:0.25rem 0}
+.footer-author-linkedin a{display:inline-flex;align-items:center;gap:0.4rem}
+
+/* ── Home (front-init): hero + CTAs + Lo último (portado del theme real) ── */
+.front-init .init-row{padding:calc(var(--spacing-unit) * 1) 0}
+.front-init .init-row--label{padding-top:calc(var(--spacing-unit) * 1);padding-bottom:0}
+.front-init .init-latest-heading{font-size:1.1rem;margin:0}
+.front-init .init-inner{max-width:var(--max-width);margin:0 auto;padding:calc(var(--spacing-unit) * 0.5);display:flex;align-items:center;gap:0.5rem;justify-content:center;flex-wrap:wrap}
+.init-row--more{padding:0}
+.init-row--brand .init-inner{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1rem;background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;box-shadow:0 6px 18px rgba(15,23,42,0.04);padding:calc(var(--spacing-unit) * 0.75)}
+.init-row--brand .init-logo{flex:0 0 auto;justify-self:end}
+.init-row--brand .init-logo img{width:96px;height:auto;display:block;border-radius:8px}
+.init-row--brand .init-text{justify-self:start;text-align:left}
+.init-row--brand .site-title{font-size:1.75rem;margin:0 0 0.25rem}
+.init-row--brand .site-tagline{margin:0;color:var(--color-text-light)}
+.init-buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:0.5rem}
+.front-init .init-inner.init-buttons,.front-init .init-row--nav .init-inner{display:grid!important;grid-template-columns:repeat(3,1fr);gap:0.5rem;align-items:stretch}
+.front-init .init-btn{display:flex;flex-direction:row;align-items:center;justify-content:center;text-align:left;padding:0.625rem;height:70px;width:100%;max-width:none;flex:none;color:var(--color-text);text-decoration:none;font-weight:700;background:var(--color-surface);border-radius:var(--border-radius);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,0.06) inset,0 4px 12px rgba(0,0,0,0.5);transition:transform var(--transition),box-shadow var(--transition)}
+.front-init .init-btn:hover,.front-init .init-btn:focus-visible{transform:translateY(-6px);box-shadow:0 12px 28px rgba(15,23,42,0.08);background:color-mix(in srgb,var(--color-surface) 85%,var(--color-primary) 15%)}
+.front-init .init-btn:focus-visible{outline:3px solid var(--focus-ring);outline-offset:4px}
+.init-btn__icon{display:inline-block;margin-right:0.6rem;color:var(--color-primary);line-height:0}
+.init-btn__icon svg{width:24px;height:24px}
+.init-btn__label{display:inline-block;font-size:1.1rem;margin:0}
+.init-row--more .init-inner{text-align:center;padding-top:calc(var(--spacing-unit) * 1);padding-bottom:calc(var(--spacing-unit) * 0.5);background:transparent}
+.init-more-btn{display:inline-block;padding:0.45rem 1rem;background:var(--color-primary);color:#fff;border-radius:8px;text-decoration:none;font-weight:700}
+.init-more-btn:hover{background:var(--color-primary-700)}
+.latest-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.5rem;width:100%}
+/* Tarjetas de «Lo último» (fase 1: estilo mínimo; la fase 2 unifica el
+   markup podcast-card completo con el listado) */
+.latest-grid .podcast-card{display:flex;gap:0.75rem;align-items:flex-start;background:var(--color-surface);border:1px solid var(--color-border);padding:0.75rem;border-radius:var(--border-radius);min-width:0}
+.latest-grid .podcast-card-thumb{margin:0;flex:0 0 80px}
+.latest-grid .podcast-card-thumb img{width:80px;height:80px;object-fit:cover;border-radius:6px;display:block}
+.latest-grid .podcast-card-title{font-size:1rem;margin:0 0 0.25rem;word-break:break-word}
+.latest-grid .podcast-card-title a{color:var(--color-text);text-decoration:none}
+.latest-grid .podcast-card-title a:hover{color:var(--color-primary)}
+.latest-grid .podcast-card-date{font-size:0.8125rem;color:var(--color-text-light);margin-bottom:0.25rem}
+.latest-grid .podcast-card-excerpt{font-size:0.875rem;color:var(--color-text-light)}
+.latest-grid .podcast-card-excerpt p{margin:0}
+
+/* ── Responsive ── */
+@media (max-width:767px){
+.footer-flex{display:block}
+.footer-col{margin-bottom:calc(var(--spacing-unit) * 1)}
+}
+@media (max-width:768px){
+.front-init .init-inner.init-buttons,.front-init .init-row--nav .init-inner{grid-template-columns:1fr!important}
+.front-init .init-btn{height:auto;padding:0.45rem 0.5rem}
+.init-btn__icon svg{width:36px;height:36px}
+.init-row--brand .init-inner{grid-template-columns:1fr;text-align:center}
+.init-row--brand .init-logo{justify-self:center}
+.init-row--brand .init-text{justify-self:center;text-align:center}
+}
+@media (max-width:599px){
+.nav-label{display:none}
+.nav-link,.nav-btn{padding:0.45rem}
 }

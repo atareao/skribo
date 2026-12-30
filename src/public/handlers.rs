@@ -71,15 +71,6 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/{series_slug}/page/{page}/", get(series_page_detail))
 }
 
-fn per_page(state: &AppState) -> i64 {
-    let n = state.settings.get().general.posts_per_page;
-    if n == 0 {
-        10
-    } else {
-        n as i64
-    }
-}
-
 /// Contexto SEO global común a todas las páginas públicas (issue #60):
 /// título compuesto con la plantilla configurada, metas de verificación
 /// (solo tokens válidos) y script de Umami (solo si está activado y es válido).
@@ -189,7 +180,8 @@ async fn error_response(
 
 pub async fn home(State(state): State<Arc<AppState>>) -> Response {
     let cfg = state.settings.get();
-    let limit = per_page(&state).min(10);
+    // El real de atareao.es muestra exactamente 2 publicaciones en «Lo último».
+    let limit = 2;
 
     let recent =
         match crate::content::episode_repo::list_recent_published(&state.db.read_pool, limit).await
@@ -206,7 +198,10 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
             json!({
                 "series_title": h.series_title,
                 "title": h.episode.title,
+                "number": h.episode.number,
                 "published_at": h.episode.published_at,
+                "published_at_display": format_date_weekday(h.episode.published_at),
+                "image_url": h.episode.featured_image_url,
                 "excerpt": h.episode.excerpt,
                 "url": crate::public::urls::episode_public_url(
                     &h.series_slug,
@@ -236,6 +231,7 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
         "json_ld": "",
         "robots_noindex": false,
         "css_active_href": css_href,
+        "main_class": "front-init",
         "episodes": cards,
     });
 
@@ -576,6 +572,28 @@ fn format_date_display(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
         Some(d) => {
             let mes = MESES_ES[(d.month0() as usize).min(11)];
             format!("{} de {} de {}", d.day(), mes, d.format("%Y"))
+        }
+        None => String::new(),
+    }
+}
+
+/// Fecha con día de la semana, como el real de atareao.es:
+/// «lunes, 28 de diciembre de 2026» (chrono %A viene en inglés).
+fn format_date_weekday(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    match dt {
+        Some(d) => {
+            const DIAS_ES: [&str; 7] = [
+                "lunes",
+                "martes",
+                "miércoles",
+                "jueves",
+                "viernes",
+                "sábado",
+                "domingo",
+            ];
+            let dia = DIAS_ES[d.weekday().num_days_from_monday() as usize];
+            let mes = MESES_ES[(d.month0() as usize).min(11)];
+            format!("{dia}, {} de {} de {}", d.day(), mes, d.format("%Y"))
         }
         None => String::new(),
     }
