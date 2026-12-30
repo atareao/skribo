@@ -7,36 +7,37 @@
 > (backup → build → fría `:18081` → restart `:18080` → verify → HANDOFF.md).
 
 ## Fase 0 — Reporte de datos (sin cambios en BD sin aprobación)
-- [ ] T0.1 Reportar al usuario (en el PR 1 o al cierre): episodios de prueba
+- [x] T0.1 Reportar al usuario (en el PR 1 o al cierre): episodios de prueba
   publicados #860/#861 (season 1) ensucian T1; faltan del real #860
   Dockge/Dockrs y #861 Ling-Harness (URLs 404 hasta re-sync); #819 con
   `published_at` 2026-12-28 (skribo) vs 2026-08-03 (real). **No tocar datos.**
+  (2026-12-30: reportado; el usuario decidió obvialos — no se tocará sin aprobación nueva.)
 
 ## Fase 1 — Chrome del sitio (PR 1)
-- [ ] T1.1 RED: tests en `tests/site_chrome_test.rs` — `data-theme="dark"` en
+- [x] T1.1 RED: tests en `tests/site_chrome_test.rs` — `data-theme="dark"` en
   `<html>`, script de toggle presente, cookie/localStorage `atareao-theme`;
   nav real (iconos, buscador → `/search/?q=`, items Podcast/Blog/Contactar/
   Quién soy, sin Aplicaciones/Tools/Tutoriales); footer 3 columnas reales
   (legal CC BY + © 2010 – 2026 + lorenzocarbonell.com + LinkedIn; Escucha 5
   plataformas; Sígueme 5); home con hero + CTAs Podcast/Aplicaciones +
   «Lo último...» (2 tarjetas, sin fecha ISO).
-- [ ] T1.2 `templates/base.html`: `data-theme="dark"` + script inline pre-paint
+- [x] T1.2 `templates/base.html`: `data-theme="dark"` + script inline pre-paint
   (cookie → localStorage → default dark) + botón toggle en cabecera; nav y
   footer con markup/columnas reales (iconos SVG inline).
-- [ ] T1.3 `static/css/site.css` + `podcast.css`: bloques explícitos
+- [x] T1.3 `static/css/site.css` + `podcast.css`: bloques explícitos
   `[data-theme="dark"]` (default) y `[data-theme="light"]` (paletas actuales);
   fuera `prefers-color-scheme` de esos dos ficheros. **`main.css`/global intacto
   (invariante seed v1 == FALLBACK_CSS).** Toggle: JS en `public.js`
   (persistencia cookie+localStorage, swap atributo, aria-pressed).
-- [ ] T1.4 `templates/home.html`: hero (h1 + `site_description`), CTAs,
+- [x] T1.4 `templates/home.html`: hero (h1 + `site_description`), CTAs,
   «Lo último...» con las 2 más recientes como tarjetas `podcast-card`
   (contexto del handler home: top-2 publicados).
-- [ ] T1.5 Ruta `GET /feed/` → mismo RSS que `/feed.xml` (`src/web.rs` +
+- [x] T1.5 Ruta `GET /feed/` → mismo RSS que `/feed.xml` (`src/web.rs` +
   handler); test 200 + content-type. Actualizar `url_invariants` si aplica.
-- [ ] T1.6 Presupuesto JS: medir `public.js` (+toggle) < 3 KB; reportar.
-- [ ] T1.7 GREEN: suite completa + fmt + clippy; actualizar `site_chrome_test`
+- [x] T1.6 Presupuesto JS: medir `public.js` (+toggle) < 3 KB; reportar.
+- [x] T1.7 GREEN: suite completa + fmt + clippy; actualizar `site_chrome_test`
   (aserciones negativas de #145 siguen: sin /tools/ ni /tutoriales/).
-- [ ] T1.8 PR 1 → merge → deploy local → verify → HANDOFF.md.
+- [x] T1.8 PR 1 → merge → deploy local → verify → HANDOFF.md.
 
 ## Fase 2 — Listado por temporadas + tarjetas (PR 2)
 - [ ] T2.1 RED: `tests/podcast_parity_test.rs` reescrito al nuevo spec:
