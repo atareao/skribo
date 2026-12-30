@@ -1,8 +1,8 @@
 //! Paridad visual del podcast con atareao.es (referencia: wprs atareao-theme).
 //!
 //! Listado /podcast/: grid de tarjetas (1/2/3 columnas), título-enlace, fecha
-//! formateada ("December 7, 2026"), extracto + "Escuchar", paginación numerada
-//! estilo WP (10 por página).
+//! formateada en español ("7 de diciembre de 2026"), extracto + "Escuchar",
+//! paginación numerada estilo WP (10 por página) con URLs /podcast/page/{n}/.
 //! Detalle /podcast/<slug>/: h1 + línea `podcast-meta` (Temporada · Episodio
 //! · Duración) + navegación "Episodio anterior/siguiente". Las demás series no
 //! cambian.
@@ -147,10 +147,10 @@ async fn listado_podcast_usa_grid_tarjetas_con_escuchar_y_fechas_formateadas() {
     assert!(body.contains("podcast-card-title"));
     assert!(body.contains("Escuchar"), "falta el enlace «Escuchar»");
     assert!(
-        body.contains("December 7, 2026"),
+        body.contains("7 de diciembre de 2026"),
         "fecha legible estilo referencia (día sin cero)"
     );
-    assert!(body.contains("January 7, 2026"));
+    assert!(body.contains("7 de enero de 2026"));
     assert!(body.contains("href=\"/podcast/ep-uno/\""));
     assert!(
         body.contains("Resumen de Episodio Uno"),
@@ -185,7 +185,7 @@ async fn listado_podcast_paginacion_numerada_estilo_referencia() {
     let body = norm(&server.get("/podcast/").await.assert_status_ok().text());
     assert!(body.contains("aria-label=\"Pagination\""));
     assert!(body.contains("page-numbers current"));
-    assert!(body.contains("href=\"/podcast/?page=2\""));
+    assert!(body.contains("href=\"/podcast/page/2/\""));
     assert!(body.contains("Next Page"));
     assert_eq!(
         body.matches("podcast-card-title").count(),
@@ -200,7 +200,7 @@ async fn listado_podcast_paginacion_numerada_estilo_referencia() {
             .assert_status_ok()
             .text(),
     );
-    assert!(body2.contains("href=\"/podcast/?page=1\""));
+    assert!(body2.contains("href=\"/podcast/\""));
     assert!(body2.contains("Previous Page"));
     assert_eq!(body2.matches("podcast-card-title").count(), 2);
     let idx = body2.find("page-numbers current").unwrap();
@@ -472,4 +472,113 @@ async fn series_show_conserva_su_marcaje_actual() {
         .text();
     assert!(!det.contains("podcast-meta"));
     assert!(!det.contains("podcast-navigation"));
+}
+
+// ── Fase 2: ruta /page/N/, fechas en español, imagen destacada ─────────────
+
+#[tokio::test]
+async fn page_ruta_wp_pagina_con_canonical_y_enlaces_a_la_base() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    // 12 episodios con fecha distinta → orden DESC: ep-12 … ep-01.
+    for i in 1..=12 {
+        seed_episode(
+            &db,
+            sid,
+            i,
+            &format!("ep-{i:02}"),
+            &format!("Episodio {i}"),
+            &format!("2026-12-{i:02} 10:00:00"),
+            "{}",
+        )
+        .await;
+    }
+
+    // Página 1: la paginación enlaza /page/2/; la página 1 enlaza la base.
+    let body = norm(&server.get("/podcast/").await.text());
+    assert!(body.contains("href=\"/podcast/page/2/\""), "{body}");
+    assert!(
+        !body.contains("page/1/"),
+        "la página 1 debe enlazar la base de la serie: {body}"
+    );
+
+    // /podcast/page/2/: episodios 11-12 del DESC (ep-02, ep-01) + canonical propio.
+    let res2 = server.get("/podcast/page/2/").await;
+    res2.assert_status_ok();
+    let body2 = norm(&res2.text());
+    assert!(body2.contains("href=\"/podcast/ep-02/\""), "{body2}");
+    assert!(body2.contains("href=\"/podcast/ep-01/\""), "{body2}");
+    assert!(
+        body2.contains("rel=\"canonical\" href=\"https://skribo.example/podcast/page/2/\""),
+        "canonical debe ser propio de la página: {body2}"
+    );
+    assert!(
+        body2.contains("href=\"/podcast/\""),
+        "enlace a página 1 → base: {body2}"
+    );
+
+    // /podcast/page/1/: canonical = base de la serie (no duplicar /page/1/).
+    let res3 = server.get("/podcast/page/1/").await;
+    res3.assert_status_ok();
+    let body3 = norm(&res3.text());
+    assert!(
+        body3.contains("rel=\"canonical\" href=\"https://skribo.example/podcast/\""),
+        "{body3}"
+    );
+
+    // ?page=N legacy sigue funcionando (retrocompatibilidad).
+    let res4 = server.get("/podcast/?page=2").await;
+    res4.assert_status_ok();
+    assert!(norm(&res4.text()).contains("href=\"/podcast/ep-01/\""));
+}
+
+#[tokio::test]
+async fn page_ruta_serie_desconocida_o_numero_invalido_da_404() {
+    let (server, _dir, db) = create_test_server().await;
+    ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    let res_a = server.get("/sin-serie/page/2/").await;
+    res_a.assert_status(axum::http::StatusCode::NOT_FOUND);
+    let res_b = server.get("/podcast/page/abc/").await;
+    res_b.assert_status(axum::http::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn imagen_destacada_en_grid_y_detalle_con_og_image() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        "ep-uno",
+        "Episodio Uno",
+        "2026-12-07 10:00:00",
+        "{}",
+    )
+    .await;
+    sqlx::query(
+        "UPDATE episodes SET featured_image_url = '/wp-content/uploads/2026/12/e855_sqr-1200x1200.jpg' \
+         WHERE slug = 'ep-uno'",
+    )
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    let grid = norm(&server.get("/podcast/").await.text());
+    assert!(
+        grid.contains("src=\"/wp-content/uploads/2026/12/e855_sqr-1200x1200.jpg\""),
+        "tarjeta con figura: {grid}"
+    );
+
+    let det = norm(&server.get("/podcast/ep-uno/").await.text());
+    assert!(
+        det.contains("src=\"/wp-content/uploads/2026/12/e855_sqr-1200x1200.jpg\""),
+        "detalle con figura: {det}"
+    );
+    assert!(
+        det.contains(
+            "content=\"https://skribo.example/wp-content/uploads/2026/12/e855_sqr-1200x1200.jpg\""
+        ),
+        "og:image absoluto: {det}"
+    );
 }

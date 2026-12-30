@@ -297,6 +297,56 @@ where
     // con los episodios se crean o los ya importados.
     let mut episode_map: HashMap<String, i64> = HashMap::new();
     while !items.is_empty() {
+        /// Extrae la ruta legacy de una URL absoluta de WordPress
+        /// (`https://host/wp-content/uploads/2026/12/f.jpg` →
+        /// `/wp-content/uploads/2026/12/f.jpg`); `None` si no pertenece a
+        /// `wp-content/uploads`.
+        fn legacy_uploads_path(url: &str) -> Option<String> {
+            let rest = url.split_once("://").map_or(url, |(_, r)| r);
+            let path = rest.get(rest.find('/')?..)?;
+            path.starts_with("/wp-content/uploads/")
+                .then(|| path.to_string())
+        }
+
+        // wp_post_id → URL legacy de imagen destacada (paridad atareao.es): se
+        // prefiere la variante «post-thumbnail» de _wp_attachment_metadata; si no,
+        // la attachment_url original del adjunto.
+        let mut attachment_feature: HashMap<String, String> = HashMap::new();
+        for att in items
+            .iter()
+            .filter(|i| i.post_type.trim().to_lowercase() == "attachment")
+        {
+            let Some(url) = att
+                .attachment_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(legacy_uploads_path)
+            else {
+                continue;
+            };
+            let variant = att
+                .postmeta
+                .iter()
+                .find(|m| m.key == "_wp_attachment_metadata")
+                .and_then(|m| serde_json::from_str::<serde_json::Value>(&m.value).ok())
+                .and_then(|v| {
+                    v.get("sizes")?
+                        .get("post-thumbnail")?
+                        .get("file")?
+                        .as_str()
+                        .map(str::to_string)
+                });
+            let feature = match variant {
+                Some(v) => match url.rfind('/') {
+                    Some(i) => format!("{}{v}", &url[..i + 1]),
+                    None => url.clone(),
+                },
+                None => url,
+            };
+            attachment_feature.insert(att.post_id.trim().to_string(), feature);
+        }
+
         let drain_to = items.len().min(IMPORT_CHUNK_SIZE);
         let chunk: Vec<WxrItem> = items.drain(..drain_to).collect();
         for item in &chunk {
@@ -319,12 +369,25 @@ where
                 .filter(|s| !s.is_empty())
                 .and_then(|tid| attachment_media.get(tid).cloned());
 
+            // Imagen destacada del episodio (podcast): URL legacy del adjunto
+            // thumbnail (variante post-thumbnail si el WXR la trae).
+            let featured_image_url = if item.post_type.trim().to_lowercase() == "podcast" {
+                item.thumbnail_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .and_then(|tid| attachment_feature.get(tid).cloned())
+            } else {
+                None
+            };
+
             match persist_post_tx_impl_public(
                 &mut tx,
                 item,
                 &converted,
                 custom_map,
                 featured_media_id,
+                featured_image_url.as_deref(),
                 &tutorials,
             )
             .await

@@ -402,6 +402,7 @@ pub async fn persist_post_tx_with_featured(
         converted,
         custom_map,
         featured_media_id,
+        None,
         &parent_series,
     )
     .await?;
@@ -419,6 +420,7 @@ pub async fn persist_post_tx_impl_public(
     converted: &ConvertedContent,
     custom_map: &HashMap<String, String>,
     featured_media_id: Option<String>,
+    featured_image_url: Option<&str>,
     parent_series: &HashMap<String, String>,
 ) -> AppResult<(PersistOutcome, usize, bool)> {
     let (outcome, side) = persist_post_tx_impl(
@@ -427,6 +429,7 @@ pub async fn persist_post_tx_impl_public(
         converted,
         custom_map,
         featured_media_id,
+        featured_image_url,
         parent_series,
     )
     .await?;
@@ -439,6 +442,7 @@ async fn persist_post_tx_impl(
     converted: &ConvertedContent,
     custom_map: &HashMap<String, String>,
     _featured_media_id: Option<String>,
+    featured_image_url: Option<&str>,
     parent_series: &HashMap<String, String>,
 ) -> AppResult<(PersistOutcome, SideEffects)> {
     let ext_id = external_id_for(item);
@@ -769,8 +773,8 @@ async fn persist_post_tx_impl(
             let result = sqlx::query(
                 "INSERT INTO episodes (series_id, number, season, slug, title, \
                  content_md, content_html, status, published_at, meta, sort_order, \
-                 created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 featured_image_url, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(series_id)
             .bind(number)
@@ -783,6 +787,7 @@ async fn persist_post_tx_impl(
             .bind(published_at.map(|s| s.to_string()))
             .bind(&meta_json)
             .bind(sort_order)
+            .bind(featured_image_url)
             .bind(&now)
             .bind(&now)
             .execute(&mut **tx)

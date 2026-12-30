@@ -224,9 +224,9 @@ async fn series_detail_podcast_lists_flat_grid_with_canonical_episode_links() {
     );
     // Paginación numerada estilo WP (2 páginas)
     assert!(body.contains("page-numbers current"), "{body}");
-    assert!(body.contains("href=\"/atareao/?page=2\""), "{body}");
+    assert!(body.contains("href=\"/atareao/page/2/\""), "{body}");
 
-    let res2 = server.get("/atareao/?page=2").await;
+    let res2 = server.get("/atareao/page/2/").await;
     assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
     let body2 = res2.text().replace("&#x2f;", "/");
     assert!(
@@ -266,7 +266,7 @@ async fn series_detail_paginates_20_per_page() {
         "page 1 must not have 25th: {body1}"
     );
 
-    let res2 = server.get("/muchos/?page=2").await;
+    let res2 = server.get("/muchos/page/2/").await;
     assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
     let body2 = res2.text();
     assert!(

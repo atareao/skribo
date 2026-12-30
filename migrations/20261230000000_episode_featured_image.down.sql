@@ -1,0 +1,1 @@
+ALTER TABLE episodes DROP COLUMN featured_image_url;

@@ -157,6 +157,7 @@ mod tests {
             created_at: "2026-01-01 00:00:00".to_string(),
             updated_at: "2026-01-01 00:00:00".to_string(),
             template: None,
+            featured_image_url: None,
         }
     }
 

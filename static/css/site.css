@@ -1,0 +1,55 @@
+/* ── Chrome del sitio: cabecera + pie (paridad atareao.es / wprs atareao-theme) ──
+   Enlazado desde base.html (todas las páginas públicas). El tema 'global' de
+   main.css queda intacto (invariante: seed v1 == FALLBACK_CSS). Valores
+   portados del theme.css de referencia: cabecera sticky con nav justificada a
+   la derecha, hamburguesa ≤781px, pie en 3 columnas (título, Enlaces,
+   Sígueme) + separador + copyright CC BY 4.0. Modo oscuro: paleta de skribo
+   (la referencia es light), mismo convenio que podcast.css. */
+.site-header{position:sticky;top:0;z-index:1000;padding:.625rem 1rem;background:var(--bg);border-bottom:1px solid var(--border);box-shadow:0 1px 4px rgba(0,0,0,.06)}
+.site-header-inner{display:flex;align-items:center;justify-content:space-between;gap:1rem;max-width:1200px;margin:0 auto}
+.site-title{margin:0;font-size:1.25rem;font-weight:700;line-height:1.1}
+.site-title a{color:#1d2327;text-decoration:none}
+.menu-toggle{display:none;flex-direction:column;justify-content:center;gap:4px;width:44px;height:44px;padding:0;background:none;border:1px solid var(--border);border-radius:.5rem;cursor:pointer}
+.menu-toggle span{display:block;width:20px;height:2px;margin:0 auto;background-color:#1d2327;transition:transform .2s ease,opacity .2s ease}
+.menu-toggle[aria-expanded="true"] span:nth-child(1){transform:translateY(6px) rotate(45deg)}
+.menu-toggle[aria-expanded="true"] span:nth-child(2){opacity:0}
+.menu-toggle[aria-expanded="true"] span:nth-child(3){transform:translateY(-6px) rotate(-45deg)}
+.site-nav ul{display:flex;align-items:center;gap:.25rem;margin:0;padding:0;list-style:none}
+.site-nav a{display:inline-flex;align-items:center;padding:.45rem .6rem;color:#1d2327;font-size:.875rem;font-weight:600;text-decoration:none;border-radius:.5rem;transition:background .2s ease,color .2s ease}
+.site-nav a:hover,.site-nav a.is-current{background:#f6f7f7;color:#2271b1}
+.site-footer{margin-top:2rem;padding:3rem 1rem 1.5rem;background:#f6f7f7;border-top:1px solid #dcdcde;color:#50575e;font-size:.875rem}
+.footer-content{display:grid;grid-template-columns:1fr;gap:1.5rem;max-width:1200px;margin:0 auto;text-align:left}
+.footer-col .site-title{font-size:1.25rem}
+.footer-col h2{margin:0 0 1rem;font-size:1.25rem;color:#1d2327}
+.footer-col ul{margin:0;padding:0;list-style:none}
+.footer-col li{margin-bottom:.5rem}
+.footer-col a{color:#50575e;text-decoration:none}
+.footer-col a:hover{color:#2271b1}
+.social-links{display:flex;flex-wrap:wrap;gap:.75rem}
+.social-links li{margin:0}
+.social-links a{display:inline-flex;color:#50575e}
+.social-links a:hover{color:#2271b1}
+.social-links svg{fill:currentColor}
+.footer-sep{max-width:1200px;margin:2rem auto;border:0;border-top:1px solid #dcdcde}
+.footer-copy{max-width:1200px;margin:0 auto;text-align:center;font-size:.8125rem}
+.footer-copy a{color:#50575e}
+@media(min-width:700px){.footer-content{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:781px){
+.site-header-inner{flex-wrap:wrap}
+.menu-toggle{display:flex}
+.site-nav{display:none;flex-basis:100%}
+.site-nav.is-open{display:block}
+.site-nav ul{flex-direction:column;align-items:stretch;width:100%;padding:.5rem 0}
+.site-nav a{padding:.65rem .5rem}
+}
+@media(prefers-color-scheme:dark){
+.site-header{box-shadow:none}
+.site-title a,.site-nav a{color:var(--fg)}
+.menu-toggle span{background-color:var(--fg)}
+.site-nav a:hover,.site-nav a.is-current{background:#1f2937;color:var(--accent)}
+.site-footer{background:#1f2937;border-top-color:#374151;color:#9ca3af}
+.footer-col h2,.footer-col .site-title a{color:var(--fg)}
+.footer-col a,.social-links a,.footer-copy a{color:#9ca3af}
+.footer-col a:hover,.social-links a:hover{color:var(--accent)}
+.footer-sep{border-top-color:#374151}
+}
