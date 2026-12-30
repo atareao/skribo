@@ -40,7 +40,7 @@
 - [x] T1.8 PR 1 → merge → deploy local → verify → HANDOFF.md.
 
 ## Fase 2 — Listado por temporadas + tarjetas (PR 2)
-- [ ] T2.1 RED: `tests/podcast_parity_test.rs` reescrito al nuevo spec:
+- [x] T2.1 RED: `tests/podcast_parity_test.rs` reescrito al nuevo spec:
   - `/podcast/` = temporada más reciente, número DESC, 50/página, canonical
     `/podcast/` fijo, nav de temporadas (dropdown T9…T1 + prev/next +
     «N episodios»), h1 «Podcasts» + intro «… — Temporada 9».
@@ -50,30 +50,32 @@
     1200), overlay nº, fecha con día de semana («lunes, 28 de diciembre de
     2026»), extracto, botón toggle-player + contenedor `<audio>`.
   - Fixture con ≥ 60 episodios en 2 temporadas para probar 50/página + 2º página.
-- [ ] T2.2 Backend: `episode_repo` — listado por temporada (orden número DESC,
+- [x] T2.2 Backend: `episode_repo` — listado por temporada (orden número DESC,
   limit 50/offset), temporada actual (max season publicado), vecinos de
   temporada (prev/next season), recuento por temporada. Handler landing
-  podcast: parseo `?season`, `page/{p}` + season, canonical base fijo
-  (`seo::canonical_for(site_url, "/podcast/")` en todas las variantes), 301 para
-  `page/N` sin season / `?page=N` / fuera de rango.
-- [ ] T2.3 Templates: `series.html` rama podcast — markup tarjetas real
+  podcast: parseo `?season`, `page/{p}` + season, 301 para
+  `page/N` sin season / `?page=N` / fuera de rango. (2026-12-30: el canonical
+  NO es base fijo — paridad real: base en `/<slug>/` y `?season=N`, propia en
+  `/page/{p}/`; spec delta corregido.)
+- [x] T2.3 Templates: `series.html` rama podcast — markup tarjetas real
   (`article.podcast-card`, `data-url`, `podcast-archive-layout`, thumb +
   overlay, `podcast-date` con día de semana, `podcast-description`,
   `toggle-player-btn` + `podcast-player-container`), nav de temporadas
   (`page-navigation`, `season-dropdown`, `season-info`), cabecera
   (`page-header` + `archive-intro`). Formatores: día de semana ES
   (`format_date_display` gana variante con día de semana).
-- [ ] T2.4 CSS: `podcast.css` — layout tarjeta real (imagen+info, overlay,
+- [x] T2.4 CSS: `podcast.css` — layout tarjeta real (imagen+info, overlay,
   toggle), nav de temporadas; fuera grid vertical 1/2/3 y paginación numerada
   vieja (solo rama podcast; otras series intactas).
-- [ ] T2.5 JS: toggle-player en `public.js` (aria-expanded, muestra contenedor,
-  lazy `<audio>`; compartido con fase 3).
-- [ ] T2.6 Thumb 150: helper que deriva la variante `-150x150` de
+- [x] T2.5 JS: toggle-player en `public.js` (aria-expanded, muestra contenedor;
+  compartido con fase 3). (2026-12-30: el `<audio>` va inline en el HTML con
+  `preload="metadata"` en vez de lazy-load por JS — más simple y dentro del budget de 3 KB.)
+- [x] T2.6 Thumb 150: helper que deriva la variante `-150x150` de
   `featured_image_url` con existence-check en disco (fallback URL original);
   probar con `e854_sqr-150x150.jpg` (existe) y sin imagen.
-- [ ] T2.7 Actualizar `public_series_episode` (hrefs/paginación) y demás tests
+- [x] T2.7 Actualizar `public_series_episode` (hrefs/paginación) y demás tests
   que asiertan 10/página o `page_numbers`.
-- [ ] T2.8 GREEN: suite + fmt + clippy; PR 2 → merge → deploy → verify → HANDOFF.
+- [x] T2.8 GREEN: suite + fmt + clippy; PR 2 → merge → deploy → verify → HANDOFF.
 
 ## Fase 3 — Detalle de episodio (PR 3)
 - [ ] T3.1 RED: tests de detalle — meta real (time día de semana, autor

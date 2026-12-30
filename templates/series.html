@@ -2,48 +2,123 @@
 {% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% if series.type == 'podcast' %}<link rel="stylesheet" href="/static/css/podcast.css">{% endif %}{% endblock %}
 {% block content %}
 {% if series.type == 'podcast' %}
-{# Paridad atareao.es: grid de tarjetas 1/2/3 columnas, sin agrupación por #}
-{# temporadas. La imagen destacada llega cuando exista el backfill de    #}
-{# episodes.featured_media_id (image_url = Null → tarjeta solo texto).   #}
-<div class="podcast-archive">
-  <h1 class="podcast-archive-title">{{ series.title }}</h1>
-  {% if series.description %}<p class="podcast-archive-description">{{ series.description }}</p>{% endif %}
-  {% if series.intro_content_html %}
-  <div class="podcast-archive-intro">{{ series.intro_content_html | safe }}</div>
-  {% endif %}
-  {% if episodes and episodes|length > 0 %}
-  <ul class="podcast-grid">
-    {% for ep in episodes %}
-    <li class="podcast-card">
-      {% if ep.image_url %}
-      <figure class="podcast-card-thumb"><a href="{{ ep.url }}" aria-hidden="true" tabindex="-1"><img src="{{ ep.image_url }}" alt="" loading="lazy"></a></figure>
-      {% endif %}
-      <h2 class="podcast-card-title"><a href="{{ ep.url }}">{{ ep.title }}</a></h2>
-      {% if ep.published_at %}<div class="podcast-card-date"><time datetime="{{ ep.published_at }}">{{ ep.published_at_display }}</time></div>{% endif %}
-      <div class="podcast-card-excerpt">
-        {% if ep.summary %}<p class="podcast-card-excerpt-text">{{ ep.summary }}</p>{% endif %}
-        <p class="podcast-card-more"><a href="{{ ep.url }}">Escuchar</a></p>
+{# Paridad con el real de atareao.es (atareao-theme v1.30.0): cabecera
+   page-header + intro de temporada, grid de tarjetas article.podcast-card
+   (thumb 150 + overlay nº + fecha con día de semana + toggle-player inline),
+   paginación intra-temporada (50/página) y nav de temporadas. Markup y CSS
+   portados de /tmp/real-podcast-list.html y /tmp/real-t8-page2.html. #}
+<header class="page-header">
+  <h1 class="page-title">Podcasts</h1>
+  <div class="archive-intro"><p>{{ intro }}</p></div>
+</header>
+{% if podcast_cards and podcast_cards|length > 0 %}
+<div class="posts-grid posts-grid-podcast">
+  {% for ep in podcast_cards %}
+  <article id="post-{{ ep.id }}" class="podcast-card post-{{ ep.id }} podcast type-podcast status-publish{% if ep.thumb_url %} has-post-thumbnail{% endif %} hentry" data-url="{{ ep.url }}">
+    <div class="podcast-archive-layout">
+      {% if ep.thumb_url %}
+      <div class="podcast-thumbnail">
+        <a href="{{ ep.url }}">
+          <img width="150" height="150" src="{{ ep.thumb_url }}" class="attachment-thumbnail size-thumbnail wp-post-image" alt="{{ ep.title }}" decoding="async" loading="lazy">
+        </a>
+        <span class="episode-number episode-number-overlay">{{ ep.number }}</span>
       </div>
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="podcast-empty">No hay episodios publicados todavía.</p>
-  {% endif %}
-  {% if total_pages > 1 %}
-  <nav class="podcast-pagination" aria-label="Pagination">
-    {% if has_prev %}<a class="page-numbers podcast-pagination-prev" href="{{ prev_url }}">Previous Page</a>{% endif %}
-    <div class="podcast-pagination-numbers">
-      {% for item in page_numbers %}
-        {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
-        {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
-        {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
-      {% endfor %}
+      {% endif %}
+      <div class="podcast-info">
+        <header class="entry-header">
+          <div class="podcast-header-row">
+            <div class="podcast-left-col">
+              <div class="podcast-title-row">
+                <h2 class="entry-title"><a href="{{ ep.url }}" rel="bookmark">{{ ep.title }}</a></h2>
+                {% if ep.audio_url %}
+                <button class="toggle-player-btn" type="button" data-post-id="{{ ep.id }}" aria-expanded="false" aria-label="Mostrar reproductor">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                {% endif %}
+              </div>
+              {% if ep.published_at %}
+              <div class="podcast-date"><time datetime="{{ ep.published_at }}">{{ ep.published_at_display }}</time></div>
+              {% endif %}
+              <div class="entry-meta"></div>
+            </div>
+          </div>
+        </header>
+      </div>
     </div>
-    {% if has_next %}<a class="page-numbers podcast-pagination-next" href="{{ next_url }}">Next Page</a>{% endif %}
-  </nav>
-  {% endif %}
+    {% if ep.summary %}
+    <div class="podcast-description"><p>{{ ep.summary }}</p></div>
+    {% endif %}
+    <div class="podcast-meta"></div>
+    {% if ep.audio_url %}
+    <div class="podcast-player-container" id="player-container-{{ ep.id }}" style="display: none;">
+      <div class="podcast-player-wrapper">
+        <audio id="podcast-player-{{ ep.id }}" preload="metadata" class="podcast-audio">
+          <source src="{{ ep.audio_url }}" type="audio/mpeg">
+        </audio>
+        <div class="simple-podcast-controls">
+          <button class="podcast-play-btn" type="button" data-player-id="podcast-player-{{ ep.id }}" aria-label="Reproducir">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <polygon points="6 3 20 12 6 21 6 3"/>
+            </svg>
+          </button>
+          <div class="podcast-progress">
+            <div class="podcast-progress-bar">
+              <div class="podcast-progress-filled"></div>
+            </div>
+          </div>
+          <span class="podcast-time-display">0:00 / 0:00</span>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </article>
+  {% endfor %}
 </div>
+{% else %}
+<p class="podcast-empty">No hay episodios publicados todavía.</p>
+{% endif %}
+{% if total_pages > 1 %}
+<nav class="navigation pagination" aria-label="Paginación de entradas">
+  <h2 class="screen-reader-text">Paginación de entradas</h2>
+  <div class="nav-links">
+    {% if has_prev %}<a class="prev page-numbers" href="{{ prev_url }}">&lt;</a>{% endif %}
+    {% for item in page_numbers %}
+      {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
+      {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
+      {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
+    {% endfor %}
+    {% if has_next %}<a class="next page-numbers" href="{{ next_url }}">&gt;</a>{% endif %}
+  </div>
+</nav>
+{% endif %}
+<nav class="page-navigation" aria-label="Navegación por temporadas">
+  <div class="page-controls">
+    <div class="page-col page-col-prev">
+      {% if season_nav.prev_season %}
+      <a href="{{ season_nav.base }}?season={{ season_nav.prev_season }}" class="page-btn page-prev" aria-label="Temporada {{ season_nav.prev_season }}">&lt;</a>
+      {% else %}
+      <span class="page-btn page-prev disabled" aria-disabled="true">&lt;</span>
+      {% endif %}
+    </div>
+    <div class="page-col page-col-center">
+      <select id="season-dropdown" class="season-dropdown" onchange="if(this.value)window.location.href=this.value;">
+        {% for s in season_nav.seasons %}
+        <option value="{{ season_nav.base }}?season={{ s.number }}"{% if s.number == season_nav.current %} selected='selected'{% endif %}> Temporada {{ s.number }} </option>
+        {% endfor %}
+      </select>
+      <p class="season-info"> {{ season_nav.count }} episodios </p>
+    </div>
+    <div class="page-col page-col-next">
+      {% if season_nav.next_season %}
+      <a href="{{ season_nav.base }}?season={{ season_nav.next_season }}" class="page-btn page-next" aria-label="Temporada {{ season_nav.next_season }}">&gt;</a>
+      {% else %}
+      <span class="page-btn page-next disabled" aria-disabled="true">&gt;</span>
+      {% endif %}
+    </div>
+  </div>
+</nav>
 {% else %}
 <section class="series-detail">
   <header class="series-header">

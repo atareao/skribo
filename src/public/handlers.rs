@@ -32,6 +32,9 @@ use tracing::warn;
 #[derive(Debug, Deserialize)]
 pub struct PageQuery {
     pub page: Option<i64>,
+    /// Podcast: filtro de temporada (`?season=N`). Se parsea a mano: los
+    /// valores no numéricos caen en la temporada por defecto (no 400).
+    pub season: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -624,14 +627,39 @@ fn page_url(base: &str, p: i64) -> String {
     }
 }
 
+/// 301 Moved Permanently manual: `axum::response::Redirect::permanent` emite
+/// 308, y la paridad de URLs (y los tests) exigen 301. Mismo patrón que el
+/// trailing_slash_middleware de redirects.rs.
+fn permanent_redirect(location: String) -> Response {
+    Response::builder()
+        .status(StatusCode::MOVED_PERMANENTLY)
+        .header(axum::http::header::LOCATION, location)
+        .body(axum::body::Body::empty())
+        .unwrap_or_else(|_| StatusCode::MOVED_PERMANENTLY.into_response())
+}
+
+/// URL de paginación con temporada (paridad real atareao.es): página 1 → base
+/// con `?season=N`; página N → `/{slug}/page/{N}/?season={N}`.
+fn page_url_season(base: &str, p: i64, season: i16) -> String {
+    if p <= 1 {
+        format!("{base}?season={season}")
+    } else {
+        format!("{base}page/{p}/?season={season}")
+    }
+}
+
 /// Paginación numerada estilo WordPress: `1 … ventana(±2) … última` con
 /// puntos cuando hay hueco. Cada ítem: {num, url, current?} o {dots: true}.
-fn pagination_items(page: i64, total_pages: i64, path: &str) -> Vec<Value> {
+/// `season` Some → URLs con `?season` (podcast); None → URLs planas.
+fn pagination_items(page: i64, total_pages: i64, path: &str, season: Option<i16>) -> Vec<Value> {
     let mut out = Vec::new();
     if total_pages <= 1 {
         return out;
     }
-    let url = |p: i64| page_url(path, p);
+    let url = |p: i64| match season {
+        Some(s) => page_url_season(path, p, s),
+        None => page_url(path, p),
+    };
     let start = (page - 2).max(1);
     let end = (page + 2).min(total_pages);
     if start > 1 {
@@ -669,6 +697,84 @@ fn episode_card(series_slug: &str, ep: &crate::models::episode::Episode) -> Valu
     })
 }
 
+/// ¿Serie de tipo podcast? (rama de listado con paridad atareao.es real).
+fn is_podcast_series(series: &crate::models::series::Series) -> bool {
+    matches!(series.r#type, crate::models::series::SeriesType::Podcast)
+}
+
+/// Resuelve la temporada de un query podcast: número válido que existe en la
+/// serie → `Some(n)`; inexistente/no numérico/ausente → `None` (el llamador
+/// usa la temporada más reciente).
+async fn resolve_podcast_season(
+    state: &Arc<AppState>,
+    series_id: i64,
+    q: Option<&str>,
+) -> Option<i16> {
+    let n: i16 = q?.parse().ok()?;
+    let seasons = crate::content::episode_repo::season_counts(&state.db.read_pool, series_id)
+        .await
+        .ok()?;
+    seasons.into_iter().find(|(s, _)| *s == n).map(|(s, _)| s)
+}
+
+/// Deriva la ruta relativa de la variante -150x150 de una URL legacy:
+/// `YYYY/MM/name-1200x1200.jpg` → `YYYY/MM/name-150x150.jpg` (elimina un
+/// sufijo -WxH existente si lo hay; si no, lo inserta antes de la extensión).
+fn derive_150_rel(rel: &str) -> String {
+    let (path_part, ext) = match rel.rsplit_once('.') {
+        Some((p, e)) if !p.is_empty() && !e.is_empty() => (p, format!(".{e}")),
+        _ => (rel, String::new()),
+    };
+    let base = match path_part.rsplit_once('-') {
+        Some((b, size))
+            if !b.is_empty()
+                && size.contains('x')
+                && size.chars().all(|c| c.is_ascii_digit() || c == 'x') =>
+        {
+            b.to_string()
+        }
+        _ => path_part.to_string(),
+    };
+    format!("{base}-150x150{ext}")
+}
+
+/// Miniatura de tarjeta (150x150, paridad real): usa la variante -150x150 si
+/// existe en disco; si no, fallback a la URL original. Sin imagen → `None`
+/// (tarjeta solo texto, sin overlay de número).
+fn thumb_150(url: Option<&str>, media_dir: &std::path::Path) -> Option<String> {
+    let url = url?;
+    let rel = url.strip_prefix("/wp-content/uploads/")?;
+    let rel_150 = derive_150_rel(rel);
+    let full = crate::media::resolve_media_path(media_dir, &format!("_data/{rel_150}"))?;
+    if full.is_file() {
+        Some(format!("/wp-content/uploads/{rel_150}"))
+    } else {
+        Some(url.to_string())
+    }
+}
+
+/// Tarjeta real del listado podcast (markup atareao-theme v1.30.0): thumb
+/// 150 + overlay nº + fecha con día de semana + toggle-player inline.
+fn podcast_card(
+    series_slug: &str,
+    ep: &crate::models::episode::Episode,
+    media_dir: &std::path::Path,
+) -> Value {
+    json!({
+        "id": ep.id,
+        "number": ep.number,
+        "season": ep.season,
+        "title": ep.title,
+        "url": crate::public::urls::episode_public_url(series_slug, &ep.slug, ep.number),
+        "published_at": ep.published_at,
+        "published_at_display": format_date_weekday(ep.published_at),
+        "image_url": ep.featured_image_url,
+        "thumb_url": thumb_150(ep.featured_image_url.as_deref(), media_dir),
+        "summary": ep.excerpt,
+        "audio_url": ep.meta.audio.as_ref().map(|a| a.url.trim()).filter(|u| !u.is_empty()),
+    })
+}
+
 /// Single-segment resolver: /{slug}/
 /// Deterministic order: series -> page -> redirects -> 404.
 /// Reserved slugs are never resolved here (specific routes handle them).
@@ -685,7 +791,27 @@ pub async fn series_or_page_detail(
     // 1) Series (published wins)
     match crate::content::series_repo::get_by_slug(&state.db.read_pool, &slug).await {
         Ok(series) if series.status == crate::models::series::SeriesStatus::Published => {
-            return render_series_landing(&state, &series, &path, q.page.unwrap_or(1)).await;
+            if is_podcast_series(&series) {
+                // Paginación plana legacy retirada (D2): ?page=N → 301 a la
+                // base (o ?season=N si la temporada viene y es válida).
+                if q.page.is_some() {
+                    let target = match resolve_podcast_season(
+                        &state,
+                        series.id,
+                        q.season.as_deref(),
+                    )
+                    .await
+                    {
+                        Some(s) => format!("/{slug}/?season={s}"),
+                        None => format!("/{slug}/"),
+                    };
+                    return permanent_redirect(target);
+                }
+                // ?season inexistente/no numérico → temporada por defecto.
+                let season = resolve_podcast_season(&state, series.id, q.season.as_deref()).await;
+                return render_series_landing(&state, &series, &path, 1, season).await;
+            }
+            return render_series_landing(&state, &series, &path, q.page.unwrap_or(1), None).await;
         }
         Ok(_) => { /* exists but not published -> fall through */ }
         Err(crate::error::AppError::NotFound(_)) => { /* continue */ }
@@ -715,9 +841,14 @@ pub async fn series_or_page_detail(
 /// WordPress (paridad de URLs con atareao.es). La página 1 se renderiza con
 /// canonical de la base de la serie; fuera de rango se acota (como ?page=N).
 /// Serie desconocida/no publicada → redirects → 404.
+///
+/// Podcast (paridad real, D1/D2): la paginación es INTRA-temporada
+/// (`?season=N` obligatorio). Sin season o con season inexistente → 301 a la
+/// base; página fuera de rango → 301 a `?season={n}`.
 pub async fn series_page_detail(
     State(state): State<Arc<AppState>>,
     Path((slug, page_str)): Path<(String, String)>,
+    Query(q): Query<PageQuery>,
 ) -> Response {
     let path = format!("/{slug}/page/{page_str}/");
     let Ok(page) = page_str.parse::<i64>() else {
@@ -728,13 +859,41 @@ pub async fn series_page_detail(
     }
     match crate::content::series_repo::get_by_slug(&state.db.read_pool, &slug).await {
         Ok(series) if series.status == crate::models::series::SeriesStatus::Published => {
+            if is_podcast_series(&series) {
+                let Some(season) =
+                    resolve_podcast_season(&state, series.id, q.season.as_deref()).await
+                else {
+                    return permanent_redirect(format!("/{slug}/"));
+                };
+                let seasons =
+                    crate::content::episode_repo::season_counts(&state.db.read_pool, series.id)
+                        .await
+                        .unwrap_or_default();
+                let count = seasons
+                    .iter()
+                    .find(|(s, _)| *s == season)
+                    .map(|(_, c)| *c)
+                    .unwrap_or(0);
+                let total_pages = ((count + 49) / 50).max(1);
+                if page > total_pages {
+                    return permanent_redirect(format!("/{slug}/?season={season}"));
+                }
+                // Página 1: canonical = base (evita duplicar /page/1/).
+                let canonical_path = if page <= 1 {
+                    format!("/{slug}/")
+                } else {
+                    path.clone()
+                };
+                return render_series_landing(&state, &series, &canonical_path, page, Some(season))
+                    .await;
+            }
             // Página 1: canonical = base de la serie (evita duplicar /page/1/).
             let canonical_path = if page <= 1 {
                 format!("/{slug}/")
             } else {
                 path.clone()
             };
-            return render_series_landing(&state, &series, &canonical_path, page).await;
+            return render_series_landing(&state, &series, &canonical_path, page, None).await;
         }
         Ok(_) => { /* existe pero no publicada -> fall through */ }
         Err(crate::error::AppError::NotFound(_)) => { /* continue */ }
@@ -841,27 +1000,25 @@ async fn render_series_landing(
     series: &crate::models::series::Series,
     path: &str,
     page: i64,
+    season_q: Option<i16>,
 ) -> Response {
     let cfg = state.settings.get();
-    // Paridad atareao.es: el listado podcast pagina de 10 en 10 (referencia wprs);
-    // el resto de series mantiene 20.
-    let is_podcast = matches!(series.r#type, crate::models::series::SeriesType::Podcast);
-    let per_page: i64 = if is_podcast { 10 } else { 20 };
     let page = page.max(1);
+
+    // Podcast: paridad con el real de atareao.es (temporadas, 50/página,
+    // tarjetas reales con player inline) — rama propia.
+    if is_podcast_series(series) {
+        return render_podcast_landing(state, series, &cfg, path, page, season_q).await;
+    }
+
+    // Resto de series: 20 por página, orden editorial (sort_order ASC).
+    let per_page: i64 = 20;
 
     let episodes = match crate::content::episode_repo::list_by_series(
         &state.db.read_pool,
         series.id,
         crate::content::episode_repo::EpisodeListFilter {
             status: Some(crate::models::episode::EpisodeStatus::Published),
-            // Paridad atareao.es: el listado podcast va del más reciente al
-            // más antiguo (post_date DESC en la referencia); el resto de
-            // series conserva el orden editorial (sort_order ASC).
-            sort: if is_podcast {
-                Some("published_at".to_string())
-            } else {
-                None
-            },
             ..Default::default()
         },
     )
@@ -997,11 +1154,207 @@ async fn render_series_landing(
         "has_next": has_next,
         "prev_url": if has_prev { page_url(pag_base, page - 1) } else { String::new() },
         "next_url": if has_next { page_url(pag_base, page + 1) } else { String::new() },
-        "page_numbers": pagination_items(page, total_pages, pag_base),
-        "main_class": if is_podcast { "podcast-main-wide" } else { "" },
+        "page_numbers": pagination_items(page, total_pages, pag_base, None),
+        "main_class": "",
         "comments": series_comments,
         "comments_enabled": series_comments_enabled,
         "comment_action": series_comment_action,
+    });
+
+    // Landing de serie (#116): usa series.template con fallback a series.html.
+    let env = state.templates.get();
+    let requested = if series.template.trim().is_empty() {
+        "series.html"
+    } else {
+        series.template.as_str()
+    };
+    let result = render_template(&env, requested, &ctx);
+    let result = if result.is_err() && requested != "series.html" {
+        warn!(
+            template = requested,
+            series_id = series.id,
+            "plantilla de landing no disponible; fallback a series.html"
+        );
+        render_template(&env, "series.html", &ctx)
+    } else {
+        result
+    };
+    match result {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(state, path, &e).await,
+    }
+}
+
+/// Landing de podcast (paridad con el real de atareao.es, PLAN-048 D1/D2/D7):
+/// temporada más reciente por defecto (o `?season=N`), 50 por página, número
+/// DESC, canonical de la base (propio en `/page/N/`), nav de temporadas real
+/// (dropdown + prev/next + recuento) y tarjetas con player inline.
+async fn render_podcast_landing(
+    state: &Arc<AppState>,
+    series: &crate::models::series::Series,
+    cfg: &RuntimeConfig,
+    path: &str,
+    page: i64,
+    season_q: Option<i16>,
+) -> Response {
+    let per_page: i64 = 50;
+    let seasons =
+        match crate::content::episode_repo::season_counts(&state.db.read_pool, series.id).await {
+            Ok(v) => v,
+            Err(e) => return error_response(state, path, &e).await,
+        };
+    // Temporada más reciente por defecto. `season_q` llega ya validada desde
+    // las rutas (resolve_podcast_season); None solo si no hubo query.
+    let latest = seasons.first().map(|(s, _)| *s).unwrap_or(1);
+    let season = season_q.unwrap_or(latest);
+    let count = seasons
+        .iter()
+        .find(|(s, _)| *s == season)
+        .map(|(_, c)| *c)
+        .unwrap_or(0);
+    let total_pages = ((count + per_page - 1) / per_page).max(1);
+    let page = page.min(total_pages);
+
+    let (items, _total) = match crate::content::episode_repo::list_by_series(
+        &state.db.read_pool,
+        series.id,
+        crate::content::episode_repo::EpisodeListFilter {
+            status: Some(crate::models::episode::EpisodeStatus::Published),
+            season: Some(season),
+            // Paridad real: dentro de temporada, número DESC.
+            sort: Some("number".to_string()),
+            order: Some("desc".to_string()),
+            limit: Some(per_page),
+            offset: Some(((page - 1) * per_page) as i64),
+            ..Default::default()
+        },
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return error_response(state, path, &e).await,
+    };
+
+    let cards: Vec<Value> = items
+        .iter()
+        .map(|ep| podcast_card(&series.slug, ep, &state.config.media_dir))
+        .collect();
+
+    // Nav de temporadas: prev = temporada-1, next = temporada+1 (sólo si existe).
+    let prev_season = if season > 1 && seasons.iter().any(|(s, _)| *s == season - 1) {
+        Some(season - 1)
+    } else {
+        None
+    };
+    let next_season = if seasons.iter().any(|(s, _)| *s == season + 1) {
+        Some(season + 1)
+    } else {
+        None
+    };
+
+    let pag_base = format!("/{}/", series.slug);
+    let has_prev = page > 1;
+    let has_next = page < total_pages;
+
+    // Cabecera real: h1 «Podcasts» + intro «… — Temporada {n}» (D1). Sin
+    // descripción en la serie, la constante del theme real.
+    let intro_base = series
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .unwrap_or("El podcast de Linux y Open Source");
+    let intro = format!("{intro_base} — Temporada {season}");
+
+    let page_title = if page > 1 {
+        format!(
+            "{} - Página {page}",
+            series.seo_title.as_deref().unwrap_or(&series.title)
+        )
+    } else {
+        series
+            .seo_title
+            .clone()
+            .unwrap_or_else(|| series.title.clone())
+    };
+    let meta_description = series
+        .seo_description
+        .clone()
+        .or_else(|| series.description.clone())
+        .unwrap_or_else(|| cfg.general.site_description.clone());
+    let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    let seo_ctx = seo_context(cfg, &page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
+
+    // Manual JSON-LD is admin-controlled: only accept parseable JSON and sanitize
+    // for safe embedding in a <script> block (prevents stored XSS via </script> breakout).
+    let series_json_ld = series
+        .seo_json_ld
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| {
+            serde_json::from_str::<serde_json::Value>(s).ok()?;
+            Some(crate::json_ld::sanitize_json_ld(s))
+        })
+        .unwrap_or_default();
+
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
+        "meta_description": meta_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": series.title,
+        "og_description": series.description.clone().unwrap_or_default(),
+        "json_ld": series_json_ld,
+        "robots_noindex": false,
+        "css_active_href": css_href,
+        "series": {
+            "title": series.title,
+            "slug": series.slug,
+            "type": series.r#type.to_string(),
+            "description": series.description,
+            "description_html": series.description_html,
+            "intro_content_md": series.intro_content_md,
+            "intro_content_html": series.intro_content_html,
+            "cover_image": series.cover_image,
+        },
+        "intro": intro,
+        "podcast_cards": cards,
+        "season_nav": {
+            "seasons": seasons
+                .iter()
+                .map(|(s, c)| json!({"number": s, "count": c}))
+                .collect::<Vec<_>>(),
+            "current": season,
+            "count": count,
+            "prev_season": prev_season,
+            "next_season": next_season,
+            "base": pag_base,
+        },
+        "page": page,
+        "total_pages": total_pages,
+        "total": count,
+        "has_prev": has_prev,
+        "has_next": has_next,
+        "prev_url": if has_prev { page_url_season(&pag_base, page - 1, season) } else { String::new() },
+        "next_url": if has_next { page_url_season(&pag_base, page + 1, season) } else { String::new() },
+        "page_numbers": pagination_items(page, total_pages, &pag_base, Some(season)),
+        // El site-main real mide 900px (site.css); el grid podcast va en 2
+        // columnas. La clase replica el body-class real para que el CSS del
+        // listado (prefijado .post-type-archive-podcast) gane al cascade.
+        "main_class": "post-type-archive-podcast",
+        "comments": Vec::<Value>::new(),
+        "comments_enabled": false,
+        "comment_action": String::new(),
+        "episodes": Vec::<Value>::new(),
+        "seasons": Vec::<Value>::new(),
     });
 
     // Landing de serie (#116): usa series.template con fallback a series.html.

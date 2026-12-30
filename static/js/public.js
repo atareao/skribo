@@ -34,4 +34,17 @@ document.addEventListener('DOMContentLoaded',function(){
       if(!s.contains(e.target)){s.classList.remove('search-open');sb.setAttribute('aria-expanded','false');}
     });
   }
+  // Player inline de tarjetas (paridad real): el toggle muestra/oculta el
+  // contenedor (el <audio> ya viene en el HTML con preload="metadata"; los
+  // controles play/pausa/progress llegan en fase 3, compartidos con detalle).
+  document.querySelectorAll('.toggle-player-btn').forEach(function(b){
+    b.addEventListener('click',function(){
+      var c=document.getElementById('player-container-'+b.getAttribute('data-post-id'));
+      if(!c)return;
+      var o=c.style.display==='none';
+      c.style.display=o?'block':'none';
+      b.setAttribute('aria-expanded',o?'true':'false');
+      b.setAttribute('aria-label',o?'Ocultar reproductor':'Mostrar reproductor');
+    });
+  });
 });

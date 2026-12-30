@@ -173,10 +173,11 @@ async fn series_detail_blog_returns_200_with_intro_and_paginated_episodes() {
 }
 
 #[tokio::test]
-async fn series_detail_podcast_lists_flat_grid_with_canonical_episode_links() {
-    // Spec 2026-12-29 (paridad atareao.es): el listado podcast es un grid
-    // plano de tarjetas (10/página, más recientes primero), SIN agrupación
-    // por temporadas. Enlace canónico /<serie>/<slug>/ preservado.
+async fn series_detail_podcast_lists_latest_season_with_real_cards() {
+    // Spec atareao-parity-fase3 Fase 2: el listado podcast es por temporadas
+    // (la más reciente por defecto, 50/página) con tarjetas reales
+    // article.podcast-card. Enlace canónico /<serie>/<slug>/ preservado.
+    // Slug ≠ "podcast" para cubrir series podcast con otro slug.
     let (server, _dir, db) = create_test_server().await;
     let series_id = ensure_series(&db, "atareao", "podcast", "Atareao Podcast").await;
 
@@ -201,39 +202,47 @@ async fn series_detail_podcast_lists_flat_grid_with_canonical_episode_links() {
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     // MiniJinja autoescapa `/` como `&#x2f;` en atributos; normalizamos.
     let body = res.text().replace("&#x2f;", "/");
-    // Grid plano de tarjetas, sin seasons
+    // Grid de tarjetas reales, solo la temporada más reciente (S2).
     assert!(
-        body.contains("podcast-grid"),
-        "flat grid must appear: {body}"
+        body.contains("posts-grid posts-grid-podcast"),
+        "grid real must appear: {body}"
     );
     assert!(!body.contains("season-group"), "seasons removed: {body}");
     assert_eq!(
-        body.matches("podcast-card-title").count(),
-        10,
-        "10 cards per page: {body}"
+        body.matches("class=\"podcast-card").count(),
+        6,
+        "solo la temporada más reciente (S2, 6): {body}"
     );
     // Canonical episode links (slug exists => slug is canonical identifier)
     assert!(
         body.contains("/atareao/ep-s2-1/"),
         "podcast episode canonical URL (/atareao/<slug>/) must appear: {body}"
     );
-    // Orden: published_at DESC (NULL) → desempate number DESC.
     assert!(
         !body.contains("/atareao/ep-s1-1/"),
-        "S1E1 belongs to page 2 with the new ordering: {body}"
+        "S1 pertenece a otra temporada y no se lista: {body}"
     );
-    // Paginación numerada estilo WP (2 páginas)
-    assert!(body.contains("page-numbers current"), "{body}");
-    assert!(body.contains("href=\"/atareao/page/2/\""), "{body}");
-
-    let res2 = server.get("/atareao/page/2/").await;
-    assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
-    let body2 = res2.text().replace("&#x2f;", "/");
+    // Nav de temporadas: dropdown con S1/S2 + recuento de la temporada actual.
+    assert!(body.contains("season-dropdown"), "{body}");
+    assert!(body.contains("?season=1"), "opción S1: {body}");
+    assert!(body.contains("6 episodios"), "recuento S2: {body}");
+    // Una página → sin paginación plana.
     assert!(
-        body2.contains("/atareao/ep-s1-1/"),
-        "page 2 must carry the oldest canonical URL: {body2}"
+        !body.contains("navigation pagination"),
+        "1 página no pagina: {body}"
     );
-    assert_eq!(body2.matches("podcast-card-title").count(), 2);
+
+    // Paginación plana legacy: /page/2/ con 1 página por temporada → 301 base.
+    let res2 = server.get("/atareao/page/2/").await;
+    assert_eq!(res2.status_code(), 301);
+    assert!(
+        res2.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|l| l.ends_with("/atareao/")),
+        "page/2 legacy → base: {:?}",
+        res2.headers().get("location")
+    );
 }
 
 #[tokio::test]
@@ -1066,9 +1075,12 @@ async fn series_detail_podcast_slug_returns_200_with_intro_and_episode_links() {
     let res = server.get("/podcast/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
+    // Paridad fase 2: la cabecera del listado es la intro de temporada
+    // (constante del theme real + «— Temporada N»). El intro_content de la
+    // serie ya no se renderiza en el podcast (paridad con el real).
     assert!(
-        body.contains("Intro del podcast"),
-        "series intro must be present: {body}"
+        body.contains("El podcast de Linux y Open Source — Temporada 1"),
+        "intro de temporada must be present: {body}"
     );
     assert!(
         body.contains("/podcast/episodio-1/")
