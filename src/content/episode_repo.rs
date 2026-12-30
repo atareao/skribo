@@ -410,6 +410,69 @@ pub async fn get_neighbors(
     Ok((prev, next))
 }
 
+/// Navegación pública anterior/siguiente (paridad atareao.es): sólo
+/// `published` y ordenada por **fecha de publicación** — anterior = más
+/// antiguo, siguiente = más reciente (WP navega por fecha, no por número;
+/// en producción numeración y fechas pueden cruzarse). Desempate a igualdad
+/// de fecha: `number`. Con `published_at` NULL el episodio queda fuera de
+/// toda comparación → sin vecinos (los publicados reales no lo tienen).
+pub async fn get_neighbors_published(
+    pool: &SqlitePool,
+    series_id: i64,
+    published_at: Option<chrono::DateTime<chrono::Utc>>,
+    number: i32,
+    exclude_id: i64,
+) -> AppResult<(Option<EpisodeNeighbor>, Option<EpisodeNeighbor>)> {
+    // Formato texto del almacenamiento SQLite ('YYYY-MM-DD HH:MM:SS', UTC):
+    // el orden léxico coincide con el cronológico.
+    let ts = published_at.map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string());
+
+    let prev_sql = "SELECT id, title, slug, season, number FROM episodes
+        WHERE series_id = ? AND id != ? AND status = 'published' AND published_at IS NOT NULL
+          AND (published_at < ? OR (published_at = ? AND number < ?))
+        ORDER BY published_at DESC, number DESC
+        LIMIT 1";
+    let next_sql = "SELECT id, title, slug, season, number FROM episodes
+        WHERE series_id = ? AND id != ? AND status = 'published' AND published_at IS NOT NULL
+          AND (published_at > ? OR (published_at = ? AND number > ?))
+        ORDER BY published_at ASC, number ASC
+        LIMIT 1";
+
+    let prev = sqlx::query(prev_sql)
+        .bind(series_id)
+        .bind(exclude_id)
+        .bind(ts.clone())
+        .bind(ts.clone())
+        .bind(number)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?
+        .map(|r| EpisodeNeighbor {
+            id: r.try_get("id").unwrap_or(0),
+            title: r.try_get("title").unwrap_or_default(),
+            slug: r.try_get("slug").unwrap_or_default(),
+            season: r.try_get("season").unwrap_or(1),
+            number: r.try_get("number").unwrap_or(1),
+        });
+    let next = sqlx::query(next_sql)
+        .bind(series_id)
+        .bind(exclude_id)
+        .bind(ts.clone())
+        .bind(ts.clone())
+        .bind(number)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?
+        .map(|r| EpisodeNeighbor {
+            id: r.try_get("id").unwrap_or(0),
+            title: r.try_get("title").unwrap_or_default(),
+            slug: r.try_get("slug").unwrap_or_default(),
+            season: r.try_get("season").unwrap_or(1),
+            number: r.try_get("number").unwrap_or(1),
+        });
+    Ok((prev, next))
+}
+
 // Filtros/orden/paginación para `list_by_series` (#120).
 #[derive(Debug, Clone, Default)]
 pub struct EpisodeListFilter {
@@ -421,8 +484,8 @@ pub struct EpisodeListFilter {
     pub number: Option<i32>,
     /// Búsqueda parcial case-insensitive sobre el título.
     pub q: Option<String>,
-    /// Campo de orden: `season` | `number` | `status` | `title`.
-    /// Valor desconocido → default (season DESC, number DESC).
+    /// Campo de orden: `season` | `number` | `status` | `title` | `published_at`.
+    /// Valor desconocido → default (sort_order ASC, season/number ASC).
     pub sort: Option<String>,
     /// Dirección del orden: `asc` | `desc`. Desconocida → `desc`.
     pub order: Option<String>,
@@ -489,6 +552,9 @@ pub async fn list_by_series(
         Some("number") => format!("number {order_dir}, season DESC"),
         Some("status") => format!("status {order_dir}, number DESC"),
         Some("title") => format!("title {order_dir}, number DESC"),
+        // Listado podcast (paridad atareao.es): más recientes primero; los
+        // published_at NULL quedan al final (SQLite: NULL < cualquier valor).
+        Some("published_at") => format!("published_at {order_dir}, number DESC"),
         _ => "sort_order ASC, season ASC, number ASC".to_string(),
     };
 

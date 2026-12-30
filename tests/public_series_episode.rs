@@ -173,7 +173,10 @@ async fn series_detail_blog_returns_200_with_intro_and_paginated_episodes() {
 }
 
 #[tokio::test]
-async fn series_detail_podcast_returns_200_with_season_groups_and_episode_links() {
+async fn series_detail_podcast_lists_flat_grid_with_canonical_episode_links() {
+    // Spec 2026-12-29 (paridad atareao.es): el listado podcast es un grid
+    // plano de tarjetas (10/página, más recientes primero), SIN agrupación
+    // por temporadas. Enlace canónico /<serie>/<slug>/ preservado.
     let (server, _dir, db) = create_test_server().await;
     let series_id = ensure_series(&db, "atareao", "podcast", "Atareao Podcast").await;
 
@@ -196,23 +199,41 @@ async fn series_detail_podcast_returns_200_with_season_groups_and_episode_links(
 
     let res = server.get("/atareao/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
-    let body = res.text();
-    // Season grouping visible
+    // MiniJinja autoescapa `/` como `&#x2f;` en atributos; normalizamos.
+    let body = res.text().replace("&#x2f;", "/");
+    // Grid plano de tarjetas, sin seasons
     assert!(
-        body.contains("Temporada")
-            || body.to_lowercase().contains("season")
-            || body.contains("temporada"),
-        "season grouping must appear: {body}"
+        body.contains("podcast-grid"),
+        "flat grid must appear: {body}"
+    );
+    assert!(!body.contains("season-group"), "seasons removed: {body}");
+    assert_eq!(
+        body.matches("podcast-card-title").count(),
+        10,
+        "10 cards per page: {body}"
     );
     // Canonical episode links (slug exists => slug is canonical identifier)
     assert!(
-        body.contains("/atareao/ep-s1-1/") || body.contains("&#x2f;atareao&#x2f;ep-s1-1&#x2f;"),
+        body.contains("/atareao/ep-s2-1/"),
         "podcast episode canonical URL (/atareao/<slug>/) must appear: {body}"
     );
+    // Orden: published_at DESC (NULL) → desempate number DESC.
     assert!(
-        body.contains("/atareao/ep-s2-1/") || body.contains("&#x2f;atareao&#x2f;ep-s2-1&#x2f;"),
-        "podcast episode canonical URL for season 2 must appear: {body}"
+        !body.contains("/atareao/ep-s1-1/"),
+        "S1E1 belongs to page 2 with the new ordering: {body}"
     );
+    // Paginación numerada estilo WP (2 páginas)
+    assert!(body.contains("page-numbers current"), "{body}");
+    assert!(body.contains("href=\"/atareao/?page=2\""), "{body}");
+
+    let res2 = server.get("/atareao/?page=2").await;
+    assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
+    let body2 = res2.text().replace("&#x2f;", "/");
+    assert!(
+        body2.contains("/atareao/ep-s1-1/"),
+        "page 2 must carry the oldest canonical URL: {body2}"
+    );
+    assert_eq!(body2.matches("podcast-card-title").count(), 2);
 }
 
 #[tokio::test]

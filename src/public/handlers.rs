@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 
+use chrono::Datelike;
+
 use crate::config::settings::RuntimeConfig;
 use crate::content::comment_repo::{self, NewComment};
 use crate::events::comment::Event;
@@ -551,6 +553,57 @@ pub async fn search_page(
 
 // ── Series / Episode / Page (new model, Fase 3) ─────────────────────────────
 
+/// Fecha legible idéntica a la referencia atareao.es: "December 7, 2026".
+fn format_date_display(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    match dt {
+        Some(d) => format!("{} {}, {}", d.format("%B"), d.day(), d.format("%Y")),
+        None => String::new(),
+    }
+}
+
+/// Duración "H:MM:SS" (o "M:SS" si < 1 h). None/0 → vacío (se omite).
+fn format_duration_display(seconds: Option<i32>) -> String {
+    match seconds.filter(|s| *s > 0) {
+        Some(s) => {
+            let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
+            if h > 0 {
+                format!("{h}:{m:02}:{sec:02}")
+            } else {
+                format!("{m}:{sec:02}")
+            }
+        }
+        None => String::new(),
+    }
+}
+
+/// Paginación numerada estilo WordPress: `1 … ventana(±2) … última` con
+/// puntos cuando hay hueco. Cada ítem: {num, url, current?} o {dots: true}.
+fn pagination_items(page: i64, total_pages: i64, path: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    if total_pages <= 1 {
+        return out;
+    }
+    let url = |p: i64| format!("{path}?page={p}");
+    let start = (page - 2).max(1);
+    let end = (page + 2).min(total_pages);
+    if start > 1 {
+        out.push(json!({"num": 1, "url": url(1)}));
+        if start > 2 {
+            out.push(json!({"dots": true}));
+        }
+    }
+    for p in start..=end {
+        out.push(json!({"num": p, "url": url(p), "current": p == page}));
+    }
+    if end < total_pages {
+        if end < total_pages - 1 {
+            out.push(json!({"dots": true}));
+        }
+        out.push(json!({"num": total_pages, "url": url(total_pages)}));
+    }
+    out
+}
+
 fn episode_card(series_slug: &str, ep: &crate::models::episode::Episode) -> Value {
     json!({
         "title": ep.title,
@@ -560,6 +613,10 @@ fn episode_card(series_slug: &str, ep: &crate::models::episode::Episode) -> Valu
         "summary": ep.excerpt,
         "url": crate::public::urls::episode_public_url(series_slug, &ep.slug, ep.number),
         "published_at": ep.published_at,
+        "published_at_display": format_date_display(ep.published_at),
+        // Imagen destacada: pendiente del backfill episodes.featured_media_id
+        // (paridad atareao.es). Null → la tarjeta se renderiza sin figura.
+        "image_url": Value::Null,
         "updated_at": ep.updated_at,
     })
 }
@@ -703,7 +760,10 @@ async fn render_series_landing(
     page: i64,
 ) -> Response {
     let cfg = state.settings.get();
-    let per_page: i64 = 20;
+    // Paridad atareao.es: el listado podcast pagina de 10 en 10 (referencia wprs);
+    // el resto de series mantiene 20.
+    let is_podcast = matches!(series.r#type, crate::models::series::SeriesType::Podcast);
+    let per_page: i64 = if is_podcast { 10 } else { 20 };
     let page = page.max(1);
 
     let episodes = match crate::content::episode_repo::list_by_series(
@@ -711,6 +771,14 @@ async fn render_series_landing(
         series.id,
         crate::content::episode_repo::EpisodeListFilter {
             status: Some(crate::models::episode::EpisodeStatus::Published),
+            // Paridad atareao.es: el listado podcast va del más reciente al
+            // más antiguo (post_date DESC en la referencia); el resto de
+            // series conserva el orden editorial (sort_order ASC).
+            sort: if is_podcast {
+                Some("published_at".to_string())
+            } else {
+                None
+            },
             ..Default::default()
         },
     )
@@ -840,6 +908,8 @@ async fn render_series_landing(
         "has_next": has_next,
         "prev_url": if has_prev { format!("{}?page={}", path, page - 1) } else { String::new() },
         "next_url": if has_next { format!("{}?page={}", path, page + 1) } else { String::new() },
+        "page_numbers": pagination_items(page, total_pages, path),
+        "main_class": if is_podcast { "podcast-main-wide" } else { "" },
         "comments": series_comments,
         "comments_enabled": series_comments_enabled,
         "comment_action": series_comment_action,
@@ -1105,6 +1175,35 @@ async fn render_episode_detail(
         }
     );
 
+    // Navegación anterior/siguiente (paridad atareao.es): sólo publicados y
+    // por fecha de publicación (WP navega por fecha, no por número).
+    let (prev_neighbor, next_neighbor) =
+        match crate::content::episode_repo::get_neighbors_published(
+            &state.db.read_pool,
+            series.id,
+            episode.published_at,
+            episode.number,
+            episode.id,
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(e) => return error_response(state, path, &e).await,
+        };
+    let prev_episode = prev_neighbor.as_ref().map(|n| {
+        json!({
+            "title": n.title,
+            "url": crate::public::urls::episode_public_url(&series.slug, &n.slug, n.number),
+        })
+    });
+    let next_episode = next_neighbor.as_ref().map(|n| {
+        json!({
+            "title": n.title,
+            "url": crate::public::urls::episode_public_url(&series.slug, &n.slug, n.number),
+        })
+    });
+    let is_podcast_series = matches!(series.r#type, crate::models::series::SeriesType::Podcast);
+
     let ctx = json!({
         "site_name": cfg.general.site_title,
         "site_description": cfg.general.site_description,
@@ -1136,6 +1235,12 @@ async fn render_episode_detail(
             "summary": episode.excerpt,
             "content_html": episode.content_html,
             "published_at": episode.published_at,
+            "published_at_display": format_date_display(episode.published_at),
+            "duration_display": format_duration_display(
+                episode.meta.audio.as_ref().and_then(|a| a.duration),
+            ),
+            // Imagen destacada: pendiente del backfill episodes.featured_media_id.
+            "image_url": Value::Null,
             "updated_at": episode.updated_at,
         },
         "post": {
@@ -1150,6 +1255,9 @@ async fn render_episode_detail(
         "comments": comments,
         "comments_enabled": true,
         "comment_action": comment_action,
+        "prev_episode": prev_episode,
+        "next_episode": next_episode,
+        "main_class": if is_podcast_series { "podcast-main-narrow" } else { "" },
     });
 
     // Cascada de plantilla (#116): episode.template → series.episode_template
