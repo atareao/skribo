@@ -18,7 +18,7 @@ const EPISODE_COLUMNS: &str = "id, series_id, number, season, slug, title,
     content_md, content_html, excerpt, seo_title, seo_description,
     seo_json_ld, status, published_at, scheduled_at, meta, sort_order,
     created_at, updated_at, canonical_url, og_title, og_description,
-    robots_noindex, focus_keyword, template";
+    robots_noindex, focus_keyword, template, featured_image_url";
 
 // Columnas para query FTS (seleccionamos solo las columnas basicas de episodes
 // para evitar conflictos de nombre con las columnas FTS).
@@ -26,7 +26,7 @@ const EPISODE_COLUMNS_P: &str = "e.id, e.series_id, e.number, e.season, e.slug, 
     e.content_md, e.content_html, e.excerpt, e.seo_title, e.seo_description,
     e.seo_json_ld, e.status, e.published_at, e.scheduled_at, e.meta, e.sort_order,
     e.created_at, e.updated_at, e.canonical_url, e.og_title, e.og_description,
-    e.robots_noindex, e.focus_keyword, e.template";
+    e.robots_noindex, e.focus_keyword, e.template, e.featured_image_url";
 
 // Convierte una cadena JSON a EpisodeMeta.
 fn json_to_episode_meta(json: &str) -> EpisodeMeta {
@@ -168,6 +168,10 @@ pub async fn get_by_slug_without_series(pool: &SqlitePool, slug: &str) -> AppRes
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -221,6 +225,10 @@ pub async fn get_by_id(pool: &SqlitePool, id: &str) -> AppResult<Episode> {
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         }
         None => Err(AppError::NotFound(format!("episode {id} no encontrado"))),
@@ -276,6 +284,10 @@ pub async fn get_by_slug(pool: &SqlitePool, series_id: i64, slug: &str) -> AppRe
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -333,6 +345,10 @@ pub async fn get_by_number(pool: &SqlitePool, series_id: i64, number: i32) -> Ap
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         }
         None => Err(AppError::NotFound(format!(
@@ -621,6 +637,10 @@ pub async fn list_by_series(
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         })
         .collect::<AppResult<Vec<Episode>>>()?;
@@ -797,6 +817,10 @@ pub async fn list_pages_without_series(pool: &SqlitePool) -> AppResult<Vec<Episo
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             })
         })
         .collect::<AppResult<Vec<Episode>>>()
@@ -877,6 +901,10 @@ pub async fn list_recent_published(
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             };
             EpisodeWithSeries {
                 episode,
@@ -974,6 +1002,10 @@ pub async fn search_fts(
                 robots_noindex: r.try_get("robots_noindex").unwrap_or(0),
                 focus_keyword: r.try_get("focus_keyword").ok().flatten(),
                 template: r.try_get::<Option<String>, _>("template").ok().flatten(),
+                featured_image_url: r
+                    .try_get::<Option<String>, _>("featured_image_url")
+                    .ok()
+                    .flatten(),
             };
             EpisodeWithSeries {
                 episode,

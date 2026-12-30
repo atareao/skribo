@@ -67,6 +67,8 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
             "/{series_slug}/{identifier}/comments/",
             post(create_comment_public),
         )
+        // Tres segmentos: paginación estilo WordPress (/{slug}/page/{n}/).
+        .route("/{series_slug}/page/{page}/", get(series_page_detail))
 }
 
 fn per_page(state: &AppState) -> i64 {
@@ -553,10 +555,28 @@ pub async fn search_page(
 
 // ── Series / Episode / Page (new model, Fase 3) ─────────────────────────────
 
-/// Fecha legible idéntica a la referencia atareao.es: "December 7, 2026".
+const MESES_ES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+
+/// Fecha legible en español, como atareao.es: "7 de diciembre de 2026".
 fn format_date_display(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
     match dt {
-        Some(d) => format!("{} {}, {}", d.format("%B"), d.day(), d.format("%Y")),
+        Some(d) => {
+            let mes = MESES_ES[(d.month0() as usize).min(11)];
+            format!("{} de {} de {}", d.day(), mes, d.format("%Y"))
+        }
         None => String::new(),
     }
 }
@@ -576,6 +596,16 @@ fn format_duration_display(seconds: Option<i32>) -> String {
     }
 }
 
+/// URL de paginación estilo WordPress: página 1 → base de la serie; página
+/// N → `/{slug}/page/{N}/` (paridad de URLs con la instalación original).
+fn page_url(base: &str, p: i64) -> String {
+    if p <= 1 {
+        base.to_string()
+    } else {
+        format!("{base}page/{p}/")
+    }
+}
+
 /// Paginación numerada estilo WordPress: `1 … ventana(±2) … última` con
 /// puntos cuando hay hueco. Cada ítem: {num, url, current?} o {dots: true}.
 fn pagination_items(page: i64, total_pages: i64, path: &str) -> Vec<Value> {
@@ -583,7 +613,7 @@ fn pagination_items(page: i64, total_pages: i64, path: &str) -> Vec<Value> {
     if total_pages <= 1 {
         return out;
     }
-    let url = |p: i64| format!("{path}?page={p}");
+    let url = |p: i64| page_url(path, p);
     let start = (page - 2).max(1);
     let end = (page + 2).min(total_pages);
     if start > 1 {
@@ -614,9 +644,9 @@ fn episode_card(series_slug: &str, ep: &crate::models::episode::Episode) -> Valu
         "url": crate::public::urls::episode_public_url(series_slug, &ep.slug, ep.number),
         "published_at": ep.published_at,
         "published_at_display": format_date_display(ep.published_at),
-        // Imagen destacada: pendiente del backfill episodes.featured_media_id
-        // (paridad atareao.es). Null → la tarjeta se renderiza sin figura.
-        "image_url": Value::Null,
+        // Imagen destacada (import WXR / backfill): URL legacy
+        // /wp-content/uploads/...; Null → la tarjeta se renderiza sin figura.
+        "image_url": ep.featured_image_url,
         "updated_at": ep.updated_at,
     })
 }
@@ -660,6 +690,41 @@ pub async fn series_or_page_detail(
     }
 
     // 4) 404
+    render_404(&state, &path).await
+}
+
+/// Ruta de tres segmentos `/{series_slug}/page/{n}/`: paginación estilo
+/// WordPress (paridad de URLs con atareao.es). La página 1 se renderiza con
+/// canonical de la base de la serie; fuera de rango se acota (como ?page=N).
+/// Serie desconocida/no publicada → redirects → 404.
+pub async fn series_page_detail(
+    State(state): State<Arc<AppState>>,
+    Path((slug, page_str)): Path<(String, String)>,
+) -> Response {
+    let path = format!("/{slug}/page/{page_str}/");
+    let Ok(page) = page_str.parse::<i64>() else {
+        return render_404(&state, &path).await;
+    };
+    if page < 1 || is_reserved_slug(&slug) {
+        return render_404(&state, &path).await;
+    }
+    match crate::content::series_repo::get_by_slug(&state.db.read_pool, &slug).await {
+        Ok(series) if series.status == crate::models::series::SeriesStatus::Published => {
+            // Página 1: canonical = base de la serie (evita duplicar /page/1/).
+            let canonical_path = if page <= 1 {
+                format!("/{slug}/")
+            } else {
+                path.clone()
+            };
+            return render_series_landing(&state, &series, &canonical_path, page).await;
+        }
+        Ok(_) => { /* existe pero no publicada -> fall through */ }
+        Err(crate::error::AppError::NotFound(_)) => { /* continue */ }
+        Err(e) => return error_response(&state, &path, &e).await,
+    }
+    if let Some(resp) = try_redirect(&state, &path).await {
+        return resp;
+    }
     render_404(&state, &path).await
 }
 
@@ -840,6 +905,12 @@ async fn render_series_landing(
     let css_href = crate::css::active_href(&state.db.read_pool).await;
     let has_prev = page > 1;
     let has_next = page < total_pages;
+    // Base de paginación: en la ruta /{slug}/page/{n}/ el canonical es la
+    // propia página, pero los enlaces de paginación apuntan a la base /{slug}/.
+    let pag_base: &str = match path.rfind("page/") {
+        Some(i) => &path[..i],
+        None => path,
+    };
     // Manual JSON-LD is admin-controlled: only accept parseable JSON and sanitize
     // for safe embedding in a <script> block (prevents stored XSS via </script> breakout).
     let series_json_ld = series
@@ -906,9 +977,9 @@ async fn render_series_landing(
         "total": total,
         "has_prev": has_prev,
         "has_next": has_next,
-        "prev_url": if has_prev { format!("{}?page={}", path, page - 1) } else { String::new() },
-        "next_url": if has_next { format!("{}?page={}", path, page + 1) } else { String::new() },
-        "page_numbers": pagination_items(page, total_pages, path),
+        "prev_url": if has_prev { page_url(pag_base, page - 1) } else { String::new() },
+        "next_url": if has_next { page_url(pag_base, page + 1) } else { String::new() },
+        "page_numbers": pagination_items(page, total_pages, pag_base),
         "main_class": if is_podcast { "podcast-main-wide" } else { "" },
         "comments": series_comments,
         "comments_enabled": series_comments_enabled,
@@ -1218,7 +1289,14 @@ async fn render_episode_detail(
         "og_type": "article",
         "og_title": episode.title,
         "og_description": episode.excerpt.clone().unwrap_or_default(),
-        "og_image": Value::Null,
+        "og_image": episode.featured_image_url.as_deref().map(|u| {
+            // og:image exige URL absoluta; la destacada se guarda relativa legacy.
+            if u.starts_with('/') {
+                format!("{}{u}", cfg.general.site_url.trim_end_matches('/'))
+            } else {
+                u.to_string()
+            }
+        }),
         "json_ld": json_ld,
         "robots_noindex": false,
         "css_active_href": css_href,
@@ -1239,8 +1317,8 @@ async fn render_episode_detail(
             "duration_display": format_duration_display(
                 episode.meta.audio.as_ref().and_then(|a| a.duration),
             ),
-            // Imagen destacada: pendiente del backfill episodes.featured_media_id.
-            "image_url": Value::Null,
+            // Imagen destacada (import WXR / backfill); Null → sin figura.
+            "image_url": episode.featured_image_url,
             "updated_at": episode.updated_at,
         },
         "post": {

@@ -71,4 +71,7 @@ pub struct Episode {
     /// Plantilla del episodio (cascada #116): `None` = automático
     /// (`series.episode_template` → default por tipo de serie).
     pub template: Option<String>,
+    /// Imagen destacada legacy (`/wp-content/uploads/...`), fijada por el
+    /// import WXR o el backfill desde la BD de WordPress. `None` → sin figura.
+    pub featured_image_url: Option<String>,
 }
