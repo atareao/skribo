@@ -76,18 +76,26 @@ async fn todas_las_paginas_llevan_nav_y_footer_atareao() {
         assert!(body.contains("menu-toggle"), "{path}: falta hamburguesa");
         for item in [
             "/blog/",
-            "/tutoriales/",
             "/podcast/",
             "/aplicaciones/",
             "/contactar/",
             "/quien-soy/",
-            "/tools/",
         ] {
             assert!(
                 body.contains(&format!("href=\"{item}\"")),
                 "{path}: falta enlace de nav {item}"
             );
         }
+        // Links muertos fuera del menú (dan 404: no existen ni en skribo ni en
+        // la BD de producción; decidir usuario 2026-12-30).
+        assert!(
+            !body.contains("/tutoriales/"),
+            "{path}: Tutoriales no debe estar en el menú (404)"
+        );
+        assert!(
+            !body.contains("/tools/"),
+            "{path}: Tools no debe estar en el menú (404)"
+        );
         assert!(body.contains("Enlaces"), "{path}: falta pie Enlaces");
         assert!(body.contains("Sígueme"), "{path}: falta pie Sígueme");
         assert!(body.contains("CC BY 4.0"), "{path}: falta copyright");
