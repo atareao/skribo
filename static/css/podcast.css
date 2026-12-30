@@ -37,12 +37,13 @@ a.page-numbers:hover,.page-numbers.current{background:#2271b1;color:#fff;border-
 .podcast-navigation a{color:#2271b1}
 .podcast-navigation-link-next{text-align:right;margin-left:auto}
 @media(max-width:599px){.podcast-meta{font-size:.75rem;gap:.5rem}}
-@media(prefers-color-scheme:dark){
-main.podcast-main-wide,main.podcast-main-narrow{color-scheme:dark}
-.podcast-card-thumb{background:#1f2937}
-.page-numbers{background:#1f2937;border-color:#374151;color:var(--fg)}
-a.page-numbers:hover,.page-numbers.current{background:var(--accent);border-color:var(--accent);color:#fff}
-.page-numbers.dots{background:none;border-color:transparent}
-.podcast-card-title a,.podcast-card-more a,.podcast-navigation a{color:var(--accent)}
-.podcast-meta,.podcast-navigation-link__label{color:#9ca3af}
-}
+/* Modo oscuro por data-theme (paridad atareao.es real: el sitio no sigue
+   prefers-color-scheme, sino el tema explícito del toggle). Variables
+   --color-* definidas en site.css (paleta del theme real). */
+[data-theme="dark"] main.podcast-main-wide,[data-theme="dark"] main.podcast-main-narrow{color-scheme:dark}
+[data-theme="dark"] .podcast-card-thumb{background:var(--color-surface)}
+[data-theme="dark"] .page-numbers{background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}
+[data-theme="dark"] a.page-numbers:hover,[data-theme="dark"] .page-numbers.current{background:var(--color-primary);border-color:var(--color-primary);color:#fff}
+[data-theme="dark"] .page-numbers.dots{background:none;border-color:transparent}
+[data-theme="dark"] .podcast-card-title a,[data-theme="dark"] .podcast-card-more a,[data-theme="dark"] .podcast-navigation a{color:var(--color-primary)}
+[data-theme="dark"] .podcast-meta,[data-theme="dark"] .podcast-navigation-link__label{color:var(--color-text-light)}

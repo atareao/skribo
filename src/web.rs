@@ -134,6 +134,9 @@ pub async fn create_router_with_sender(
                 get(crate::public::sitemap::sitemap_child),
             )
             .route("/robots.txt", get(crate::public::sitemap::robots_txt))
+            // /feed/ es la URL legacy de WordPress (el pie real enlaza a ella):
+            // mismo RSS que /feed.xml.
+            .route("/feed/", get(crate::public::sitemap::rss_feed))
             .route("/feed.xml", get(crate::public::sitemap::rss_feed))
             .route("/atom.xml", get(crate::public::sitemap::atom_feed))
             .nest("/api", crate::api::public_routes())
