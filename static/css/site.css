@@ -208,6 +208,31 @@ details.toc .toc-level-4{margin-left:2rem}
 details.toc .toc-level-5{margin-left:3rem}
 details.toc .toc-level-6{margin-left:4rem}
 
+/* ── Contacto (paridad atareao.es — /contactar/) ───────────────────────────
+   Port del bloque "Contact Page Styles" del theme real (style.css v1.30.0).
+   Light = paleta real literal; dark adapta los colores fijos a la paleta del
+   tema (mismo patrón [data-theme="dark"] que el resto de este fichero). */
+.atareao-contact-wrapper{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1.5rem;min-height:60vh;background:transparent}
+.atareao-contact-form{color:#222;padding:0;width:80%;border-radius:16px;background:transparent;border:none}
+.atareao-contact-form label{font-weight:600;display:block;margin-bottom:.5rem;color:#0073aa;letter-spacing:.5px}
+.atareao-contact-form input,.atareao-contact-form textarea{width:100%;padding:.85rem;margin-bottom:1.2rem;border:1.5px solid #c3cfe2;border-radius:8px;font-size:1rem;background:#f7fafd;color:#222;transition:border-color .2s,box-shadow .2s;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.atareao-contact-form input:focus,.atareao-contact-form textarea:focus{border-color:#0073aa;outline:none;box-shadow:0 0 0 2px #c3e6ff}
+.atareao-contact-form button[type="submit"]{background:var(--color-primary);color:#fff;border:none;border-radius:8px;padding:.85rem 2.2rem;font-size:1.1rem;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(37,99,235,.08);transition:background .2s,box-shadow .2s}
+.atareao-contact-form button[type="submit"]:hover{background:var(--color-primary-700);box-shadow:0 4px 16px var(--focus-ring)}
+.atareao-feedback-success,.atareao-feedback-error{margin-top:1rem;padding:1rem;border-radius:8px;font-size:1rem;box-shadow:0 2px 8px rgba(0,115,170,.06)}
+.atareao-feedback-success{background:#e6f9ed;color:#1a7f37;border:1px solid #b7e4c7}
+.atareao-feedback-error{background:#ffe6e6;color:#b30000;border:1px solid #ffb3b3}
+.atareao-contact-form textarea{min-height:120px;resize:vertical}
+.atareao-contact-form input[type="text"],.atareao-contact-form input[type="number"]{letter-spacing:.2px}
+.atareao-contact-form input[type="number"]::-webkit-inner-spin-button,.atareao-contact-form input[type="number"]::-webkit-outer-spin-button{opacity:.5}
+/* Dark: adapta los colores fijos del form real a la paleta del tema */
+[data-theme="dark"] .atareao-contact-form{color:var(--color-text)}
+[data-theme="dark"] .atareao-contact-form label{color:var(--color-primary)}
+[data-theme="dark"] .atareao-contact-form input,[data-theme="dark"] .atareao-contact-form textarea{background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}
+[data-theme="dark"] .atareao-contact-form input:focus,[data-theme="dark"] .atareao-contact-form textarea:focus{border-color:var(--color-primary);box-shadow:0 0 0 2px var(--focus-ring)}
+[data-theme="dark"] .atareao-feedback-success{background:rgba(26,127,55,.15);color:#4ade80;border-color:rgba(74,222,128,.3)}
+[data-theme="dark"] .atareao-feedback-error{background:rgba(179,0,0,.15);color:#f87171;border-color:rgba(248,113,113,.3)}
+
 /* ── Responsive ── */
 @media (max-width:767px){
 .footer-flex{display:block}

@@ -1,9 +1,13 @@
-//! Página de contacto: formulario público, validación, rate-limiting y envío.
+//! Página de contacto: formulario público (paridad con atareao.es `/contactar/`),
+//! validación, captcha aritmética firmada, rate-limiting y envío.
 //!
-//! - GET /contacto/ → renderiza formulario con honeypot oculto
-//! - POST /contacto/ → valida, rate-limita (5/hr por IP hash), envía (webhook > SMTP > 500)
+//! - GET /contactar/ → renderiza el formulario real (Nombre o Email + Contenido +
+//!   honeypot `atareao_website` + captcha aritmética firmada con HMAC)
+//! - POST /contactar/ → honeypot → captcha → valida → rate-limita (5/hr por IP
+//!   hash) → envía (webhook > SMTP > 500)
+//! - GET/POST /contacto/ → 301 permanente a /contactar/ (ruta legacy preservada)
 //! - Honeypot lleno → éxito silencioso (303), sin rate-limit, sin envío
-//! - ?sent=1 → muestra alerta de éxito
+//! - ?sent=1 → feedback de éxito; ?error=captcha|validation → feedback de error
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -18,6 +22,8 @@ use axum::{
     Router,
 };
 use dashmap::DashMap;
+use ring::hmac::{self, Key as HmacKey, HMAC_SHA256};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
@@ -32,37 +38,36 @@ use serde_json::json;
 /// Puerto SMTP por defecto (STARTTLS estándar).
 const DEFAULT_SMTP_PORT: u16 = 587;
 
-/// Formulario de contacto recibido del usuario
+/// Formulario de contacto recibido del usuario (paridad con el form real de
+/// atareao.es: campo combinado "Nombre o Email" + "Contenido" + honeypot
+/// `atareao_website` + captcha aritmética firmada).
 #[derive(Debug, Deserialize, Validate)]
 pub struct ContactForm {
     #[validate(length(
         min = 1,
-        max = 100,
-        message = "El nombre es obligatorio (máx. 100 caracteres)"
+        max = 254,
+        message = "Indica tu nombre o email (máx. 254 caracteres)"
     ))]
-    pub name: String,
-
-    #[validate(email(message = "Email inválido"))]
-    #[validate(length(max = 254, message = "Email demasiado largo"))]
-    pub email: String,
-
-    #[validate(length(
-        min = 1,
-        max = 200,
-        message = "El asunto es obligatorio (máx. 200 caracteres)"
-    ))]
-    pub subject: String,
+    pub contact_name_email: String,
 
     #[validate(length(
         min = 10,
         max = 5000,
-        message = "El mensaje debe tener entre 10 y 5000 caracteres"
+        message = "El contenido debe tener entre 10 y 5000 caracteres"
     ))]
-    pub message: String,
+    pub contact_content: String,
 
-    /// Honeypot: debe venir vacío. Si tiene contenido → spam silencioso.
+    /// Honeypot (campo oculto `atareao_website`): debe venir vacío. Si tiene
+    /// contenido → spam silencioso (303 éxito), sin rate-limit ni envío.
     #[validate(length(max = 200, message = "Honeypot demasiado largo"))]
-    pub website: String,
+    pub atareao_website: String,
+
+    /// Captcha aritmética (paridad real): operandos + firma HMAC + respuesta.
+    /// Se verifican a mano en `captcha_verify` (no vía `validator`).
+    pub atareao_captcha_a: String,
+    pub atareao_captcha_b: String,
+    pub atareao_captcha_sig: String,
+    pub atareao_captcha_answer: String,
 }
 
 /// Query params para GET /contacto/
@@ -232,6 +237,61 @@ fn ip_hash(ip: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Operandos de la captcha aritmética (paridad con atareao.es): 1..=10.
+const CAPTCHA_MIN: i64 = 1;
+const CAPTCHA_MAX: i64 = 10;
+
+/// Firma HMAC-SHA256 (hex) de los operandos `"{a}|{b}"` usando el secreto de
+/// sesión del sitio (`auth.session_secret`) como clave. Stateless: la firma
+/// depende solo de (a, b, secreto), así que el mismo par es verificable varias
+/// veces sin estado en servidor (el rate-limit acota el reuso).
+fn captcha_sign(secret: &str, a: i64, b: i64) -> String {
+    let key = HmacKey::new(HMAC_SHA256, secret.as_bytes());
+    let tag = hmac::sign(&key, format!("{a}|{b}").as_bytes());
+    hex::encode(tag.as_ref())
+}
+
+/// Genera un reto fresco: operandos aleatorios (1..=10) + firma HMAC.
+fn captcha_challenge(secret: &str) -> (i64, i64, String) {
+    let rng = SystemRandom::new();
+    let mut buf = [0u8; 2];
+    rng.fill(&mut buf).expect("SystemRandom del SO disponible");
+    let span = CAPTCHA_MAX - CAPTCHA_MIN + 1;
+    let a = CAPTCHA_MIN + i64::from(buf[0]) % span;
+    let b = CAPTCHA_MIN + i64::from(buf[1]) % span;
+    let sig = captcha_sign(secret, a, b);
+    (a, b, sig)
+}
+
+/// Verifica la captcha: la firma debe ser válida (comparación en tiempo
+/// constante) y la respuesta debe ser `a + b`.
+fn captcha_verify(secret: &str, form: &ContactForm) -> bool {
+    let parsed = (
+        form.atareao_captcha_a.parse::<i64>(),
+        form.atareao_captcha_b.parse::<i64>(),
+        form.atareao_captcha_answer.parse::<i64>(),
+    );
+    let (Ok(a), Ok(b), Ok(answer)) = parsed else {
+        return false;
+    };
+    let expected = captcha_sign(secret, a, b);
+    let sig_ok = ct_eq(expected.as_bytes(), form.atareao_captcha_sig.as_bytes());
+    sig_ok && a + b == answer
+}
+
+/// Comparación en tiempo constante (verifica la firma de la captcha sin fugas
+/// por timing). Longitudes distintas → false.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// Implementación: Webhook sender
 pub struct WebhookSender {
     client: reqwest::Client,
@@ -321,10 +381,8 @@ impl ContactSender for WebhookSender {
         validate_webhook_url_runtime(webhook_url)?;
 
         let payload = serde_json::json!({
-            "name": form.name,
-            "email": form.email,
-            "subject": form.subject,
-            "message": form.message,
+            "name_email": form.contact_name_email,
+            "content": form.contact_content,
             "ip_hash": ip_hash,
         });
 
@@ -402,14 +460,20 @@ impl ContactSender for SmtpSender {
             .parse()
             .map_err(|e| ContactSendError::Smtp(format!("to_email inválido: {}", e)))?;
 
-        let message = Message::builder()
+        let mut builder = Message::builder()
             .from(email)
             .to(to_mailbox)
-            .subject(format!("[Contacto] {}", form.subject))
-            .header(ContentType::TEXT_PLAIN)
+            .subject("[Contacto] Mensaje web")
+            .header(ContentType::TEXT_PLAIN);
+        // Si el campo "Nombre o Email" es un email válido, habilita Reply-To
+        // para poder responder directamente al remitente.
+        if let Ok(reply) = form.contact_name_email.parse::<Mailbox>() {
+            builder = builder.reply_to(reply);
+        }
+        let message = builder
             .body(format!(
-                "Nombre: {}\nEmail: {}\n\n{}",
-                form.name, form.email, form.message
+                "De: {}\n\n{}",
+                form.contact_name_email, form.contact_content
             ))
             .map_err(|e| ContactSendError::Smtp(format!("Error construyendo email: {}", e)))?;
 
@@ -464,30 +528,33 @@ impl ContactSender for NoSender {
     }
 }
 
-/// GET /contacto/ — Renderiza formulario
+/// GET /contactar/ — Renderiza el formulario de contacto (paridad con el real).
 pub async fn contact_get(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ContactQuery>,
-    MaybeConnectInfo(connect_addr): MaybeConnectInfo,
-    headers: HeaderMap,
 ) -> Response {
     let config = state.settings.get();
     let show_success = query.sent.as_deref() == Some("1");
-    let show_error = query.error.as_deref() == Some("validation");
+    let error_kind = query.error.clone().unwrap_or_default();
+    let show_error = !error_kind.is_empty();
 
-    let trust_proxy = state.config.trust_proxy;
-    let _ip = client_ip(&headers, connect_addr, trust_proxy);
+    // Captcha aritmética fresca: operandos aleatorios + firma HMAC.
+    let (captcha_a, captcha_b, captcha_sig) = captcha_challenge(&config.auth.session_secret);
 
     let ctx = json!({
-        "full_title": "Contacto",
+        "full_title": "Contactar",
         "meta_description": "Envíanos un mensaje",
-        "canonical": format!("{}/contacto/", config.general.site_url.trim_end_matches('/')),
-        "og_title": "Contacto",
+        "canonical": format!("{}/contactar/", config.general.site_url.trim_end_matches('/')),
+        "og_title": "Contactar",
         "og_description": "Envíanos un mensaje",
         "og_type": "website",
         "og_image": "",
         "show_success": show_success,
         "show_error": show_error,
+        "error_kind": error_kind,
+        "captcha_a": captcha_a,
+        "captcha_b": captcha_b,
+        "captcha_sig": captcha_sig,
     });
 
     match render_template(&state.templates.get(), "contact.html", &ctx) {
@@ -506,7 +573,7 @@ pub async fn contact_get(
     }
 }
 
-/// POST /contacto/ — Procesa formulario
+/// POST /contactar/ — Procesa el formulario de contacto.
 pub async fn contact_post(
     State(state): State<Arc<AppState>>,
     MaybeConnectInfo(connect_addr): MaybeConnectInfo,
@@ -520,13 +587,20 @@ pub async fn contact_post(
     let ip = client_ip(&headers, connect_addr, trust_proxy);
     let ip_hash_str = ip_hash(&ip);
 
-    // 1. Honeypot check: si website tiene contenido → éxito silencioso, sin rate-limit, sin envío
-    if !form.website.trim().is_empty() {
+    // 1. Honeypot: si atareao_website tiene contenido → éxito silencioso, sin
+    //    rate-limit ni envío (el bot "pasa" sin descubrir el truco).
+    if !form.atareao_website.trim().is_empty() {
         info!(ip_hash = %ip_hash_str, "Honeypot detectado, éxito silencioso");
-        return Redirect::to("/contacto/?sent=1").into_response();
+        return Redirect::to("/contactar/?sent=1").into_response();
     }
 
-    // 2. Validación con validator
+    // 2. Captcha aritmética firmada: firma HMAC inválida o respuesta errónea.
+    if !captcha_verify(&config.auth.session_secret, &form) {
+        warn!(ip_hash = %ip_hash_str, "Captcha inválida en contacto");
+        return Redirect::to("/contactar/?error=captcha").into_response();
+    }
+
+    // 3. Validación con validator
     if let Err(validation_errors) = form.validate() {
         let mut errors = HashMap::new();
         for (field, err) in validation_errors.field_errors() {
@@ -541,7 +615,7 @@ pub async fn contact_post(
                 );
             }
         }
-        // Respuesta JSON para fetch, o re-render con errores para form normal
+        // Respuesta JSON para fetch, o redirect con error genérico para el form.
         let accept = headers
             .get("accept")
             .and_then(|v| v.to_str().ok())
@@ -553,12 +627,11 @@ pub async fn contact_post(
             )
                 .into_response();
         }
-        // Para form normal: re-render con errores (simplificado: redirige con error genérico)
         warn!(?errors, "Validación fallida en contacto");
-        return Redirect::to("/contacto/?error=validation").into_response();
+        return Redirect::to("/contactar/?error=validation").into_response();
     }
 
-    // 3. Rate limiting (5/hora por IP hash)
+    // 4. Rate limiting (5/hora por IP hash)
     let rate_limiter = &state.contact_rate_limiter;
     if !rate_limiter.try_acquire(&ip_hash_str) {
         warn!(ip_hash = %ip_hash_str, "Rate limit excedido en contacto");
@@ -569,7 +642,7 @@ pub async fn contact_post(
             .into_response();
     }
 
-    // 4. Enviar (webhook > SMTP > 500)
+    // 5. Enviar (webhook > SMTP > 500)
     let sender = state
         .contact_sender_override
         .clone()
@@ -577,7 +650,7 @@ pub async fn contact_post(
     match sender.send(&form, &ip_hash_str, contact_cfg).await {
         Ok(()) => {
             info!(ip_hash = %ip_hash_str, "Contacto enviado correctamente");
-            Redirect::to("/contacto/?sent=1").into_response()
+            Redirect::to("/contactar/?sent=1").into_response()
         }
         Err(ContactSendError::NotConfigured) => {
             error!("Contacto: no hay configuración (ni webhook ni SMTP)");
@@ -627,7 +700,21 @@ where
     }
 }
 
+/// GET/POST /contacto/ — 301 permanente a /contactar/ (ruta legacy preservada;
+/// el form nativo vive ahora en `/contactar/`, paridad con atareao.es).
+/// 301 a mano (no `Redirect::permanent`, que en axum 0.8 emite 308): el SEO
+/// quiere 301 "Moved Permanently" para transferir el link-equity.
+async fn contacto_legacy() -> Response {
+    Response::builder()
+        .status(StatusCode::MOVED_PERMANENTLY)
+        .header(axum::http::header::LOCATION, "/contactar/")
+        .body(axum::body::Body::empty())
+        .unwrap_or_else(|_| StatusCode::MOVED_PERMANENTLY.into_response())
+}
+
 /// Registra rutas de contacto
 pub fn register_contact_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
-    router.route("/contacto/", get(contact_get).post(contact_post))
+    router
+        .route("/contactar/", get(contact_get).post(contact_post))
+        .route("/contacto/", get(contacto_legacy).post(contacto_legacy))
 }

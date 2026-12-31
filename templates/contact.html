@@ -1,47 +1,57 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="contact-page">
-  <h1>Contacto</h1>
+<article class="contact-page">
+  <header class="entry-header">
+    <h1 class="entry-title" style="text-align:center;margin-bottom:2rem;letter-spacing:1px;">Contactar</h1>
+  </header>
 
-  {% if show_success %}
-  <div class="alert alert-success" role="alert">
-    <strong>¡Mensaje enviado!</strong> Te responderé pronto.
-  {% endif %}
-
-  {% if show_error %}
-  <div class="alert alert-error" role="alert">
-    <strong>Error de validación:</strong> Revisa los campos marcados.
-  {% endif %}
-
-  <form method="post" action="/contacto/" class="contact-form">
-    <div class="form-group">
-      <label for="name">Nombre *</label>
-      <input type="text" id="name" name="name" required maxlength="100" autocomplete="name">
+  <div class="entry-content atareao-contact-wrapper">
+    {% if show_success %}
+    <div class="atareao-feedback-success" role="status">
+      <strong>¡Mensaje enviado!</strong> Te responderé pronto.
     </div>
+    {% endif %}
 
-    <div class="form-group">
-      <label for="email">Email *</label>
-      <input type="email" id="email" name="email" required maxlength="254" autocomplete="email">
+    {% if show_error %}
+    <div class="atareao-feedback-error" role="alert">
+      {% if error_kind == "captcha" %}
+      <strong>Captcha incorrecta:</strong> la respuesta aritmética no es correcta. Inténtalo de nuevo.
+      {% else %}
+      <strong>Error de validación:</strong> revisa los campos del formulario.
+      {% endif %}
     </div>
+    {% endif %}
 
-    <div class="form-group">
-      <label for="subject">Asunto *</label>
-      <input type="text" id="subject" name="subject" required maxlength="200">
-    </div>
+    <form method="post" action="/contactar/" class="atareao-contact-form">
+      {# Captcha aritmética firmada (paridad real): operandos + firma HMAC ocultos #}
+      <input type="hidden" name="atareao_captcha_a" value="{{ captcha_a }}">
+      <input type="hidden" name="atareao_captcha_b" value="{{ captcha_b }}">
+      <input type="hidden" name="atareao_captcha_sig" value="{{ captcha_sig }}">
 
-    <div class="form-group">
-      <label for="message">Mensaje *</label>
-      <textarea id="message" name="message" required minlength="10" maxlength="5000" rows="6"></textarea>
-      <small class="form-hint">Mínimo 10 caracteres, máximo 5000.</small>
-    </div>
+      <div>
+        <label for="contact_name_email">Nombre o Email</label>
+        <input type="text" id="contact_name_email" name="contact_name_email" required maxlength="254">
+      </div>
 
-    {# Honeypot: campo oculto que los bots suelen rellenar #}
-    <div class="form-group honeypot" style="display:none;" aria-hidden="true">
-      <label for="website">No rellenes esto si eres humano</label>
-      <input type="text" id="website" name="website" tabindex="-1" autocomplete="nope">
-    </div>
+      <div>
+        <label for="contact_content">Contenido</label>
+        <textarea id="contact_content" name="contact_content" required minlength="10" maxlength="5000" rows="6"></textarea>
+      </div>
 
-    <button type="submit" class="btn btn-primary">Enviar mensaje</button>
-  </form>
-</div>
+      {# Honeypot: campo oculto fuera de pantalla que los bots suelen rellenar #}
+      <div style="position:absolute;left:-9999px;top:-9999px;" aria-hidden="true">
+        <input type="text" id="atareao_website" name="atareao_website" tabindex="-1" autocomplete="off">
+      </div>
+
+      <div>
+        <label for="atareao_captcha_answer">¿Cuanto es {{ captcha_a }} + {{ captcha_b }}?</label>
+        <input type="number" id="atareao_captcha_answer" name="atareao_captcha_answer" required>
+      </div>
+
+      <div style="text-align:center;">
+        <button type="submit">Enviar</button>
+      </div>
+    </form>
+  </div>
+</article>
 {% endblock %}
