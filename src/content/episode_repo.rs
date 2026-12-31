@@ -902,9 +902,12 @@ pub async fn list_pages_without_series(pool: &SqlitePool) -> AppResult<Vec<Episo
 
 /// Lista los episodios publicados más recientes (cross-series), con contexto de serie.
 /// Solo incluye episodios publicados con `published_at` no nulo de series publicadas.
+/// `offset`/`limit` paginan (el archive `/blog/` usa offset>0; home y sitemap
+/// pasan offset=0). Devuelve `total` real (COUNT con los mismos filtros).
 pub async fn list_recent_published(
     pool: &SqlitePool,
     limit: i64,
+    offset: i64,
 ) -> AppResult<Paginated<EpisodeWithSeries>> {
     let count_sql = "SELECT COUNT(*) as c \
          FROM episodes e \
@@ -927,12 +930,13 @@ pub async fn list_recent_published(
          JOIN series s ON s.id = e.series_id \
          WHERE e.status = ? AND e.published_at IS NOT NULL AND s.status = ? \
          ORDER BY e.published_at DESC \
-         LIMIT ?"
+         LIMIT ? OFFSET ?"
     );
     let rows = sqlx::query(&list_sql)
         .bind(&published)
         .bind(&series_published)
         .bind(limit)
+        .bind(offset)
         .fetch_all(pool)
         .await
         .map_err(AppError::Database)?;
@@ -992,7 +996,7 @@ pub async fn list_recent_published(
     Ok(Paginated {
         items,
         total,
-        offset: 0,
+        offset,
         limit,
     })
 }

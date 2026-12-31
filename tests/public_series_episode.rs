@@ -133,9 +133,12 @@ async fn seed_episode_raw_season(
 // ── series_detail (/<serie>/) ───────────────────────────────────────────────
 
 #[tokio::test]
-async fn series_detail_blog_returns_200_with_intro_and_paginated_episodes() {
+async fn series_detail_returns_200_with_intro_and_paginated_episodes() {
     let (server, _dir, db) = create_test_server().await;
-    let series_id = ensure_series(&db, "blog", "post", "Blog Test").await;
+    // Slug no especial: /blog/ es ahora el archive de todos los posts
+    // (blog_archive_test.rs), así que el landing de serie se prueba con otra
+    // serie que no colisione con las rutas estáticas.
+    let series_id = ensure_series(&db, "intro-serie", "post", "Blog Test").await;
 
     for i in 1..=5 {
         seed_episode_raw(
@@ -156,7 +159,7 @@ async fn series_detail_blog_returns_200_with_intro_and_paginated_episodes() {
         .await
         .unwrap();
 
-    let res = server.get("/blog/").await;
+    let res = server.get("/intro-serie/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
     assert!(
@@ -167,7 +170,7 @@ async fn series_detail_blog_returns_200_with_intro_and_paginated_episodes() {
     assert!(body.contains("Episodio 5"), "episode 5 must appear: {body}");
     // Episode links use the canonical helper: /<series>/<slug>/ when slug exists.
     assert!(
-        body.contains("/blog/ep-1/") || body.contains("&#x2f;blog&#x2f;ep-1&#x2f;"),
+        body.contains("/intro-serie/ep-1/") || body.contains("&#x2f;intro-serie&#x2f;ep-1&#x2f;"),
         "episode link must use /<serie>/<slug>/ form: {body}"
     );
 }
@@ -385,9 +388,14 @@ async fn episode_detail_numeric_identifier_prefers_number_over_slug() {
         body.contains("Episode Number Two"),
         "numeric identifier must resolve by number first: {body}"
     );
+    // La precedencia se comprueba sobre el episodio resuelto (el h1), no sobre
+    // la ausencia del título del otro: el post-navigation (paridad D2 del
+    // detalle de artículo) muestra legítimamente los vecinos cronológicos, así
+    // que el título de B aparece en el nav de A sin implicar que la ruta
+    // resolviera B. Si la ruta resolviera B (slug), el h1 llevaría su título.
     assert!(
-        !body.contains("Episode Slug Two"),
-        "slug match must not override number match: {body}"
+        body.contains("entry-title\">Episode Number Two</h1>"),
+        "numeric identifier must resolve by number, not slug: {body}"
     );
 }
 

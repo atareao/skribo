@@ -397,12 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_is_exactly_the_twelve_embedded_templates() {
+    fn allowlist_is_exactly_the_thirteen_embedded_templates() {
         let names = embedded_template_names();
-        assert_eq!(names.len(), 12, "allowlist: {names:?}");
+        assert_eq!(names.len(), 13, "allowlist: {names:?}");
         for expected in [
             "404.html",
             "base.html",
+            "blog.html",
             "contact.html",
             "detail.html",
             "episode.html",

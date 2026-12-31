@@ -121,7 +121,7 @@ async fn test_list_templates_returns_embedded_without_override() {
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
     let items = json["items"].as_array().unwrap();
-    assert_eq!(items.len(), 12);
+    assert_eq!(items.len(), 13);
     for item in items {
         assert!(!item["has_override"].as_bool().unwrap_or(false), "{item}");
         assert!(item["current_version"].is_null(), "{item}");
@@ -147,11 +147,11 @@ async fn test_list_templates_pagination_defaults_return_all_and_total() {
     let response = server.get("/api/admin/templates").await;
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
-    assert_eq!(json["total"].as_i64().unwrap(), 12, "{json}");
+    assert_eq!(json["total"].as_i64().unwrap(), 13, "{json}");
     assert_eq!(json["limit"].as_i64().unwrap(), 20, "{json}");
     assert_eq!(json["offset"].as_i64().unwrap(), 0, "{json}");
     let names = template_names(&json);
-    assert_eq!(names.len(), 12, "{json}");
+    assert_eq!(names.len(), 13, "{json}");
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted, "orden estable por name ASC: {names:?}");
@@ -163,7 +163,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     let first = server.get("/api/admin/templates?limit=2&offset=0").await;
     first.assert_status_ok();
     let first_json: serde_json::Value = first.json();
-    assert_eq!(first_json["total"].as_i64().unwrap(), 12, "{first_json}");
+    assert_eq!(first_json["total"].as_i64().unwrap(), 13, "{first_json}");
     assert_eq!(first_json["limit"].as_i64().unwrap(), 2, "{first_json}");
     assert_eq!(first_json["offset"].as_i64().unwrap(), 0, "{first_json}");
     let first_names = template_names(&first_json);
@@ -171,7 +171,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     let second = server.get("/api/admin/templates?limit=2&offset=2").await;
     second.assert_status_ok();
     let second_json: serde_json::Value = second.json();
-    assert_eq!(second_json["total"].as_i64().unwrap(), 12, "{second_json}");
+    assert_eq!(second_json["total"].as_i64().unwrap(), 13, "{second_json}");
     assert_eq!(second_json["limit"].as_i64().unwrap(), 2, "{second_json}");
     assert_eq!(second_json["offset"].as_i64().unwrap(), 2, "{second_json}");
     let second_names = template_names(&second_json);
@@ -182,14 +182,15 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
     );
     let mut all = first_names;
     all.extend(second_names);
-    for offset in [4, 6, 8, 10] {
+    for offset in [4, 6, 8, 10, 12] {
         let url = format!("/api/admin/templates?limit=2&offset={}", offset);
         let page = server.get(&url).await;
         page.assert_status_ok();
         let page_json: serde_json::Value = page.json();
-        assert_eq!(page_json["total"].as_i64().unwrap(), 12, "{page_json}");
+        assert_eq!(page_json["total"].as_i64().unwrap(), 13, "{page_json}");
         let page_names = template_names(&page_json);
-        let expected_len = 2;
+        let total = page_json["total"].as_i64().unwrap();
+        let expected_len = (total - offset).min(2) as usize;
         assert_eq!(page_names.len(), expected_len, "{page_json}");
         assert!(
             page_names.iter().all(|n| !all.contains(n)),
@@ -198,7 +199,7 @@ async fn test_list_templates_pagination_pages_are_disjoint_and_sum_to_total() {
         );
         all.extend(page_names);
     }
-    assert_eq!(all.len(), 12, "las paginas suman el total: {all:?}");
+    assert_eq!(all.len(), 13, "las paginas suman el total: {all:?}");
     let full = server.get("/api/admin/templates").await;
     full.assert_status_ok();
     let full_json: serde_json::Value = full.json();
@@ -227,11 +228,11 @@ async fn test_list_templates_pagination_clamps_anomalous_values() {
         );
         assert_eq!(
             json["total"].as_i64().unwrap(),
-            12,
+            13,
             "limit={}: {{json}}",
             limit
         );
-        assert_eq!(template_names(&json).len(), 12, "limit={}: {{json}}", limit);
+        assert_eq!(template_names(&json).len(), 13, "limit={}: {{json}}", limit);
     }
     let response = server.get("/api/admin/templates?limit=5000&offset=0").await;
     response.assert_status_ok();
@@ -241,16 +242,16 @@ async fn test_list_templates_pagination_clamps_anomalous_values() {
         100,
         "limit ecoado acotado a 100: {{json}}"
     );
-    assert_eq!(json["total"].as_i64().unwrap(), 12, "{{json}}");
-    assert_eq!(template_names(&json).len(), 12, "{{json}}");
+    assert_eq!(json["total"].as_i64().unwrap(), 13, "{{json}}");
+    assert_eq!(template_names(&json).len(), 13, "{{json}}");
     let response = server.get("/api/admin/templates?offset=-3").await;
     response.assert_status_ok();
     let json: serde_json::Value = response.json();
     assert_eq!(json["offset"].as_i64().unwrap(), 0, "{{json}}");
     assert_eq!(json["limit"].as_i64().unwrap(), 20, "{{json}}");
-    assert_eq!(json["total"].as_i64().unwrap(), 12, "{{json}}");
+    assert_eq!(json["total"].as_i64().unwrap(), 13, "{{json}}");
     let names = template_names(&json);
-    assert_eq!(names.len(), 12, "{{json}}");
+    assert_eq!(names.len(), 13, "{{json}}");
     assert_eq!(
         names.first().map(String::as_str),
         Some("404.html"),
@@ -584,7 +585,7 @@ async fn test_create_custom_template_appears_in_list_and_preview_works() {
     list.assert_status_ok();
     let ljson: serde_json::Value = list.json();
     let items = ljson["items"].as_array().unwrap();
-    assert_eq!(items.len(), 13, "12 embebidas + 1 ad-hoc: {{ljson}}");
+    assert_eq!(items.len(), 14, "13 embebidas + 1 ad-hoc: {{ljson}}");
     let landing = items
         .iter()
         .find(|i| i["name"].as_str().unwrap() == "landing.html")
@@ -697,7 +698,7 @@ async fn test_create_custom_template_invalid_name_is_400_and_not_persisted() {
     }
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
-    assert_eq!(ljson["items"].as_array().unwrap().len(), 12);
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 13);
 }
 
 #[tokio::test]
@@ -748,7 +749,7 @@ async fn test_create_custom_template_invalid_source_is_400_and_not_persisted() {
         .assert_status_not_found();
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
-    assert_eq!(ljson["items"].as_array().unwrap().len(), 12);
+    assert_eq!(ljson["items"].as_array().unwrap().len(), 13);
 }
 
 #[tokio::test]
@@ -764,7 +765,7 @@ async fn test_delete_custom_template_removes_it_and_preview_404() {
     let list = server.get("/api/admin/templates").await;
     let ljson: serde_json::Value = list.json();
     let items = ljson["items"].as_array().unwrap();
-    assert_eq!(items.len(), 12);
+    assert_eq!(items.len(), 13);
     assert!(!items
         .iter()
         .any(|i| i["name"].as_str().unwrap() == "landing.html"));
@@ -960,8 +961,8 @@ async fn test_create_custom_template_extending_later_custom_is_active() {
     let items = ljson["items"].as_array().unwrap();
     assert_eq!(
         items.len(),
-        14,
-        "12 embebidas + layout + landing: {{ljson}}"
+        15,
+        "13 embebidas + layout + landing: {{ljson}}"
     );
     assert!(items
         .iter()

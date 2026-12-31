@@ -235,7 +235,7 @@ async fn load_recent_episodes(
     state: &AppState,
     limit: i64,
 ) -> Result<Vec<EpisodeWithSeries>, AppError> {
-    let page = episode_repo::list_recent_published(&state.db.read_pool, limit).await?;
+    let page = episode_repo::list_recent_published(&state.db.read_pool, limit, 0).await?;
     Ok(page.items)
 }
 

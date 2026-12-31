@@ -65,6 +65,13 @@ pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppSt
         .route("/media/{*path}", get(serve_media))
         // URLs legacy de WordPress preservadas (requisito duro de migración).
         .route("/wp-content/uploads/{*path}", get(serve_legacy_uploads))
+        // Archive /blog/ de TODOS los posts (D1=1b, paridad real). Las rutas
+        // estáticas ganan a los resolvers dinámicos /{slug}/ y
+        // /{series_slug}/page/{n}/ por especificidad (matchbox): /blog/ tiene
+        // más literales que /{slug}/, y /blog/page/{page}/ más que
+        // /{series_slug}/page/{page}/.
+        .route("/blog/", get(blog_archive))
+        .route("/blog/page/{page}/", get(blog_archive_paged))
         // Model B routes (lowest priority):
         // Single segment: series or page resolver (series → page → redirects → 404).
         .route("/{slug}/", get(series_or_page_detail))
@@ -191,7 +198,8 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
     let limit = 2;
 
     let recent =
-        match crate::content::episode_repo::list_recent_published(&state.db.read_pool, limit).await
+        match crate::content::episode_repo::list_recent_published(&state.db.read_pool, limit, 0)
+            .await
         {
             Ok(v) => v,
             Err(e) => return error_response(&state, "/", &e).await,
@@ -728,37 +736,38 @@ async fn resolve_podcast_season(
     seasons.into_iter().find(|(s, _)| *s == n).map(|(s, _)| s)
 }
 
-/// Deriva la ruta relativa de la variante -150x150 de una URL legacy:
-/// `YYYY/MM/name-1200x1200.jpg` → `YYYY/MM/name-150x150.jpg` (elimina un
+/// Deriva la ruta relativa de la variante `-WxH` de una URL legacy:
+/// `YYYY/MM/name-1200x1200.jpg` → `YYYY/MM/name-{size}x{size}.jpg` (elimina un
 /// sufijo -WxH existente si lo hay; si no, lo inserta antes de la extensión).
-fn derive_150_rel(rel: &str) -> String {
+fn derive_thumb_rel(rel: &str, size: u16) -> String {
     let (path_part, ext) = match rel.rsplit_once('.') {
         Some((p, e)) if !p.is_empty() && !e.is_empty() => (p, format!(".{e}")),
         _ => (rel, String::new()),
     };
     let base = match path_part.rsplit_once('-') {
-        Some((b, size))
+        Some((b, s))
             if !b.is_empty()
-                && size.contains('x')
-                && size.chars().all(|c| c.is_ascii_digit() || c == 'x') =>
+                && s.contains('x')
+                && s.chars().all(|c| c.is_ascii_digit() || c == 'x') =>
         {
             b.to_string()
         }
         _ => path_part.to_string(),
     };
-    format!("{base}-150x150{ext}")
+    format!("{base}-{size}x{size}{ext}")
 }
 
-/// Miniatura de tarjeta (150x150, paridad real): usa la variante -150x150 si
-/// existe en disco; si no, fallback a la URL original. Sin imagen → `None`
-/// (tarjeta solo texto, sin overlay de número).
-fn thumb_150(url: Option<&str>, media_dir: &std::path::Path) -> Option<String> {
+/// Miniatura de tarjeta (`size`x`size`, paridad real): usa la variante `-WxH`
+/// si existe en disco; si no, fallback a la URL original. Sin imagen → `None`
+/// (tarjeta solo texto). El listado podcast usa 150; el archive `/blog/` usa
+/// 120 (las variantes -120x120 abundan mucho más en el media legacy).
+fn thumb_sized(url: Option<&str>, media_dir: &std::path::Path, size: u16) -> Option<String> {
     let url = url?;
     let rel = url.strip_prefix("/wp-content/uploads/")?;
-    let rel_150 = derive_150_rel(rel);
-    let full = crate::media::resolve_media_path(media_dir, &format!("_data/{rel_150}"))?;
+    let rel_t = derive_thumb_rel(rel, size);
+    let full = crate::media::resolve_media_path(media_dir, &format!("_data/{rel_t}"))?;
     if full.is_file() {
-        Some(format!("/wp-content/uploads/{rel_150}"))
+        Some(format!("/wp-content/uploads/{rel_t}"))
     } else {
         Some(url.to_string())
     }
@@ -780,10 +789,144 @@ fn podcast_card(
         "published_at": ep.published_at,
         "published_at_display": format_date_weekday(ep.published_at),
         "image_url": ep.featured_image_url,
-        "thumb_url": thumb_150(ep.featured_image_url.as_deref(), media_dir),
+        "thumb_url": thumb_sized(ep.featured_image_url.as_deref(), media_dir, 150),
         "summary": ep.excerpt,
         "audio_url": ep.meta.audio.as_ref().map(|a| a.url.trim()).filter(|u| !u.is_empty()),
     })
+}
+
+/// Card del archive `/blog/` (markup real `podcast-card` SIN player ni overlay
+/// de nº): thumb 120 + título + fecha con día de semana + descripción.
+/// `series_type` replica la clase real de la card (type-post / type-podcast /
+/// type-show), capturada en /tmp/real-blog200.html.
+fn blog_card(
+    e: &crate::content::episode_repo::EpisodeWithSeries,
+    media_dir: &std::path::Path,
+) -> Value {
+    let ep = &e.episode;
+    json!({
+        "id": ep.id,
+        "title": ep.title,
+        "url": crate::public::urls::episode_public_url(&e.series_slug, &ep.slug, ep.number),
+        "series_type": e.r#type,
+        "published_at_display": format_date_weekday(ep.published_at),
+        "thumb_url": thumb_sized(ep.featured_image_url.as_deref(), media_dir, 120),
+        "summary": ep.excerpt,
+    })
+}
+
+/// Archive `/blog/` (D1=1b): todos los posts publicados cross-serie (podcasts,
+/// artículos, software y shows), orden desc por fecha, 6/página, con
+/// paginación numerada estilo WordPress. Paridad con el `/blog/` real: grid de
+/// cards `posts-grid` (thumb + título + fecha ES + descripción), sin player ni
+/// overlay de nº, y cabecera `page-header` con «Blog — N entradas».
+const BLOG_PER_PAGE: i64 = 6;
+
+pub async fn blog_archive(State(state): State<Arc<AppState>>) -> Response {
+    render_blog_archive(&state, "/blog/", 1).await
+}
+
+pub async fn blog_archive_paged(
+    State(state): State<Arc<AppState>>,
+    Path(page_str): Path<String>,
+) -> Response {
+    let path = format!("/blog/page/{page_str}/");
+    let Ok(page) = page_str.parse::<i64>() else {
+        return render_404(&state, &path).await;
+    };
+    if page < 1 {
+        return render_404(&state, &path).await;
+    }
+    render_blog_archive(&state, &path, page).await
+}
+
+async fn render_blog_archive(state: &Arc<AppState>, path: &str, page_req: i64) -> Response {
+    let cfg = state.settings.get();
+    let per_page = BLOG_PER_PAGE;
+    let offset = (page_req - 1).max(0) * per_page;
+
+    // Un solo par de queries (COUNT + lista paginada) cross-serie.
+    let page_data = match crate::content::episode_repo::list_recent_published(
+        &state.db.read_pool,
+        per_page,
+        offset,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return error_response(state, path, &e).await,
+    };
+    let total = page_data.total;
+    let total_pages = ((total + per_page - 1) / per_page).max(1);
+    // Página fuera de rango → 404 (paridad WordPress: /blog/page/99999/ no existe).
+    if page_req > total_pages {
+        return render_404(state, path).await;
+    }
+    let page = page_req;
+
+    let cards: Vec<Value> = page_data
+        .items
+        .iter()
+        .map(|e| blog_card(e, &state.config.media_dir))
+        .collect();
+
+    let has_prev = page > 1;
+    let has_next = page < total_pages;
+    let pag_base = "/blog/";
+
+    let page_title = if page > 1 {
+        format!("Blog - Página {page}")
+    } else {
+        "Blog".to_string()
+    };
+    let meta_description = format!("{} entradas del blog de {}", total, cfg.general.site_title);
+    let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    let seo_ctx = seo_context(&cfg, &page_title);
+    let css_href = crate::css::active_href(&state.db.read_pool).await;
+
+    let ctx = json!({
+        "site_name": cfg.general.site_title,
+        "site_description": cfg.general.site_description,
+        "page_title": page_title,
+        "full_title": seo_ctx.full_title,
+        "google_site_verification": seo_ctx.google_site_verification,
+        "bing_site_verification": seo_ctx.bing_site_verification,
+        "umami_script_url": seo_ctx.umami_script_url,
+        "umami_website_id": seo_ctx.umami_website_id,
+        "meta_description": meta_description,
+        "canonical": canonical,
+        "og_type": "website",
+        "og_title": page_title,
+        "og_description": meta_description,
+        "json_ld": String::new(),
+        "robots_noindex": false,
+        "css_active_href": css_href,
+        "blog_total": total,
+        "blog_cards": cards,
+        "page": page,
+        "total_pages": total_pages,
+        "total": total,
+        "has_prev": has_prev,
+        "has_next": has_next,
+        "prev_url": if has_prev { page_url(pag_base, page - 1) } else { String::new() },
+        "next_url": if has_next { page_url(pag_base, page + 1) } else { String::new() },
+        "page_numbers": pagination_items(page, total_pages, pag_base, None),
+        // El real lleva body-class `blog`; aquí la clase va al <main> y
+        // habilita el CSS de paginación (.post-type-archive-blog, aditivo en
+        // podcast.css) sin tocar el archive de podcast.
+        "main_class": "post-type-archive-blog",
+        "comments": Vec::<Value>::new(),
+        "comments_enabled": false,
+        "comment_action": String::new(),
+        "episodes": Vec::<Value>::new(),
+        "seasons": Vec::<Value>::new(),
+    });
+
+    let env = state.templates.get();
+    match render_template(&env, "blog.html", &ctx) {
+        Ok(body) => html_response(body, StatusCode::OK),
+        Err(e) => error_response(state, path, &e).await,
+    }
 }
 
 /// Single-segment resolver: /{slug}/
