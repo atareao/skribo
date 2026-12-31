@@ -464,41 +464,55 @@ async fn page_detail_pagina_contacto_prueba_returns_200() {
     );
 }
 
-/// Regresión: aunque exista una page con slug "contacto" en la BD,
-/// GET /contacto/ devuelve el handler de contacto (200 + form),
-/// NO la page. El handler explícito tiene precedencia sobre la ruta
-/// genérica /{slug}/ que resuelve pages.
+/// Regresión: aunque exista una page importada con slug "contactar" en la BD
+/// (como en la BD real de atareao.es), GET /contactar/ devuelve el handler
+/// nativo de contacto (200 + form de paridad), NO la page. El handler
+/// explícito tiene precedencia sobre la ruta genérica /{slug}/ que resuelve
+/// pages. Además GET /contacto/ (ruta legacy) responde 301 → /contactar/.
 #[tokio::test]
-async fn contact_handler_shadows_page_with_slug_contacto() {
+async fn contact_route_shadows_page_with_slug_contactar() {
     let (server, _dir, db) = create_test_server().await;
-    // Insertar una page con slug "contacto"
+    // Insertar una page con slug "contactar" (la importada de WP)
     sqlx::query(
         "INSERT INTO pages (slug, title, content_md, content_html, status, template) \
-         VALUES ('contacto', 'Contacto Page', '# Page Content', '<p>Page Content</p>', 'published', 'page.html.j2')",
+         VALUES ('contactar', 'Contactar Page', '# Page Content', '<p>Page Content</p>', 'published', 'page.html.j2')",
     )
     .execute(&db.write_pool)
     .await
     .unwrap();
 
-    let res = server.get("/contacto/").await;
+    let res = server.get("/contactar/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
-    // Debe mostrar el formulario de contacto, no el contenido de la page
+    // Debe mostrar el formulario de contacto (campos de paridad), no la page
     assert!(
-        body.contains(r#"name="name""#),
+        body.contains(r#"name="contact_name_email""#),
         "debe renderizar form de contacto: {body}"
     );
     assert!(
-        body.contains(r#"name="email""#),
-        "debe renderizar form de contacto: {body}"
-    );
-    assert!(
-        body.contains(r#"name="website""#),
+        body.contains(r#"name="atareao_website""#),
         "debe incluir honeypot: {body}"
     );
     assert!(
         !body.contains("Page Content"),
         "NO debe renderizar contenido de la page: {body}"
+    );
+
+    // La ruta legacy /contacto/ redirige 301 a /contactar/
+    let res_legacy = server.get("/contacto/").await;
+    assert_eq!(
+        res_legacy.status_code(),
+        301,
+        "GET /contacto/: {}",
+        res_legacy.text()
+    );
+    assert_eq!(
+        res_legacy
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+        "/contactar/"
     );
 }
 
