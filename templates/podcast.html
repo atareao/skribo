@@ -8,16 +8,6 @@
 <article class="episode-detail podcast-single">
   <header class="entry-header">
     <h1 class="entry-title">{{ episode.title }}</h1>
-    {% if views and views > 0 %}
-    {# Contador de views (paridad atareao-views), dedup por IP/día. #}
-    <span class="atareao-views" role="status" aria-label="Vistas: {{ views }}">
-      <span class="atareao-views-inner">
-        <svg class="atareao-views-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5c-7 0-11 6-11 7s4 7 11 7 11-6 11-7-4-7-11-7zm0 11a4 4 0 1 1 .001-8.001A4 4 0 0 1 12 16zm0-6a2 2 0 1 0 .001 4.001A2 2 0 0 0 12 10z"/></svg>
-        <span class="atareao-views-count" aria-hidden="true">{{ views }}</span>
-      </span>
-      <span class="screen-reader-text">Vistas: {{ views }}</span>
-    </span>
-    {% endif %}
     <nav class="entry-breadcrumb" aria-label="Breadcrumb">
       <a class="breadcrumb-home" href="/{{ series.slug }}/">{{ series.title }}</a>
       <span class="breadcrumb-sep" aria-hidden="true">/</span>
@@ -35,6 +25,18 @@
       {% endif %}
       {% if comments_enabled %}
       <span class="entry-comments"><a href="#comments" class="entry-comments-inner"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="entry-comments-count">{% if comment_count == 1 %}1 comentario{% else %}{{ comment_count }} comentarios{% endif %}</span></a></span>
+      {% endif %}
+      {% if views and views > 0 %}
+      {# Contador de views (paridad atareao-views), dedup por IP/día. #}
+      {# Junto al contador de comentarios (indicación del usuario; el real lo #}
+      {# pone tras el h1 — desviación deliberada). #}
+      <span class="atareao-views" role="status" aria-label="Vistas: {{ views }}">
+        <span class="atareao-views-inner">
+          <svg class="atareao-views-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5c-7 0-11 6-11 7s4 7 11 7 11-6 11-7-4-7-11-7zm0 11a4 4 0 1 1 .001-8.001A4 4 0 0 1 12 16zm0-6a2 2 0 1 0 .001 4.001A2 2 0 0 0 12 10z"/></svg>
+          <span class="atareao-views-count" aria-hidden="true">{{ views }}</span>
+        </span>
+        <span class="screen-reader-text">Vistas: {{ views }}</span>
+      </span>
       {% endif %}
     </div>
     <div class="entry-share">
