@@ -78,25 +78,64 @@
 - [x] T2.8 GREEN: suite + fmt + clippy; PR 2 → merge → deploy → verify → HANDOFF.
 
 ## Fase 3 — Detalle de episodio (PR 3)
-- [ ] T3.1 RED: tests de detalle — meta real (time día de semana, autor
+- [x] T3.1 RED: tests de detalle — meta real (time día de semana, autor
   «atareao», «Duración: 00:23:45» cero-inicial sólo si hay duración, count
   comentarios → #comments); player `<audio>` + controles; prev/next con badge
   nº + extracto y **adyacencia por número** (test que reproduzca el cruce
   número/fecha: el vecino por número, no por fecha); comentarios con
   «… a las HH:MM» + honeypot en el form.
-- [ ] T3.2 Backend: vecinos por número (`get_neighbors` ya existe season→number;
+  (2026-12-31: 8 tests nuevos en `tests/podcast_parity_test.rs`, RED
+  confirmado por la razón correcta; `imagen_destacada_en_detalle_con_og_image`
+  adaptada a `.post-thumbnail`.)
+- [x] T3.2 Backend: vecinos por número (`get_neighbors` ya existe season→number;
   retirar uso de `get_neighbors_published` en detalle — o conservarla si la
   usan otros, revisar); contexto: duración HH:MM:SS desde `meta.audio.duration`
   (segundos), autor fijo «atareao», count comentarios.
-- [ ] T3.3 `templates/episode.html` (+`podcast.html` si sigue en uso): meta
+  (2026-12-31: nueva `episode_repo::get_neighbors_public` + struct
+  `EpisodeNeighborPublic` (published, season→number, con `excerpt`);
+  `get_neighbors_published` ELIMINADA (sólo la usaba el detalle).
+  `get_neighbors` admin intacta. Duración siempre `HH:MM:SS` con ceros
+  (1425 s → 00:23:45). ctx detalle: `id`, `published_at_meta` (día semana con
+  cero), `audio_url`, `author` «atareao» plano, `comment_count` recursivo
+  (sólo approved), `main_class` "" (el ancho 900 px lo pone site.css).)
+- [x] T3.3 `templates/episode.html` (+`podcast.html` si sigue en uso): meta
   real, player custom (markup `atareao-podcast-player`/controles), nav
   prev/next rico con `chapter-number-badge`, comentarios (fecha con hora,
   honeypot oculto en el form + validación server-side que rechace honeypot
   relleno).
-- [ ] T3.4 JS player compartido (play/pausa, progreso, tiempo, volumen) en
+  (2026-12-31: `podcast.html` reescrito con el markup real portado de
+  `/tmp/real-detail.html` (orden: h1 → entry-meta → player → post-thumbnail →
+  contenido → post-navigation → #comments). Los dashicons del real se
+  sustituyen por SVG inline. `episode.html`/`post.html`/`show.html` sólo
+  reciben honeypot + `datetime` en el `<time>` del comentario (comparten
+  macro/formulario). Honeypot: campo oculto «website» off-screen; server-side
+  en `create_comment_public` → si viene relleno, 303 idéntico al de éxito sin
+  persistir. Desviación: la hora del comentario es UTC tal cual se almacena
+  (el CMS no tiene infraestructura de timezone; el real usa +02:00).)
+- [x] T3.4 JS player compartido (play/pausa, progreso, tiempo, volumen) en
   `public.js`; medir presupuesto < 3 KB total y reportar.
-- [ ] T3.5 CSS detalle: meta, player, nav prev/next (badges), comentarios.
-- [ ] T3.6 GREEN: suite + fmt + clippy; PR 3 → merge → deploy → verify → HANDOFF.
+  (2026-12-31: DESVIACIÓN de fichero — el player va en `static/js/player.js`
+  (2751 B), cargado sólo en páginas podcast (`series.html` rama podcast y
+  `podcast.html` con audio); `public.js` queda intacto en 2527 B. Ambos < 3 KB
+  y el sitio real también parte el JS del player en fichero propio del plugin
+  (`podcast-player.js?ver=1.33.1`). Controles: play/pausa (icono conmutado por
+  CSS vía `data-playing`, sin swap en JS), progreso con clic para saltar,
+  tiempo M:SS, velocidad 0.5×–2×, skip ±30 s, volumen + mute. Sirve a los dos
+  markups (listado `.podcast-player-container` + detalle
+  `.atareao-podcast-player`).)
+- [x] T3.5 CSS detalle: meta, player, nav prev/next (badges), comentarios.
+  (2026-12-31: sección detalle de `podcast.css` reescrita con el CSS real
+  portado (real-style.css post-navigation/entry-meta + plugin real-player.css
+  player), adaptado a variables de site.css y SVG en vez de dashicons.
+  Reglas del player del detalle que pisan al del listado
+  (`.podcast-progress-bar/filled`) prefijadas `.atareao-podcast-player`.
+  Clases `main.podcast-main-wide/narrow` ELIMINADAS (main_class "" → ancho
+  900 px de site.css). Los comentarios conservan el markup con estilos inline
+  existente (sólo cambia la fecha).)
+- [x] T3.6 GREEN: suite + fmt + clippy; PR 3 → merge → deploy → verify → HANDOFF.
+  (2026-12-31 gates: `cargo test` 784/784, `cargo fmt --check` y
+  `cargo clippy --all-targets -- -D warnings` limpios. PR/merge/deploy: ver
+  PR 3.)
 
 ## Cierre
 - [ ] C.1 `openspec validate` del change; archivar change + PLAN-048 → ARCHIVED.

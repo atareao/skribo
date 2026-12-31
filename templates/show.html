@@ -28,7 +28,7 @@
           {% if c.author_url %}<a href="{{ c.author_url }}" rel="nofollow ugc noopener">{{ c.author_name }}</a>{% else %}{{ c.author_name }}{% endif %}
           {% if c.is_federated %}<span class="comment-fed" style="font-size:.8rem; color:#6b7280; font-weight:400;"> · fediverse</span>{% endif %}
         </span>
-        <time class="comment-date" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
+        <time class="comment-date" datetime="{{ c.created_at_iso }}" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
         {% if comments_enabled %}
         <button type="button" class="comment-reply-btn" data-reply-to="{{ c.id }}" data-reply-name="{{ c.author_name }}" style="margin-left:auto; font-size:.85rem; background:none; border:1px solid #d1d5db; border-radius:.4rem; padding:.15rem .5rem; cursor:pointer;">Responder</button>
         {% endif %}
@@ -60,6 +60,8 @@
     <form class="comment-form" action="{{ comment_action }}" method="post" aria-label="Formulario de comentarios" style="margin-top:1rem; display:grid; gap:.6rem; max-width:42rem;">
       <p class="comment-form-note" id="comment-form-note" style="margin:0; color:#374151;">Deja un comentario. Se publicará tras revisión.</p>
       <input type="hidden" name="parent_id" id="comment-parent-id" value="">
+      {# Honeypot anti-spam: oculto a humanos, los bots lo rellenan. #}
+      <span style="position:absolute;left:-9999px;top:-9999px;" aria-hidden="true"><label for="comment-website">Website</label><input id="comment-website" name="website" type="text" tabindex="-1" autocomplete="off" value=""></span>
 
       <label for="comment-name">Nombre</label>
       <input id="comment-name" name="author_name" type="text" autocomplete="name" required>

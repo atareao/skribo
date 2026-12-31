@@ -51,6 +51,10 @@ pub struct CommentForm {
     pub author_url: Option<String>,
     pub content_md: String,
     pub parent_id: Option<i64>,
+    /// Honeypot anti-spam: campo oculto que los bots rellenan y los
+    /// humanos nunca ven. Si viene relleno, el comentario se descarta en
+    /// silencio (mismo flujo de éxito que uno válido).
+    pub website: Option<String>,
 }
 
 pub fn register_public_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
@@ -582,37 +586,44 @@ fn format_date_display(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
 
 /// Fecha con día de la semana, como el real de atareao.es:
 /// «lunes, 28 de diciembre de 2026» (chrono %A viene en inglés).
-fn format_date_weekday(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
-    match dt {
-        Some(d) => {
-            const DIAS_ES: [&str; 7] = [
-                "lunes",
-                "martes",
-                "miércoles",
-                "jueves",
-                "viernes",
-                "sábado",
-                "domingo",
-            ];
-            let dia = DIAS_ES[d.weekday().num_days_from_monday() as usize];
-            let mes = MESES_ES[(d.month0() as usize).min(11)];
-            format!("{dia}, {} de {} de {}", d.day(), mes, d.format("%Y"))
-        }
-        None => String::new(),
+const DIAS_ES: [&str; 7] = [
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+];
+
+fn weekday_date(d: chrono::DateTime<chrono::Utc>, pad_day: bool) -> String {
+    let dia = DIAS_ES[d.weekday().num_days_from_monday() as usize];
+    let mes = MESES_ES[(d.month0() as usize).min(11)];
+    if pad_day {
+        format!("{dia}, {:02} de {} de {}", d.day(), mes, d.format("%Y"))
+    } else {
+        format!("{dia}, {} de {} de {}", d.day(), mes, d.format("%Y"))
     }
 }
 
-/// Duración "H:MM:SS" (o "M:SS" si < 1 h). None/0 → vacío (se omite).
+fn format_date_weekday(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    dt.map(|d| weekday_date(d, false)).unwrap_or_default()
+}
+
+/// Fecha con día de la semana y día con cero inicial, como el meta y los
+/// comentarios del detalle real: «jueves, 01 de octubre de 2026». El real
+/// cerna el día con cero en esas zonas; el listado conserva
+/// `format_date_weekday` (sin cero).
+fn format_date_weekday_padded(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    dt.map(|d| weekday_date(d, true)).unwrap_or_default()
+}
+
+/// Duración "HH:MM:SS" con ceros iniciales, como el detalle real de
+/// atareao.es: 1425 s → "00:23:45", 3725 s → "01:02:05". None/0 → vacío
+/// (el span no se renderiza).
 fn format_duration_display(seconds: Option<i32>) -> String {
     match seconds.filter(|s| *s > 0) {
-        Some(s) => {
-            let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
-            if h > 0 {
-                format!("{h}:{m:02}:{sec:02}")
-            } else {
-                format!("{m}:{sec:02}")
-            }
-        }
+        Some(s) => format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
         None => String::new(),
     }
 }
@@ -1464,6 +1475,17 @@ pub(crate) async fn create_comment_public(
         Err(e) => return error_response(&state, &path, &e).await,
     };
 
+    if form
+        .website
+        .as_deref()
+        .is_some_and(|w| !w.trim().is_empty())
+    {
+        // Honeypot relleno → bot. No se persiste, pero se responde con el
+        // mismo flujo de éxito que un comentario válido para no revelar
+        // el mecanismo (spec Fase 3).
+        return comment_post_success(&series_slug, &identifier);
+    }
+
     if form.author_name.trim().is_empty() || form.content_md.trim().is_empty() {
         return text_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1521,6 +1543,13 @@ pub(crate) async fn create_comment_public(
         status: created.status,
     });
 
+    comment_post_success(&series_slug, &identifier)
+}
+
+/// 303 → `/{serie}/{ep}/#comments`: el flujo de éxito de un comentario.
+/// También se usa para rechazar en silencio el honeypot (no revelar el
+/// mecanismo al bot).
+fn comment_post_success(series_slug: &str, identifier: &str) -> Response {
     let location = format!("/{series_slug}/{identifier}/#comments");
     Response::builder()
         .status(StatusCode::SEE_OTHER)
@@ -1538,10 +1567,14 @@ fn comment_thread_to_ctx(thread: &crate::models::comment::CommentThread) -> Opti
         .iter()
         .filter_map(comment_thread_to_ctx)
         .collect();
-    let created_at = thread
+    // Fecha de comentario como el real: «sábado, 03 de octubre de 2026 a
+    // las 12:46». Los comentarios se guardan en UTC (el CMS no tiene
+    // infraestructura de timezone; desviación documentada).
+    let created_at = format_comment_datetime(thread.comment.created_at);
+    let created_at_iso = thread
         .comment
         .created_at
-        .format("%Y-%m-%d %H:%M UTC")
+        .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
     let is_federated =
         thread.comment.mastodon_url.is_some() || thread.comment.mastodon_account.is_some();
@@ -1559,10 +1592,31 @@ fn comment_thread_to_ctx(thread: &crate::models::comment::CommentThread) -> Opti
         "author_url": thread.comment.author_url,
         "content_html": thread.comment.content_html,
         "created_at": created_at,
+        "created_at_iso": created_at_iso,
         "children": children,
         "is_federated": is_federated,
         "initial": initial,
     }))
+}
+
+/// Fecha de comentario con día de semana, día con cero y hora 24 h, como el
+/// real: «sábado, 03 de octubre de 2026 a las 12:46».
+fn format_comment_datetime(dt: chrono::DateTime<chrono::Utc>) -> String {
+    format!("{} a las {}", weekday_date(dt, true), dt.format("%H:%M"))
+}
+
+/// Total de comentarios del árbol de hilos (ya filtrado a aprobados por
+/// `comment_thread_to_ctx`). Se usa para el count del meta del detalle.
+fn count_comments_ctx(list: &[Value]) -> i64 {
+    list.iter()
+        .map(|c| {
+            1 + c
+                .get("children")
+                .and_then(Value::as_array)
+                .map(|ch| count_comments_ctx(ch))
+                .unwrap_or(0)
+        })
+        .sum()
 }
 
 async fn render_episode_detail(
@@ -1617,34 +1671,32 @@ async fn render_episode_detail(
         }
     );
 
-    // Navegación anterior/siguiente (paridad atareao.es): sólo publicados y
-    // por fecha de publicación (WP navega por fecha, no por número).
-    let (prev_neighbor, next_neighbor) =
-        match crate::content::episode_repo::get_neighbors_published(
-            &state.db.read_pool,
-            series.id,
-            episode.published_at,
-            episode.number,
-            episode.id,
-        )
-        .await
-        {
-            Ok(pair) => pair,
-            Err(e) => return error_response(state, path, &e).await,
-        };
-    let prev_episode = prev_neighbor.as_ref().map(|n| {
+    // Navegación anterior/siguiente (paridad atareao.es, Fase 3): sólo
+    // publicados y por NÚMERO (season→number, sin-envolver). El sitio real
+    // navega por número, no por fecha (en producción pueden cruzarse).
+    let (prev_neighbor, next_neighbor) = match crate::content::episode_repo::get_neighbors_public(
+        &state.db.read_pool,
+        series.id,
+        episode.season,
+        episode.number,
+        episode.id,
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(e) => return error_response(state, path, &e).await,
+    };
+    let neighbor_json = |n: &crate::content::episode_repo::EpisodeNeighborPublic| {
         json!({
             "title": n.title,
             "url": crate::public::urls::episode_public_url(&series.slug, &n.slug, n.number),
+            "number": n.number,
+            "excerpt": n.excerpt,
         })
-    });
-    let next_episode = next_neighbor.as_ref().map(|n| {
-        json!({
-            "title": n.title,
-            "url": crate::public::urls::episode_public_url(&series.slug, &n.slug, n.number),
-        })
-    });
-    let is_podcast_series = matches!(series.r#type, crate::models::series::SeriesType::Podcast);
+    };
+    let prev_episode = prev_neighbor.as_ref().map(neighbor_json);
+    let next_episode = next_neighbor.as_ref().map(neighbor_json);
+    let comment_count = count_comments_ctx(&comments);
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -1677,6 +1729,7 @@ async fn render_episode_detail(
             "type": series.r#type.to_string(),
         },
         "episode": {
+            "id": episode.id,
             "title": episode.title,
             "slug": episode.slug,
             "number": episode.number,
@@ -1685,9 +1738,18 @@ async fn render_episode_detail(
             "content_html": episode.content_html,
             "published_at": episode.published_at,
             "published_at_display": format_date_display(episode.published_at),
+            // Meta del detalle real: día de semana con día con cero.
+            "published_at_meta": format_date_weekday_padded(episode.published_at),
             "duration_display": format_duration_display(
                 episode.meta.audio.as_ref().and_then(|a| a.duration),
             ),
+            // Audio del meta para el player custom (vacío → sin player).
+            "audio_url": episode
+                .meta
+                .audio
+                .as_ref()
+                .map(|a| a.url.trim())
+                .filter(|u| !u.is_empty()),
             // Imagen destacada (import WXR / backfill); Null → sin figura.
             "image_url": episode.featured_image_url,
             "updated_at": episode.updated_at,
@@ -1704,9 +1766,13 @@ async fn render_episode_detail(
         "comments": comments,
         "comments_enabled": true,
         "comment_action": comment_action,
+        "comment_count": comment_count,
+        // Autor fijo del sitio real (monousuario): texto plano, sin link.
+        "author": "atareao",
         "prev_episode": prev_episode,
         "next_episode": next_episode,
-        "main_class": if is_podcast_series { "podcast-main-narrow" } else { "" },
+        // Ancho 900 px del detalle real (podcast.css); sin clase de body.
+        "main_class": "",
     });
 
     // Cascada de plantilla (#116): episode.template → series.episode_template
