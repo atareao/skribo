@@ -27,3 +27,22 @@
 **Variables/Config:** ninguna nueva. Usa `general.site_url` (para `hash_ip` y canonical) y `SKRIBO_TRUST_PROXY` (ya existente) para la IP del cliente. **Go-live**: con proxy delante hará falta `SKRIBO_TRUST_PROXY=true`, si no `client_ip` verá la IP del proxy y el dedup de views agrupará a todos los visitantes.
 
 **Cómo habilitar/desplegar:** la migración `20261231000000_episode_views` se aplica sola al arrancar (`sqlx::migrate!`). Plantillas y CSS/JS van incrustados (rust-embed); `admin-ui` no interviene. Desplegado el 2026-12-31 (backup `skribo-predeploy-20261231-092544.db`, prod PID 3566016 en `:18080`).
+
+---
+
+## Lote post-pulido — views junto a comentarios + TOC desplegable (PR #154)
+
+**Qué es:** continuación menor del lote anterior (mismos días). Dos ajustes del detalle de episodio pedidos por el usuario:
+
+- **Views junto al contador de comentarios**: el span `.atareao-views` (ojo + contador) se movió de su posición tras el `<h1>` (la del theme real) a dentro de `div.entry-meta`, justo después de `entry-comments`. **Desviación deliberada** respecto al real (que las pone tras el h1), por indicación del usuario; documentada en `templates/podcast.html` y fijada por un test de orden (`entry-comments` < `atareao-views` < `entry-share`).
+- **TOC desplegable**: el pipeline de Markdown (`src/markdown.rs`) pasó de anteponer `<nav class="toc">` (siempre visible) a `<details class="toc">` **cerrado por defecto** con `<summary>Índice del contenido</summary>` — desplegable nativo, sin JS. El real de atareao.es no lleva TOC; el desplegable es el término medio (navegación en episodios largos sin ruido visual). CSS tematizado en `static/css/site.css` (sección «Tabla de contenidos»: flecha ▸ que rota 90º al abrir, `ul` sin bullets, indentación por nivel `.toc-level-N`).
+
+**Obligatorio tras este cambio:** `skribo reindex` — recompila `content_html` desde `content_md` con el nuevo pipeline (`reindex_all` usa `render_markdown`). Sin el reindex, los episodios existentes siguen sirviendo el `<nav class="toc">` viejo. Aplicado en el deploy (3178 items).
+
+**Ficheros implicados:** `src/markdown.rs` (wrapper TOC + `test_toc_is_collapsible_details`), `static/css/site.css` (sección TOC), `templates/podcast.html` (views movidas), `tests/podcast_parity_test.rs` (aserción de orden).
+
+**Tests:** `test_toc_is_collapsible_details` (RED→GREEN) + aserción de orden en `detalle_podcast_header_lleva_views_breadcrumb_y_share`. Suite **791/791**, fmt+clippy limpios.
+
+**Pendiente relacionado (issue #155):** la descripción SEO de las cards (`podcast-description`) sale vacía porque los 861 episodios publicados tienen `excerpt` y `seo_description` a `NULL` (el import WXR de `src/import/` no mapea esos postmeta). El usuario decidió hacer una **nueva importación WXR** que los mapee, más adelante. El slot de la card ya existe (`templates/series.html`); la meta del detalle ya hace `seo_description → excerpt → site_description`.
+
+**Despliegue:** 2026-12-31 13:20 (backup `skribo-predeploy-20261231-131601.db`, reindex en fría y prod, prod PID **149008** en `:18080`, setsid).
