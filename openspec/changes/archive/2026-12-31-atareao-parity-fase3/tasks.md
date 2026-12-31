@@ -138,8 +138,12 @@
   PR 3.)
 
 ## Cierre
-- [ ] C.1 `openspec validate` del change; archivar change + PLAN-048 → ARCHIVED.
-- [ ] C.2 `docs/atareao-parity-fase3.md`; cerrar issue #146 manualmente
+- [x] C.1 `openspec validate` del change; archivar change + PLAN-048 → ARCHIVED.
+  (2026-12-31: validate ✅; archivado con `openspec archive`; PLAN-048 →
+  `plans/PLAN-048-ARCHIVED.md`.)
+- [x] C.2 `docs/atareao-parity-fase3.md`; cerrar issue #146 manualmente
   (`gh issue close 146 --reason completed`); cerrar task list.
-- [ ] C.3 Recordar al usuario (go-live): `site_url` → `https://atareao.es`;
+  (2026-12-31: doc escrita; issue #146 cerrado con comentario de cierre.)
+- [x] C.3 Recordar al usuario (go-live): `site_url` → `https://atareao.es`;
   decisions de datos de T0.1; #147 pendiente.
+  (2026-12-31: recordado en el cierre de sesión.)
