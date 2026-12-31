@@ -937,8 +937,10 @@ async fn try_redirect(state: &Arc<AppState>, path: &str) -> Option<Response> {
 /// Two-segment episode resolver: /{series_slug}/{identifier}/
 /// Identifier resolves to the same episode by number OR by slug.
 /// Deterministic precedence when identifier is numeric: NUMBER FIRST, then slug.
-pub async fn episode_detail_public(
+pub(crate) async fn episode_detail_public(
     State(state): State<Arc<AppState>>,
+    MaybeConnectInfo(connect_addr): MaybeConnectInfo,
+    headers: HeaderMap,
     Path((series_slug, identifier)): Path<(String, String)>,
 ) -> Response {
     let path = format!("/{series_slug}/{identifier}/");
@@ -972,7 +974,28 @@ pub async fn episode_detail_public(
         Err(e) => return error_response(&state, &path, &e).await,
     };
 
-    render_episode_detail(&state, &series, &episode, &path).await
+    // Contador de views (paridad atareao-views): dedup por IP/día UTC.
+    // Best-effort — un fallo aquí no impide mostrar el detalle.
+    let ip = client_ip(&headers, connect_addr, state.config.trust_proxy);
+    let site_url = state.settings.get().general.site_url.clone();
+    let ip_hash = hash_ip(&ip, &site_url);
+    let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let views = match crate::content::episode_repo::record_view(
+        &state.db.write_pool,
+        episode.id,
+        &ip_hash,
+        &day,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            warn!(error = %e, episode_id = episode.id, "no se pudo registrar la view");
+            0
+        }
+    };
+
+    render_episode_detail(&state, &series, &episode, &path, views).await
 }
 
 async fn resolve_episode(
@@ -1440,6 +1463,23 @@ fn hash_ip(ip: &str, site_url: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Percent-encode (RFC 3986): conserva los unreserved `A-Za-z0-9-_.~` y
+/// codifica el resto como `%XX` (UTF-8 byte a byte; espacio → `%20`). Para
+/// construir URLs de compartir (X/Mastodon/Telegram); MiniJinja no tiene
+/// filter de URL-encode.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 fn text_response(status: StatusCode, body: &str) -> Response {
     Response::builder()
         .status(status)
@@ -1624,6 +1664,7 @@ async fn render_episode_detail(
     series: &crate::models::series::Series,
     episode: &crate::models::episode::Episode,
     path: &str,
+    views: i64,
 ) -> Response {
     let cfg = state.settings.get();
     let page_title = episode
@@ -1636,6 +1677,14 @@ async fn render_episode_detail(
         .or_else(|| episode.excerpt.clone())
         .unwrap_or_else(|| cfg.general.site_description.clone());
     let canonical = seo::canonical_for(&cfg.general.site_url, path);
+    // URLs de compartir (paridad atareao.es: X, Mastodon, Telegram). Title y
+    // URL canonical van percent-encoded (%20, no +) construidos aquí porque
+    // MiniJinja no tiene filter de URL-encode.
+    let enc_title = percent_encode(&episode.title);
+    let enc_url = percent_encode(&canonical);
+    let share_x = format!("https://twitter.com/intent/tweet?text={enc_title}&url={enc_url}");
+    let share_mastodon = format!("https://mastodon.social/share?text={enc_title}%20{enc_url}");
+    let share_telegram = format!("https://t.me/share/url?url={enc_url}&text={enc_title}");
     let seo_ctx = seo_context(&cfg, &page_title);
     let css_href = crate::css::active_href(&state.db.read_pool).await;
     // Manual JSON-LD is admin-controlled: only accept parseable JSON and sanitize
@@ -1769,6 +1818,12 @@ async fn render_episode_detail(
         "comment_count": comment_count,
         // Autor fijo del sitio real (monousuario): texto plano, sin link.
         "author": "atareao",
+        // Contador de views (paridad atareao-views), dedup por IP/día.
+        "views": views,
+        // URLs de compartir pre-encode (X / Mastodon / Telegram).
+        "share_x": share_x,
+        "share_mastodon": share_mastodon,
+        "share_telegram": share_telegram,
         "prev_episode": prev_episode,
         "next_episode": next_episode,
         // Ancho 900 px del detalle real (podcast.css); sin clase de body.

@@ -105,8 +105,57 @@
 .post-navigation .nav-title .chapter-number-badge{display:inline-flex;align-items:center;justify-content:center;width:1.6rem;height:1.6rem;font-size:.7rem;flex-shrink:0;background:var(--color-primary);color:#fff;border-radius:50%;font-weight:700}
 .post-navigation .nav-desc{font-size:.78rem;color:var(--color-text-light);opacity:.85;display:block;margin-top:.2rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* ── Lote pulido del detalle (paridad real): article card, breadcrumb,
+   views, share, comentarios card + título y thumbnail 200×200 flotante. ── */
+
+/* El artículo completo va en una card (mismo look que .podcast-card del
+   listado). Scoped a .podcast-single para NO card-izar los <article> de los
+   comentarios (van en .comments-area, hermana del article, ya con card). */
+.podcast-single{background:var(--color-surface);border-radius:var(--border-radius);padding:calc(var(--spacing-unit) * 1.5);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5)}
+
+/* Breadcrumb «Podcast / Temporada N»: pastilla real en el header. */
+.entry-breadcrumb{display:inline-flex;align-items:center;gap:.6rem;font-size:.95rem;margin-bottom:.45rem;background:var(--color-surface);border:1px solid var(--color-border);padding:.45rem .75rem;border-radius:10px;box-shadow:0 6px 18px rgba(15,23,42,.03)}
+.entry-breadcrumb a.breadcrumb-home{color:var(--color-primary);text-decoration:none;font-weight:700}
+.entry-breadcrumb .breadcrumb-sep{margin:0 .35rem;color:var(--color-text-light)}
+.entry-breadcrumb a.podcast-season{color:inherit;font-weight:700;text-decoration:none}
+.entry-breadcrumb a.breadcrumb-home:hover,.entry-breadcrumb a.breadcrumb-home:focus,.entry-breadcrumb a.podcast-season:hover,.entry-breadcrumb a.podcast-season:focus{text-decoration:underline}
+
+/* Views (contador dedup IP/día): ojo + count + screen-reader-text. */
+.atareao-views{display:inline-block;margin-left:.6rem;color:var(--color-text);font-size:.95rem;vertical-align:middle}
+.atareao-views-inner{display:inline-flex;align-items:center;gap:.35rem}
+.atareao-views-icon{width:1em;height:1em;fill:currentColor;display:inline-block;margin:0}
+.atareao-views-count{font-weight:600}
+
+/* Share: label + X/Mastodon/Telegram + botón nativo (28×28, hover lift).
+   El sizing/colour de los iconos lo pone site.css (.social-icon svg 18px +
+   invert en dark); aquí sólo el botón. */
+.entry-share{margin-top:.5rem;display:flex;align-items:center;gap:.5rem}
+.entry-share .share-label{font-size:.875rem;color:var(--color-text-light)}
+.entry-share .share-btn,.share-btn-native{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:transparent;border:none;border-radius:6px;cursor:pointer;padding:0;text-decoration:none;color:inherit;transition:background var(--transition),transform var(--transition)}
+.entry-share .share-btn:hover,.share-btn-native:hover{transform:translateY(-2px)}
+.entry-share .share-btn .social-icon,.share-btn-native .social-icon{display:inline-flex;align-items:center;justify-content:center}
+/* Toast del share nativo (clipboard fallback): public.js lo inyecta. */
+.share-toast{position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);background:var(--color-text);color:var(--color-background);padding:.6rem 1.2rem;border-radius:var(--border-radius);box-shadow:0 4px 12px rgba(0,0,0,.3);z-index:1100;font-size:.9rem;animation:share-toast-in .2s ease}
+@keyframes share-toast-in{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+
+/* Comentarios: card propia + título real con count («N comentario(s) en …»). */
+.comments-area{margin-top:calc(var(--spacing-unit) * 2);background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--border-radius);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5);padding:1.5rem}
+.comments-title{font-size:1.75rem;margin-bottom:2rem;color:var(--color-text)}
+.comments-count{font-weight:700}
+
+/* Thumbnail del detalle: 200×200 flotante a la izquierda (real
+   .single-podcast .post-thumbnail); el contenido la rodea. Gana a la regla
+   genérica .post-thumbnail por especificidad (.podcast-single …). */
+.podcast-single .post-thumbnail{float:left;width:200px;height:auto;margin:0 calc(var(--spacing-unit) * .7) calc(var(--spacing-unit) * .7) 0;border-radius:var(--border-radius);overflow:hidden;flex-shrink:0}
+.podcast-single .post-thumbnail img{width:200px;height:200px;aspect-ratio:auto;object-fit:contain;max-height:none}
+
 @media(max-width:767px){
   .episode-detail .entry-title{font-size:1.75rem}
+  .podcast-single{padding:var(--spacing-unit)}
+  .comments-area{padding:var(--spacing-unit)}
+  .comments-title{font-size:1.5rem;margin-bottom:1.25rem}
+  .podcast-single .post-thumbnail{float:none;width:auto;margin:0 0 var(--spacing-unit) 0}
+  .podcast-single .post-thumbnail img{width:100%;max-width:280px;height:auto;object-fit:cover}
   .podcast-controls{flex-wrap:wrap;gap:10px}
   .podcast-controls-center{order:3;flex-basis:100%}
   .post-navigation .nav-links{flex-direction:column}

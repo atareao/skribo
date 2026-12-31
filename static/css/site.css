@@ -157,6 +157,38 @@ main{max-width:var(--max-width);width:100%;margin:0 auto;padding:var(--spacing-u
 .latest-grid .podcast-card-excerpt{font-size:0.875rem;color:var(--color-text-light)}
 .latest-grid .podcast-card-excerpt p{margin:0}
 
+/* ── Back-to-top (botón flotante, paridad real atareao.es) ───────────────
+   Oculto por defecto (opacity/visibility + translateY(20px)); public.js
+   añade la clase .show tras hacer scroll y sube al pulsarlo. El dashicon
+   del real (arrow-up-alt2) se sustituye por un SVG inline (flecha). */
+.back-to-top{position:fixed;bottom:2rem;right:2rem;width:50px;height:50px;background:var(--color-primary);color:#fff;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.15);transition:all var(--transition);opacity:0;visibility:hidden;transform:translateY(20px);z-index:1000}
+.back-to-top.show{opacity:1;visibility:visible;transform:translateY(0)}
+.back-to-top:hover{background:var(--color-primary-700);transform:translateY(-1px);box-shadow:0 6px 16px var(--focus-ring)}
+.back-to-top:focus{outline:2px solid var(--color-primary-700);outline-offset:2px;box-shadow:0 0 0 6px var(--focus-ring)}
+.back-to-top:active{transform:translateY(-2px)}
+.back-to-top svg{width:24px;height:24px;display:block}
+@media (max-width:767px){
+.back-to-top{bottom:1rem;right:1rem;width:44px;height:44px}
+.back-to-top svg{width:20px;height:20px}
+}
+
+/* ── Código (paridad real atareao.es) ────────────────────────────────────
+   Inline code: caja sutil tematizada (gana al `code` base de main.css por
+   especificidad :not(pre)>code). Bloques: terminal Ubuntu — fondo oscuro,
+   barra de título (::before) y dots decorativos (::after); el <pre> de
+   skribo lleva class="syntax-highlighting" y syntect sólo emite spans
+   «text plain»/«meta», así que se omiten los colores de sintaxis del real
+   (.keyword/.string…: serían CSS muerto). main.css trae un `pre` gris claro
+   que este bloque pisa (site.css carga después y gana). */
+:not(pre) > code{font-family:var(--font-mono);font-size:.875em;background:var(--color-background);border:1px solid var(--color-border);border-radius:3px;padding:.15em .4em;color:var(--color-text);word-break:break-word}
+pre{position:relative;font-family:var(--font-mono);font-size:.875rem;line-height:1.6;background:#300a24;color:#fff;padding:calc(32px + .75rem) 1.5rem 1.5rem;border-radius:.5rem;overflow-x:auto;margin:1.5rem 0;box-shadow:0 4px 6px rgba(0,0,0,.2)}
+pre::before{content:'';display:block;position:absolute;top:0;left:0;right:0;height:32px;background:linear-gradient(to bottom,#3c0a2a,#2a0820);border-radius:.5rem .5rem 0 0;border-bottom:1px solid #1a0510}
+pre::after{content:'';display:block;position:absolute;top:12px;left:12px;width:12px;height:12px;border-radius:50%;background:#ee5f57;box-shadow:20px 0 0 #f5bd4f,40px 0 0 #61c554}
+pre code{display:block;background:transparent;color:inherit;padding:0;border:none;font-family:inherit;font-size:inherit;margin-top:0;overflow-x:auto}
+pre::-webkit-scrollbar-track{background:rgba(255,255,255,.1);border-radius:4px}
+pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,.3);border-radius:4px}
+pre::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.5)}
+
 /* ── Responsive ── */
 @media (max-width:767px){
 .footer-flex{display:block}
