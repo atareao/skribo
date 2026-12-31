@@ -1301,18 +1301,22 @@ async fn detalle_podcast_header_lleva_views_breadcrumb_y_share() {
     assert!(body.contains("atareao-views"), "atareao-views: {body}");
     assert!(body.contains("atareao-views-count"), "views count: {body}");
     assert!(body.contains("Vistas: 1"), "primera view = 1: {body}");
-    // Breadcrumb: Podcast → /podcast/ y Temporada 9 → ?season=9.
+    // Breadcrumb: Podcast → /podcast/ y Temporada 9 → ?season=9. Aserciones
+    // específicas del breadcrumb: el nav de base.html también lleva un label
+    // «Podcast», así que un `>Podcast<` suelto no prueba el breadcrumb.
     assert!(body.contains("entry-breadcrumb"), "breadcrumb: {body}");
-    assert!(body.contains("breadcrumb-home"), "breadcrumb-home: {body}");
     assert!(
-        body.contains(">Podcast<"),
-        "breadcrumb texto Podcast: {body}"
+        body.contains("breadcrumb-home\" href=\"/podcast/\">Podcast<"),
+        "breadcrumb-home con href /podcast/ y texto: {body}"
+    );
+    assert!(
+        body.contains("href=\"/podcast/?season=9\""),
+        "breadcrumb Temporada 9 → /podcast/?season=9: {body}"
     );
     assert!(
         body.contains("Temporada 9"),
-        "breadcrumb Temporada 9: {body}"
+        "breadcrumb texto Temporada: {body}"
     );
-    assert!(body.contains("?season=9"), "breadcrumb link season: {body}");
     // Share: X + Mastodon + Telegram + nativo + label.
     assert!(body.contains("entry-share"), "entry-share: {body}");
     assert!(body.contains("Comparte en"), "share label: {body}");
