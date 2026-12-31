@@ -1224,3 +1224,236 @@ async fn imagen_destacada_en_detalle_con_og_image() {
         "og:image absoluto: {det}"
     );
 }
+
+// ── Lote de pulido del detalle (post-fase 3) ──────────────────────────────
+// Views con dedup IP/día, breadcrumb Podcast/Temporada, share (X/Mastodon/
+// Telegram + nativo), article como card con nav/comentarios fuera (hermanas),
+// comments-title con count e ir-arriba. Markup/CSS del theme real capturado
+// en /tmp/real-detail-ia.html.
+
+/// record_view deduplica por (episodio, ip, día): la misma IP el mismo día
+/// cuenta una sola vez; otro día u otra IP sí suman.
+#[tokio::test]
+async fn views_record_dedup_por_ip_y_dia() {
+    let (_server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-views",
+        "Ep Views",
+        "2026-12-01 10:00:00",
+        "{}",
+        None,
+    )
+    .await;
+    let ep = episode_id_by_slug(&db, "ep-views").await;
+
+    let v1 = skribo::content::episode_repo::record_view(&db.write_pool, ep, "hashA", "2026-12-01")
+        .await
+        .unwrap();
+    let v2 = skribo::content::episode_repo::record_view(&db.write_pool, ep, "hashA", "2026-12-01")
+        .await
+        .unwrap();
+    assert_eq!(v1, 1, "la primera view cuenta");
+    assert_eq!(v2, 1, "misma IP/mismo día NO vuelve a contar (dedup)");
+
+    let v3 = skribo::content::episode_repo::record_view(&db.write_pool, ep, "hashA", "2026-12-02")
+        .await
+        .unwrap();
+    assert_eq!(v3, 2, "otro día sí cuenta");
+
+    let v4 = skribo::content::episode_repo::record_view(&db.write_pool, ep, "hashB", "2026-12-02")
+        .await
+        .unwrap();
+    assert_eq!(v4, 3, "otra IP el mismo día sí cuenta");
+}
+
+/// El header del detalle lleva views (contador), breadcrumb Podcast/Temporada
+/// y los enlaces de compartir (X, Mastodon, Telegram) + botón nativo.
+#[tokio::test]
+async fn detalle_podcast_header_lleva_views_breadcrumb_y_share() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        9,
+        9,
+        "ep-hdr",
+        "Ep Header",
+        "2026-12-01 10:00:00",
+        "{}",
+        None,
+    )
+    .await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-hdr/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    // Views: la GET actual cuenta 1 (dedup por IP/día en el test = 0.0.0.0).
+    assert!(body.contains("atareao-views"), "atareao-views: {body}");
+    assert!(body.contains("atareao-views-count"), "views count: {body}");
+    assert!(body.contains("Vistas: 1"), "primera view = 1: {body}");
+    // Breadcrumb: Podcast → /podcast/ y Temporada 9 → ?season=9.
+    assert!(body.contains("entry-breadcrumb"), "breadcrumb: {body}");
+    assert!(body.contains("breadcrumb-home"), "breadcrumb-home: {body}");
+    assert!(
+        body.contains(">Podcast<"),
+        "breadcrumb texto Podcast: {body}"
+    );
+    assert!(
+        body.contains("Temporada 9"),
+        "breadcrumb Temporada 9: {body}"
+    );
+    assert!(body.contains("?season=9"), "breadcrumb link season: {body}");
+    // Share: X + Mastodon + Telegram + nativo + label.
+    assert!(body.contains("entry-share"), "entry-share: {body}");
+    assert!(body.contains("Comparte en"), "share label: {body}");
+    assert!(
+        body.contains("twitter.com/intent/tweet"),
+        "share X url: {body}"
+    );
+    assert!(body.contains("share-x"), "share X: {body}");
+    assert!(
+        body.contains("mastodon.social/share"),
+        "share Mastodon url: {body}"
+    );
+    assert!(body.contains("share-mastodon"), "share Mastodon: {body}");
+    assert!(
+        body.contains("t.me/share/url"),
+        "share Telegram url: {body}"
+    );
+    assert!(body.contains("share-telegram"), "share Telegram: {body}");
+    assert!(body.contains("share-btn-native"), "share nativo: {body}");
+}
+
+/// El article es la card `.podcast-single` y el nav de vecinos + los
+/// comentarios SON HERMANAS (van fuera del article, como el real).
+#[tokio::test]
+async fn detalle_podcast_article_card_nav_y_comentarios_fuera() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-card",
+        "Ep Card",
+        "2026-12-01 10:00:00",
+        "<p>contenido</p>",
+        None,
+    )
+    .await;
+    // Vecino para que exista post-navigation.
+    seed_episode(
+        &db,
+        sid,
+        2,
+        1,
+        "ep-card2",
+        "Ep Card 2",
+        "2026-12-01 10:00:00",
+        "<p>x</p>",
+        None,
+    )
+    .await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-card/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    assert!(
+        body.contains("episode-detail podcast-single"),
+        "article es la card: {body}"
+    );
+    let art_end = body.find("</article>").expect("cierra el article");
+    let nav_pos = body.find("post-navigation").expect("post-navigation");
+    let com_pos = body.find("comments-area").expect("comments-area");
+    assert!(art_end < nav_pos, "nav fuera del article: {body}");
+    assert!(art_end < com_pos, "comentarios fuera del article: {body}");
+}
+
+/// La zona de comentarios es una card `.comments-area` con un
+/// `.comments-title` real («N comentario(s) en "título"»).
+#[tokio::test]
+async fn comments_area_titulo_real_con_count() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-com",
+        "Ep Com",
+        "2026-12-01 10:00:00",
+        "<p>x</p>",
+        None,
+    )
+    .await;
+    let ep = episode_id_by_slug(&db, "ep-com").await;
+    seed_comment(&db, ep, "Ana", "approved", "2026-12-02 10:00:00").await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-com/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    assert!(body.contains("comments-area"), "comments-area card: {body}");
+    assert!(body.contains("comments-title"), "comments-title: {body}");
+    assert!(body.contains("comments-count"), "comments-count: {body}");
+    assert!(
+        body.contains(">1</span> comentario en"),
+        "count singular: {body}"
+    );
+    assert!(body.contains("Ep Com"), "título en comments-title: {body}");
+}
+
+/// El botón ir-arriba (#back-to-top) vive en base.html → presente en todo
+/// página, incluido el detalle.
+#[tokio::test]
+async fn back_to_top_button_en_el_detalle() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-btt",
+        "Ep Btt",
+        "2026-12-01 10:00:00",
+        "<p>x</p>",
+        None,
+    )
+    .await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-btt/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    assert!(
+        body.contains("id=\"back-to-top\""),
+        "botón back-to-top: {body}"
+    );
+    assert!(
+        body.contains("Volver arriba"),
+        "aria-label back-to-top: {body}"
+    );
+}

@@ -488,6 +488,41 @@ pub async fn get_neighbors_public(
     Ok((prev, next))
 }
 
+/// Registra una view del episodio con **dedup por IP/día** (paridad
+/// atareao-views): si `(episode_id, ip_hash, day)` es nuevo, inserta en
+/// `episode_view_log` e incrementa `episodes.views`; si ya existía (misma
+/// IP el mismo día UTC), no cuenta. Devuelve el contador vigente.
+/// Va por el write_pool (mutación); el llamador lo trata como best-effort.
+pub async fn record_view(
+    pool: &SqlitePool,
+    episode_id: i64,
+    ip_hash: &str,
+    day: &str,
+) -> AppResult<i64> {
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO episode_view_log (episode_id, ip_hash, day) VALUES (?, ?, ?)",
+    )
+    .bind(episode_id)
+    .bind(ip_hash)
+    .bind(day)
+    .execute(pool)
+    .await
+    .map_err(AppError::Database)?;
+    if res.rows_affected() > 0 {
+        sqlx::query("UPDATE episodes SET views = views + 1 WHERE id = ?")
+            .bind(episode_id)
+            .execute(pool)
+            .await
+            .map_err(AppError::Database)?;
+    }
+    let views: i64 = sqlx::query_scalar("SELECT views FROM episodes WHERE id = ?")
+        .bind(episode_id)
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::Database)?;
+    Ok(views)
+}
+
 // Filtros/orden/paginación para `list_by_series` (#120).
 #[derive(Debug, Clone, Default)]
 pub struct EpisodeListFilter {
