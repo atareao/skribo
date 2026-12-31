@@ -189,6 +189,25 @@ pre::-webkit-scrollbar-track{background:rgba(255,255,255,.1);border-radius:4px}
 pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,.3);border-radius:4px}
 pre::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.5)}
 
+/* ── Tabla de contenidos (TOC desplegable) ──────────────────────────────
+   El pipeline antepone <details class="toc"> CERRADO por defecto al
+   content_html (nativo, sin JS). El real de atareao.es no lleva TOC; el
+   desplegable es el término medio: navegación en episodios largos sin ruido. */
+details.toc{margin:0 0 1.5rem;border:1px solid var(--color-border);border-radius:var(--border-radius);background:var(--color-surface);overflow:hidden}
+details.toc>summary{cursor:pointer;padding:.75rem 1rem;font-weight:600;color:var(--color-text);display:flex;align-items:center;gap:.5rem;list-style:none}
+details.toc>summary::-webkit-details-marker{display:none}
+details.toc>summary::before{content:"▸";color:var(--color-primary);transition:transform var(--transition);display:inline-block}
+details.toc[open]>summary::before{transform:rotate(90deg)}
+details.toc>summary:hover{color:var(--color-primary)}
+details.toc ul{list-style:none;margin:0;padding:.5rem 1rem 1rem;border-top:1px solid var(--color-border)}
+details.toc li{margin:.3rem 0;line-height:1.4}
+details.toc li a{color:var(--color-text-light);text-decoration:none}
+details.toc li a:hover{color:var(--color-primary);text-decoration:underline}
+details.toc .toc-level-3{margin-left:1rem}
+details.toc .toc-level-4{margin-left:2rem}
+details.toc .toc-level-5{margin-left:3rem}
+details.toc .toc-level-6{margin-left:4rem}
+
 /* ── Responsive ── */
 @media (max-width:767px){
 .footer-flex{display:block}

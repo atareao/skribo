@@ -380,12 +380,17 @@ pub fn render_markdown(input: &str) -> Rendered {
     let expanded = expand_gist_shortcodes(&sanitized);
     let toc = extract_toc(&expanded);
 
-    // Incluir TOC en el HTML si hay entradas
+    // Incluir TOC en el HTML si hay entradas. Desplegable nativo (<details>
+    // cerrado por defecto, sin JS): el real de atareao.es no lleva TOC; el
+    // desplegable da navegación en episodios largos sin ruido visual.
     let html = if toc.is_empty() {
         expanded
     } else {
         let toc_html = render_toc_html(&toc);
-        format!("<nav class=\"toc\">{}</nav>\n{}", toc_html, expanded)
+        format!(
+            "<details class=\"toc\"><summary>Índice del contenido</summary>{}</details>\n{}",
+            toc_html, expanded
+        )
     };
 
     Rendered { html, toc }
@@ -463,6 +468,41 @@ mod tests {
         assert!(
             rendered.html.contains("abc123"),
             "gist embed should reference the gist id: {}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn test_toc_is_collapsible_details() {
+        let md = "# Título\n\n## Sección uno\n\nContenido.\n\n## Sección dos\n\nMás.\n";
+        let rendered = render_markdown(md);
+        // El TOC va en un <details> cerrado por defecto (desplegable nativo,
+        // sin JS). El real de atareao.es no lleva TOC; el desplegable es el
+        // término medio acordado (navegación en episodios largos sin ruido).
+        assert!(
+            rendered.html.contains("<details class=\"toc\">"),
+            "TOC en <details class=\"toc\">: {}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains("<summary>"),
+            "TOC con <summary>: {}",
+            rendered.html
+        );
+        assert!(
+            !rendered.html.contains("<details class=\"toc\" open"),
+            "TOC cerrado por defecto (sin attribute open): {}",
+            rendered.html
+        );
+        assert!(
+            !rendered.html.contains("<nav class=\"toc\">"),
+            "no se usa ya <nav class=\"toc\">: {}",
+            rendered.html
+        );
+        // Las entradas del TOC se conservan dentro del details.
+        assert!(
+            rendered.html.contains("Sección uno") && rendered.html.contains("Sección dos"),
+            "entradas del TOC presentes: {}",
             rendered.html
         );
     }

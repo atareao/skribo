@@ -1301,6 +1301,14 @@ async fn detalle_podcast_header_lleva_views_breadcrumb_y_share() {
     assert!(body.contains("atareao-views"), "atareao-views: {body}");
     assert!(body.contains("atareao-views-count"), "views count: {body}");
     assert!(body.contains("Vistas: 1"), "primera view = 1: {body}");
+    // Views junto al contador de comentarios (indicación del usuario): el span
+    // de views va detrás de entry-comments (dentro de entry-meta).
+    let com_pos = body.find("entry-comments").expect("entry-comments");
+    let views_pos = body.find("atareao-views").expect("atareao-views");
+    assert!(
+        com_pos < views_pos,
+        "views detrás del contador de comentarios: {body}"
+    );
     // Breadcrumb: Podcast → /podcast/ y Temporada 9 → ?season=9. Aserciones
     // específicas del breadcrumb: el nav de base.html también lleva un label
     // «Podcast», así que un `>Podcast<` suelto no prueba el breadcrumb.
