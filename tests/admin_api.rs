@@ -1463,7 +1463,7 @@ async fn admin_api_settings_get_masked_secrets() {
     let put = server
         .put("/api/admin/settings")
         .json(&json!({
-            "contact.smtp_pass": "super-secret-pass",
+            "valet.api_key": "super-secret-pass",
             "mastodon.access_token": "mastodon-secret-token"
         }))
         .await;
@@ -1473,37 +1473,25 @@ async fn admin_api_settings_get_masked_secrets() {
     assert_eq!(res.status_code(), 200);
     let body: serde_json::Value = res.json();
 
-    // Buscar smtp_pass en categorías (puede estar en contact o smtp)
-    let smtp_pass_entry = body["categories"]["contact"].as_array().and_then(|arr| {
-        arr.iter()
-            .find(|v| v["key"] == "contact.smtp_pass" || v["key"] == "smtp_pass")
-    });
-    if let Some(entry) = smtp_pass_entry {
-        let val = entry["value"].as_str().unwrap_or("");
-        assert_ne!(
-            val, "super-secret-pass",
-            "smtp_pass no debe devolverse en claro"
-        );
-        assert!(
-            val == "•••" || val.is_empty() || val == "********",
-            "smtp_pass debe estar enmascarado: {}",
-            val
-        );
-        assert_eq!(
-            entry["has_value"], true,
-            "smtp_pass debe indicar has_value true"
-        );
-    } else {
-        // También aceptamos formato plano si el API lo usa así
-        let flat = body
-            .get("smtp_pass")
-            .or_else(|| body.pointer("/contact/smtp_pass"));
-        assert!(
-            flat.is_some(),
-            "smtp_pass debe aparecer en respuesta (enmascarado). body={}",
-            body
-        );
-    }
+    // Buscar valet.api_key (secreto) en la categoría valet
+    let valet_entry = body["categories"]["valet"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|v| v["key"] == "valet.api_key"));
+    let entry = valet_entry.expect("valet.api_key debe aparecer en la respuesta");
+    let val = entry["value"].as_str().unwrap_or("");
+    assert_ne!(
+        val, "super-secret-pass",
+        "valet.api_key no debe devolverse en claro"
+    );
+    assert!(
+        val == "•••" || val.is_empty() || val == "********",
+        "valet.api_key debe estar enmascarado: {}",
+        val
+    );
+    assert_eq!(
+        entry["has_value"], true,
+        "valet.api_key debe indicar has_value true"
+    );
 
     let mastodon_entry = body["categories"]["mastodon"]
         .as_array()
@@ -1527,38 +1515,36 @@ async fn admin_api_settings_put_preserves_masked_secret() {
     // Guardar secreto real
     let put1 = server
         .put("/api/admin/settings")
-        .json(&json!({"contact.smtp_pass": "original-secret"}))
+        .json(&json!({"valet.api_key": "original-secret"}))
         .await;
     assert_eq!(put1.status_code(), 200);
 
     // Guardar de nuevo enviando la máscara (usuario no tocó el campo)
     let put2 = server
         .put("/api/admin/settings")
-        .json(&json!({"contact.smtp_pass": "•••"}))
+        .json(&json!({"valet.api_key": "•••"}))
         .await;
     assert_eq!(put2.status_code(), 200, "put masked: {}", put2.text());
 
     // Verificar que el secreto original se conserva (no se sobreescribió con la máscara)
     // Lo comprobamos indirectamente: si guardamos otro setting no-secreto y leemos,
-    // el has_value de smtp_pass debe seguir siendo true.
+    // el has_value de valet.api_key debe seguir siendo true.
     let res = server.get("/api/admin/settings").await;
     assert_eq!(res.status_code(), 200);
     let body: serde_json::Value = res.json();
-    let smtp_pass_entry = body["categories"]["contact"].as_array().and_then(|arr| {
-        arr.iter()
-            .find(|v| v["key"] == "contact.smtp_pass" || v["key"] == "smtp_pass")
-    });
-    if let Some(entry) = smtp_pass_entry {
-        assert_eq!(
-            entry["has_value"], true,
-            "secreto original debe conservarse tras guardar máscara"
-        );
-        let val = entry["value"].as_str().unwrap_or("");
-        assert_ne!(
-            val, "•••",
-            "no debe persistirse la máscara literal como valor"
-        );
-    }
+    let valet_entry = body["categories"]["valet"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|v| v["key"] == "valet.api_key"));
+    let entry = valet_entry.expect("valet.api_key debe aparecer en la respuesta");
+    assert_eq!(
+        entry["has_value"], true,
+        "secreto original debe conservarse tras guardar máscara"
+    );
+    let val = entry["value"].as_str().unwrap_or("");
+    assert_ne!(
+        val, "•••",
+        "no debe persistirse la máscara literal como valor"
+    );
 }
 
 // -------------------------------------------------------

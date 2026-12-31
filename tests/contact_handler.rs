@@ -3,11 +3,11 @@
 //! Cubre: el formulario real (campo combinado `contact_name_email` y
 //! `contact_content`, honeypot `atareao_website`, captcha aritmética firmada),
 //! el 301 legacy `/contacto/` hacia `/contactar/`, la precedencia de la ruta
-//! sobre la página importada, la precedencia de envío (webhook antes que SMTP),
-//! el rate-limit por IP y la validación.
+//! sobre la página importada, el envío vía Valet (sender inyectable), el
+//! rate-limit por IP y la validación.
 
 use axum_test::TestServer;
-use skribo::config::settings::ContactSettings;
+use skribo::config::settings::ValetSettings;
 use skribo::config::AppConfig;
 use skribo::db::Database;
 use skribo::public::contact::{ContactForm, ContactSendError, ContactSender};
@@ -48,7 +48,7 @@ impl ContactSender for MockCaptureSender {
         &self,
         form: &ContactForm,
         ip_hash: &str,
-        _config: &ContactSettings,
+        _config: &ValetSettings,
     ) -> Result<(), ContactSendError> {
         let mut c = self.captured.lock().await;
         c.name_email = form.contact_name_email.clone();
@@ -67,9 +67,9 @@ impl ContactSender for MockErrorSender {
         &self,
         _form: &ContactForm,
         _ip_hash: &str,
-        _config: &ContactSettings,
+        _config: &ValetSettings,
     ) -> Result<(), ContactSendError> {
-        Err(ContactSendError::Webhook(
+        Err(ContactSendError::Valet(
             "HTTP 500 Internal Server Error".into(),
         ))
     }
@@ -77,8 +77,7 @@ impl ContactSender for MockErrorSender {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-async fn create_test_server_with_contact_sender(
-    contact_settings: &[(&str, &str, bool, &str, Option<&str>)],
+async fn create_test_server(
     sender_override: Option<Arc<dyn ContactSender>>,
 ) -> (TestServer, Arc<TempDir>, Database) {
     let dir = Arc::new(TempDir::new().unwrap());
@@ -122,9 +121,6 @@ async fn create_test_server_with_contact_sender(
         ])
         .await
         .unwrap();
-    if !contact_settings.is_empty() {
-        settings.set_many(contact_settings).await.unwrap();
-    }
     settings.reload().await.unwrap();
 
     let router = create_router_with_sender(db.clone(), config, settings, sender_override)
@@ -196,7 +192,7 @@ async fn valid_form(server: &TestServer) -> serde_json::Value {
 
 #[tokio::test]
 async fn contact_get_renders_real_form_parity() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(&[], None).await;
+    let (server, _dir, _db) = create_test_server(None).await;
 
     let res = server.get("/contactar/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
@@ -273,7 +269,7 @@ async fn contact_get_renders_real_form_parity() {
 
 #[tokio::test]
 async fn contact_get_with_sent_shows_success_feedback() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(&[], None).await;
+    let (server, _dir, _db) = create_test_server(None).await;
 
     let res = server.get("/contactar/?sent=1").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
@@ -292,7 +288,7 @@ async fn contact_get_with_sent_shows_success_feedback() {
 
 #[tokio::test]
 async fn contact_get_with_captcha_error_shows_error_feedback() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(&[], None).await;
+    let (server, _dir, _db) = create_test_server(None).await;
 
     let res = server.get("/contactar/?error=captcha").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
@@ -307,7 +303,7 @@ async fn contact_get_with_captcha_error_shows_error_feedback() {
 
 #[tokio::test]
 async fn contacto_legacy_path_redirects_301_to_contactar() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(&[], None).await;
+    let (server, _dir, _db) = create_test_server(None).await;
 
     let res = server.get("/contacto/").await;
     assert_eq!(res.status_code(), 301, "GET /contacto/: {}", res.text());
@@ -323,22 +319,12 @@ async fn contacto_legacy_path_redirects_301_to_contactar() {
     assert_eq!(location(&res_post), "/contactar/");
 }
 
-// ── d) Valid webhook submission ─────────────────────────────────────────────
+// ── d) Valid submission → Valet (sender inyectado) ──────────────────────────
 
 #[tokio::test]
-async fn contact_post_valid_webhook_returns_303_and_sender_receives_form() {
+async fn contact_post_valid_returns_303_and_sender_receives_form() {
     let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     let form = valid_form(&server).await;
     let res = server.post("/contactar/").form(&form).await;
@@ -352,56 +338,12 @@ async fn contact_post_valid_webhook_returns_303_and_sender_receives_form() {
     assert_eq!(c.ip_hash.len(), 64, "ip_hash SHA256 hex: {}", c.ip_hash);
 }
 
-// ── e) Valid SMTP submission (sin webhook) ──────────────────────────────────
-
-#[tokio::test]
-async fn contact_post_valid_smtp_returns_303() {
-    let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[
-            ("smtp_host", "smtp.example.com", false, "contact", None),
-            ("smtp_port", "587", false, "contact", None),
-            ("smtp_user", "user", false, "contact", None),
-            ("smtp_pass", "pass", false, "contact", None),
-            ("smtp_from", "bot@skribo.example", false, "contact", None),
-            (
-                "contact_email_to",
-                "lorenzo@atareao.es",
-                false,
-                "contact",
-                None,
-            ),
-        ],
-        Some(mock),
-    )
-    .await;
-
-    let form = valid_form(&server).await;
-    let res = server.post("/contactar/").form(&form).await;
-    assert_eq!(res.status_code(), 303, "body: {}", res.text());
-    assert_eq!(location(&res), "/contactar/?sent=1");
-
-    let c = captured.lock().await;
-    assert!(c.called, "el sender debe haber sido invocado");
-    assert_eq!(c.name_email, "Juan");
-}
-
 // ── f) Wrong / tampered captcha rejected ────────────────────────────────────
 
 #[tokio::test]
 async fn contact_post_wrong_captcha_answer_is_rejected() {
     let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     let mut form = valid_form(&server).await;
     // Respuesta incorrecta: suma los operandos + 1
@@ -420,17 +362,7 @@ async fn contact_post_wrong_captcha_answer_is_rejected() {
 #[tokio::test]
 async fn contact_post_tampered_captcha_sig_is_rejected() {
     let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     let mut form = valid_form(&server).await;
     // Firma adulterada (carácter no hex → no coincide con la HMAC esperada)
@@ -452,17 +384,7 @@ async fn contact_post_tampered_captcha_sig_is_rejected() {
 #[tokio::test]
 async fn contact_post_honeypot_filled_silent_success_no_send() {
     let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     let base = valid_form(&server).await;
     let mut spam = base.as_object().unwrap().clone();
@@ -495,17 +417,7 @@ async fn contact_post_honeypot_filled_silent_success_no_send() {
 #[tokio::test]
 async fn contact_post_rate_limit_returns_429_after_5_requests() {
     let (mock, _captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     // El captcha es stateless: el mismo payload válido se reutiliza.
     let form = valid_form(&server).await;
@@ -534,17 +446,7 @@ async fn contact_post_rate_limit_returns_429_after_5_requests() {
 #[tokio::test]
 async fn contact_post_invalid_form_returns_303_with_error_param() {
     let (mock, captured) = MockCaptureSender::capture_pair();
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(mock),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(mock)).await;
 
     // Captcha válido pero contenido demasiado corto (< 10 caracteres)
     let mut form = valid_form(&server).await;
@@ -579,17 +481,7 @@ async fn contact_post_invalid_form_returns_303_with_error_param() {
 
 #[tokio::test]
 async fn contact_post_sender_error_returns_500_generic() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(
-        &[(
-            "contact_webhook_url",
-            "https://example.com/webhook",
-            false,
-            "contact",
-            None,
-        )],
-        Some(Arc::new(MockErrorSender)),
-    )
-    .await;
+    let (server, _dir, _db) = create_test_server(Some(Arc::new(MockErrorSender))).await;
 
     let form = valid_form(&server).await;
     let res = server.post("/contactar/").form(&form).await;
@@ -601,11 +493,11 @@ async fn contact_post_sender_error_returns_500_generic() {
     );
 }
 
-// ── j) No config → 500 genérico ────────────────────────────────────────────
+// ── j) Valet sin configurar → 500 genérico ──────────────────────────────────
 
 #[tokio::test]
 async fn contact_post_no_config_returns_500_with_generic_message() {
-    let (server, _dir, _db) = create_test_server_with_contact_sender(&[], None).await;
+    let (server, _dir, _db) = create_test_server(None).await;
 
     let form = valid_form(&server).await;
     let res = server.post("/contactar/").form(&form).await;
