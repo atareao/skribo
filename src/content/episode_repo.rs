@@ -426,66 +426,65 @@ pub async fn get_neighbors(
     Ok((prev, next))
 }
 
-/// Navegación pública anterior/siguiente (paridad atareao.es): sólo
-/// `published` y ordenada por **fecha de publicación** — anterior = más
-/// antiguo, siguiente = más reciente (WP navega por fecha, no por número;
-/// en producción numeración y fechas pueden cruzarse). Desempate a igualdad
-/// de fecha: `number`. Con `published_at` NULL el episodio queda fuera de
-/// toda comparación → sin vecinos (los publicados reales no lo tienen).
-pub async fn get_neighbors_published(
+/// Vecino de navegación pública anterior/siguiente (paridad atareao.es,
+/// Fase 3): sólo `published`, orden por **número** (season→number,
+/// sin-envolver) — el sitio real navega por número, no por fecha (en
+/// producción numeración y fechas pueden cruzarse). Lleva `excerpt` para
+/// el nav rico (badge nº + título + extracto).
+#[derive(Debug, Clone, Serialize)]
+pub struct EpisodeNeighborPublic {
+    pub id: i64,
+    pub title: String,
+    pub slug: String,
+    pub number: i32,
+    pub excerpt: Option<String>,
+}
+
+pub async fn get_neighbors_public(
     pool: &SqlitePool,
     series_id: i64,
-    published_at: Option<chrono::DateTime<chrono::Utc>>,
+    season: i16,
     number: i32,
     exclude_id: i64,
-) -> AppResult<(Option<EpisodeNeighbor>, Option<EpisodeNeighbor>)> {
-    // Formato texto del almacenamiento SQLite ('YYYY-MM-DD HH:MM:SS', UTC):
-    // el orden léxico coincide con el cronológico.
-    let ts = published_at.map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string());
-
-    let prev_sql = "SELECT id, title, slug, season, number FROM episodes
-        WHERE series_id = ? AND id != ? AND status = 'published' AND published_at IS NOT NULL
-          AND (published_at < ? OR (published_at = ? AND number < ?))
-        ORDER BY published_at DESC, number DESC
+) -> AppResult<(Option<EpisodeNeighborPublic>, Option<EpisodeNeighborPublic>)> {
+    let prev_sql = "SELECT id, title, slug, number, excerpt FROM episodes
+        WHERE series_id = ? AND id != ? AND status = 'published'
+          AND (season < ? OR (season = ? AND number < ?))
+        ORDER BY season DESC, number DESC, id DESC
         LIMIT 1";
-    let next_sql = "SELECT id, title, slug, season, number FROM episodes
-        WHERE series_id = ? AND id != ? AND status = 'published' AND published_at IS NOT NULL
-          AND (published_at > ? OR (published_at = ? AND number > ?))
-        ORDER BY published_at ASC, number ASC
+    let next_sql = "SELECT id, title, slug, number, excerpt FROM episodes
+        WHERE series_id = ? AND id != ? AND status = 'published'
+          AND (season > ? OR (season = ? AND number > ?))
+        ORDER BY season ASC, number ASC, id ASC
         LIMIT 1";
 
+    let map_row = |r: sqlx::sqlite::SqliteRow| EpisodeNeighborPublic {
+        id: r.try_get("id").unwrap_or(0),
+        title: r.try_get("title").unwrap_or_default(),
+        slug: r.try_get("slug").unwrap_or_default(),
+        number: r.try_get("number").unwrap_or(1),
+        excerpt: r.try_get("excerpt").ok().flatten(),
+    };
     let prev = sqlx::query(prev_sql)
         .bind(series_id)
         .bind(exclude_id)
-        .bind(ts.clone())
-        .bind(ts.clone())
+        .bind(season)
+        .bind(season)
         .bind(number)
         .fetch_optional(pool)
         .await
         .map_err(AppError::Database)?
-        .map(|r| EpisodeNeighbor {
-            id: r.try_get("id").unwrap_or(0),
-            title: r.try_get("title").unwrap_or_default(),
-            slug: r.try_get("slug").unwrap_or_default(),
-            season: r.try_get("season").unwrap_or(1),
-            number: r.try_get("number").unwrap_or(1),
-        });
+        .map(map_row);
     let next = sqlx::query(next_sql)
         .bind(series_id)
         .bind(exclude_id)
-        .bind(ts.clone())
-        .bind(ts.clone())
+        .bind(season)
+        .bind(season)
         .bind(number)
         .fetch_optional(pool)
         .await
         .map_err(AppError::Database)?
-        .map(|r| EpisodeNeighbor {
-            id: r.try_get("id").unwrap_or(0),
-            title: r.try_get("title").unwrap_or_default(),
-            slug: r.try_get("slug").unwrap_or_default(),
-            season: r.try_get("season").unwrap_or(1),
-            number: r.try_get("number").unwrap_or(1),
-        });
+        .map(map_row);
     Ok((prev, next))
 }
 

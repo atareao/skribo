@@ -701,11 +701,114 @@ async fn series_show_conserva_su_marcaje_actual() {
     assert!(!det.contains("podcast-meta"));
     assert!(!det.contains("podcast-navigation"));
 }
+// ── Detalle de episodio (Fase 3: paridad atareao.es real) ──────────────────
 
-// ── Detalle de episodio (fase 3 lo rediseñará; regresión por ahora) ─────────
+/// Comentario sembrado directamente (el repo de comments no tiene seed de test).
+async fn seed_comment(
+    db: &Database,
+    episode_id: i64,
+    author: &str,
+    status: &str,
+    created_at: &str,
+) {
+    sqlx::query(
+        "INSERT INTO comments (episode_id, author_name, content_md, content_html, status, created_at, updated_at) \
+         VALUES (?, ?, 'hola', '<p>hola</p>', ?, ?, ?)",
+    )
+    .bind(episode_id)
+    .bind(author)
+    .bind(status)
+    .bind(created_at)
+    .bind(created_at)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+}
+
+async fn episode_id_by_slug(db: &Database, slug: &str) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT id FROM episodes WHERE slug = ?")
+        .bind(slug)
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap()
+}
+
+const META_1425: &str = r#"{"audio":{"url":"https://example.com/a.mp3","duration":1425},"video":null,"software":null,"gist_id":null,"toc":[],"custom":{}}"#;
+const META_3725: &str = r#"{"audio":{"url":"https://example.com/b.mp3","duration":3725},"video":null,"software":null,"gist_id":null,"toc":[],"custom":{}}"#;
 
 #[tokio::test]
-async fn detalle_podcast_muestra_meta_y_nav_anterior_siguiente() {
+async fn detalle_podcast_meta_real_fecha_autor_duracion_comentarios() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        836,
+        1,
+        "ep-meta",
+        "Episodio Meta",
+        "2026-10-01 10:00:00",
+        META_1425,
+        None,
+    )
+    .await;
+    let ep_id = episode_id_by_slug(&db, "ep-meta").await;
+    seed_comment(
+        &db,
+        ep_id,
+        "Oscar Torrente Artero",
+        "approved",
+        "2026-10-03 12:46:56",
+    )
+    .await;
+    seed_comment(&db, ep_id, "Ana", "approved", "2026-10-04 09:00:00").await;
+    seed_comment(&db, ep_id, "Spam", "pending", "2026-10-04 10:00:00").await; // no cuenta
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-meta/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    // Meta real (entry-meta): fecha día-de-semana con día con cero + autor
+    // plano + duración HH:MM:SS + count de comentarios aprobados → #comments.
+    assert!(body.contains("entry-meta"), "entry-meta real: {body}");
+    assert!(body.contains("posted-on"), "posted-on: {body}");
+    assert!(
+        body.contains("datetime=\"2026-10-01"),
+        "time machine-readable: {body}"
+    );
+    assert!(
+        body.contains("jueves, 01 de octubre de 2026"),
+        "fecha día semana con día con cero (paridad real): {body}"
+    );
+    assert!(
+        body.contains("author vcard") && body.contains(">atareao<"),
+        "autor «atareao» texto plano: {body}"
+    );
+    assert!(
+        body.contains("<strong>Duración:</strong> 00:23:45"),
+        "1425 s → 00:23:45 (HH:MM:SS con cero): {body}"
+    );
+    assert!(body.contains("entry-comments"), "entry-comments: {body}");
+    assert!(
+        body.contains("href=\"#comments\""),
+        "enlace #comments: {body}"
+    );
+    assert!(
+        body.contains("2 comentarios"),
+        "sólo cuentan los aprobados (2, el pending no): {body}"
+    );
+    // El meta viejo «Temporada X · Episodio Y» desaparece (spec Fase 3).
+    assert!(
+        !body.contains("Temporada 1 · Episodio"),
+        "meta viejo retirado: {body}"
+    );
+}
+
+#[tokio::test]
+async fn detalle_podcast_player_custom_con_audio() {
     let (server, _dir, db) = create_test_server().await;
     let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
     seed_episode(
@@ -713,33 +816,69 @@ async fn detalle_podcast_muestra_meta_y_nav_anterior_siguiente() {
         sid,
         1,
         1,
-        "ep-uno",
-        "Episodio Uno",
+        "ep-player",
+        "Episodio Player",
         "2026-11-19 10:00:00",
-        "{}",
+        META_1425,
         None,
     )
     .await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-player/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    // Player custom real: atareao-podcast-player + audio inline + controles.
+    assert!(
+        body.contains("atareao-podcast-player"),
+        "player real: {body}"
+    );
+    assert!(
+        body.contains("<audio") && body.contains("preload=\"metadata\""),
+        "audio preload=metadata: {body}"
+    );
+    assert!(
+        body.contains("src=\"https://example.com/a.mp3\""),
+        "source con meta.audio.url: {body}"
+    );
+    assert!(body.contains("podcast-play-pause"), "play/pausa: {body}");
+    assert!(
+        body.contains("podcast-speed") && body.contains("1×"),
+        "selector de velocidad: {body}"
+    );
+    assert!(
+        body.contains("podcast-backward") && body.contains("podcast-forward"),
+        "skip ±30 s: {body}"
+    );
+    assert!(
+        body.contains("podcast-mute") && body.contains("podcast-volume"),
+        "control de volumen: {body}"
+    );
+    assert!(
+        body.contains("podcast-progress-bar") && body.contains("podcast-progress-filled"),
+        "barra de progreso: {body}"
+    );
+    assert!(
+        body.contains("podcast-current-time") && body.contains("podcast-duration"),
+        "display de tiempo: {body}"
+    );
+}
+
+#[tokio::test]
+async fn detalle_podcast_sin_audio_no_lleva_player() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
     seed_episode(
         &db,
         sid,
-        2,
         1,
-        "ep-dos",
-        "Episodio Dos",
-        "2026-11-23 10:00:00",
-        "{}",
-        None,
-    )
-    .await;
-    seed_episode(
-        &db,
-        sid,
-        3,
         1,
-        "ep-tres",
-        "Episodio Tres",
-        "2026-11-26 10:00:00",
+        "ep-sin-player",
+        "Episodio Sin Player",
+        "2026-11-19 10:00:00",
         "{}",
         None,
     )
@@ -747,57 +886,24 @@ async fn detalle_podcast_muestra_meta_y_nav_anterior_siguiente() {
 
     let body = norm(
         &server
-            .get("/podcast/ep-dos/")
-            .await
-            .assert_status_ok()
-            .text(),
-    );
-    assert!(body.contains("podcast-meta"));
-    assert!(
-        body.contains("Temporada 1 · Episodio 2"),
-        "línea meta con temporada y episodio"
-    );
-    assert!(body.contains("Episodio anterior"));
-    assert!(body.contains("href=\"/podcast/ep-uno/\" rel=\"prev\""));
-    assert!(body.contains("Episodio siguiente"));
-    assert!(body.contains("href=\"/podcast/ep-tres/\" rel=\"next\""));
-    assert!(body.contains("<h1"), "el detalle mantiene el h1");
-    assert!(
-        !body.contains("episode-date"),
-        "la fecha ISO cruda desaparece del detalle"
-    );
-
-    let first = norm(
-        &server
-            .get("/podcast/ep-uno/")
+            .get("/podcast/ep-sin-player/")
             .await
             .assert_status_ok()
             .text(),
     );
     assert!(
-        !first.contains("Episodio anterior"),
-        "el primer episodio no tiene anterior"
+        !body.contains("atareao-podcast-player"),
+        "sin audio no hay player: {body}"
     );
-    assert!(first.contains("Episodio siguiente"));
-
-    let last = norm(
-        &server
-            .get("/podcast/ep-tres/")
-            .await
-            .assert_status_ok()
-            .text(),
-    );
-    assert!(last.contains("Episodio anterior"));
-    assert!(!last.contains("Episodio siguiente"));
+    assert!(!body.contains("<audio"), "sin <audio>: {body}");
+    // El resto del detalle sigue.
+    assert!(body.contains("Episodio Sin Player"));
 }
 
 #[tokio::test]
-async fn nav_vecinos_sigue_fechas_de_publicacion_no_numeros() {
-    // Patrón real de producción: numeración y fechas no coinciden (episodio
-    // #819 publicado después del #859). La referencia (WP) navega por fecha:
-    // anterior = más antiguo, siguiente = más reciente.
-    // FASE 3: el detalle pasa a adyacencia por número; este test se actualizará
-    // entonces (spec: «Prev/next por número pese al cruce de fechas»).
+async fn nav_vecinos_por_numero_aunque_cruce_fechas() {
+    // Spec Fase 3: adyacencia por NÚMERO (season→number), no por fecha.
+    // Cruce: ep-a nº1 publicado el 25, ep-b nº2 el 20, ep-c nº3 el 22.
     let (server, _dir, db) = create_test_server().await;
     let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
     seed_episode(
@@ -837,27 +943,31 @@ async fn nav_vecinos_sigue_fechas_de_publicacion_no_numeros() {
     )
     .await;
 
-    // ep-b (fecha 11-20): es la más antigua → sin anterior; siguiente = ep-c.
+    // ep-b (nº2): anterior = ep-a (nº1) aunque ep-b sea la más antigua por
+    // fecha; siguiente = ep-c (nº3).
     let body = norm(&server.get("/podcast/ep-b/").await.assert_status_ok().text());
     assert!(
-        !body.contains("Episodio anterior"),
-        "ep-b es la más antigua por fecha, aunque no la menor por número: {body}"
+        body.contains("href=\"/podcast/ep-a/\" rel=\"prev\""),
+        "prev por número pese al cruce de fechas: {body}"
     );
-    assert!(body.contains("href=\"/podcast/ep-c/\" rel=\"next\""));
+    assert!(
+        body.contains("href=\"/podcast/ep-c/\" rel=\"next\""),
+        "next por número: {body}"
+    );
 
-    // ep-a (fecha 11-25): la más reciente → anterior = ep-c (11-22), sin siguiente.
-    let body_a = norm(&server.get("/podcast/ep-a/").await.assert_status_ok().text());
-    assert!(body_a.contains("href=\"/podcast/ep-c/\" rel=\"prev\""));
-    assert!(!body_a.contains("Episodio siguiente"));
+    // ep-a (nº1): extremo izquierdo → sin nav-previous.
+    let a = norm(&server.get("/podcast/ep-a/").await.assert_status_ok().text());
+    assert!(!a.contains("nav-previous"), "nº1 sin anterior: {a}");
+    assert!(a.contains("href=\"/podcast/ep-b/\" rel=\"next\""));
 
-    // ep-c (fecha 11-22): anterior = ep-b (11-20), siguiente = ep-a (11-25).
-    let body_c = norm(&server.get("/podcast/ep-c/").await.assert_status_ok().text());
-    assert!(body_c.contains("href=\"/podcast/ep-b/\" rel=\"prev\""));
-    assert!(body_c.contains("href=\"/podcast/ep-a/\" rel=\"next\""));
+    // ep-c (nº3): extremo derecho → sin nav-next.
+    let c = norm(&server.get("/podcast/ep-c/").await.assert_status_ok().text());
+    assert!(c.contains("href=\"/podcast/ep-b/\" rel=\"prev\""));
+    assert!(!c.contains("nav-next"), "nº3 sin siguiente: {c}");
 }
 
 #[tokio::test]
-async fn detalle_podcast_meta_incluye_duracion_formateada() {
+async fn nav_vecinos_con_badge_extracto_y_subtitulos() {
     let (server, _dir, db) = create_test_server().await;
     let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
     seed_episode(
@@ -865,10 +975,10 @@ async fn detalle_podcast_meta_incluye_duracion_formateada() {
         sid,
         1,
         1,
-        "ep-con-audio",
-        "Episodio Con Audio",
+        "ep-nav-uno",
+        "Episodio Uno",
         "2026-11-19 10:00:00",
-        r#"{"audio":{"url":"https://example.com/a.mp3","duration":3725},"video":null,"software":null,"gist_id":null,"toc":[],"custom":{}}"#,
+        "{}",
         None,
     )
     .await;
@@ -877,33 +987,208 @@ async fn detalle_podcast_meta_incluye_duracion_formateada() {
         sid,
         2,
         1,
-        "ep-sin-audio",
-        "Episodio Sin Audio",
+        "ep-nav-dos",
+        "Episodio Dos",
         "2026-11-20 10:00:00",
         "{}",
         None,
     )
     .await;
 
-    let body = server
-        .get("/podcast/ep-con-audio/")
-        .await
-        .assert_status_ok()
-        .text();
-    assert!(
-        body.contains("Duración: 1:02:05"),
-        "3725 s → 1:02:05 en la línea meta"
+    let body = norm(
+        &server
+            .get("/podcast/ep-nav-uno/")
+            .await
+            .assert_status_ok()
+            .text(),
     );
+    // Nav rico real: post-navigation + subtítulos + badge nº + extracto.
+    assert!(
+        body.contains("post-navigation") && body.contains("Navegación entre episodios"),
+        "nav real con aria-label: {body}"
+    );
+    assert!(
+        body.contains("nav-subtitle") && body.contains("Siguiente"),
+        "subtitle: {body}"
+    );
+    assert!(
+        body.contains("chapter-number-badge\">2<"),
+        "badge con el número del vecino: {body}"
+    );
+    assert!(
+        body.contains("nav-desc") && body.contains("Resumen de Episodio Dos"),
+        "extracto del vecino: {body}"
+    );
+}
 
-    let body2 = server
-        .get("/podcast/ep-sin-audio/")
+#[tokio::test]
+async fn detalle_podcast_duracion_hh_mm_ss_con_cero() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-d1425",
+        "Ep A",
+        "2026-11-19 10:00:00",
+        META_1425,
+        None,
+    )
+    .await;
+    seed_episode(
+        &db,
+        sid,
+        2,
+        1,
+        "ep-d3725",
+        "Ep B",
+        "2026-11-20 10:00:00",
+        META_3725,
+        None,
+    )
+    .await;
+    seed_episode(
+        &db,
+        sid,
+        3,
+        1,
+        "ep-dnone",
+        "Ep C",
+        "2026-11-21 10:00:00",
+        "{}",
+        None,
+    )
+    .await;
+
+    let b1 = server
+        .get("/podcast/ep-d1425/")
         .await
         .assert_status_ok()
         .text();
     assert!(
-        !body2.contains("Duración:"),
-        "sin audio no se muestra duración"
+        b1.contains("<strong>Duración:</strong> 00:23:45"),
+        "1425 s → 00:23:45: {b1}"
     );
+    let b2 = server
+        .get("/podcast/ep-d3725/")
+        .await
+        .assert_status_ok()
+        .text();
+    assert!(
+        b2.contains("<strong>Duración:</strong> 01:02:05"),
+        "3725 s → 01:02:05 (horas con cero): {b2}"
+    );
+    let b3 = server
+        .get("/podcast/ep-dnone/")
+        .await
+        .assert_status_ok()
+        .text();
+    assert!(
+        !b3.contains("Duración:"),
+        "sin duración no se renderiza el span: {b3}"
+    );
+}
+
+#[tokio::test]
+async fn comentario_fecha_dia_semana_y_hora() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-com",
+        "Episodio Com",
+        "2026-10-01 10:00:00",
+        "{}",
+        None,
+    )
+    .await;
+    let ep_id = episode_id_by_slug(&db, "ep-com").await;
+    seed_comment(
+        &db,
+        ep_id,
+        "Oscar Torrente Artero",
+        "approved",
+        "2026-10-03 12:46:56",
+    )
+    .await;
+
+    let body = norm(
+        &server
+            .get("/podcast/ep-com/")
+            .await
+            .assert_status_ok()
+            .text(),
+    );
+    assert!(
+        body.contains("sábado, 03 de octubre de 2026 a las 12:46"),
+        "fecha de comentario con día de semana y hora (paridad real): {body}"
+    );
+}
+
+#[tokio::test]
+async fn honeypot_comentario_se_rechaza_sin_persistir() {
+    let (server, _dir, db) = create_test_server().await;
+    let sid = ensure_series(&db, "podcast", "podcast", "Podcast").await;
+    seed_episode(
+        &db,
+        sid,
+        1,
+        1,
+        "ep-hp",
+        "Episodio HP",
+        "2026-11-19 10:00:00",
+        "{}",
+        None,
+    )
+    .await;
+    let ep_id = episode_id_by_slug(&db, "ep-hp").await;
+
+    // POST con el honeypot (campo «website») relleno → mismo flujo de éxito
+    // que un comentario válido (303 → #comments) pero NO persiste.
+    let resp = server
+        .post("/podcast/ep-hp/comments/")
+        .form(&[
+            ("author_name", "Bot"),
+            ("content_md", "buy cheap stuff"),
+            ("website", "http://spam.example"),
+        ])
+        .await;
+    assert_eq!(resp.status_code().as_u16(), 303, "mismo flujo de éxito");
+    assert!(
+        resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|l| l.ends_with("/podcast/ep-hp/#comments")),
+        "redirect idéntico al de un comentario válido"
+    );
+    let n1: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM comments WHERE episode_id = ?")
+        .bind(ep_id)
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n1, 0, "honeypot relleno no persiste");
+
+    // POST con honeypot vacío → persiste (303 también).
+    let resp2 = server
+        .post("/podcast/ep-hp/comments/")
+        .form(&[
+            ("author_name", "Ana"),
+            ("content_md", "hola"),
+            ("website", ""),
+        ])
+        .await;
+    assert_eq!(resp2.status_code().as_u16(), 303);
+    let n2: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM comments WHERE episode_id = ?")
+        .bind(ep_id)
+        .fetch_one(&db.read_pool)
+        .await
+        .unwrap();
+    assert_eq!(n2, 1, "comentario válido persiste");
 }
 
 #[tokio::test]
@@ -924,6 +1209,10 @@ async fn imagen_destacada_en_detalle_con_og_image() {
     .await;
 
     let det = norm(&server.get("/podcast/ep-uno/").await.text());
+    assert!(
+        det.contains("post-thumbnail"),
+        "figura post-thumbnail real: {det}"
+    );
     assert!(
         det.contains("src=\"/wp-content/uploads/2026/12/e855_sqr-1200x1200.jpg\""),
         "detalle con figura: {det}"

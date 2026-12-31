@@ -50,8 +50,8 @@ body{font-family:var(--font-primary);font-size:1.1rem;line-height:1.6;color:var(
 body,.site-header,.nav-search-box,article,.site-footer{transition:background-color .25s ease,color .25s ease,border-color .25s ease}
 
 /* Contenedor principal (real: .site-main; main.css pone 42rem — esto gana
-   por orden de hoja; las clases main.podcast-main-* de podcast.css siguen
-   ganando por especificidad) */
+   por orden de hoja; el detalle podcast usa este mismo ancho de 900px,
+   paridad real) */
 main{max-width:var(--max-width);width:100%;margin:0 auto;padding:var(--spacing-unit)}
 
 /* ── Cabecera ── */

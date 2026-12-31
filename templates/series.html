@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% if series.type == 'podcast' %}<link rel="stylesheet" href="/static/css/podcast.css">{% endif %}{% endblock %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% if series.type == 'podcast' %}<link rel="stylesheet" href="/static/css/podcast.css"><script src="/static/js/player.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 {% if series.type == 'podcast' %}
 {# Paridad con el real de atareao.es (atareao-theme v1.30.0): cabecera
@@ -58,9 +58,12 @@
           <source src="{{ ep.audio_url }}" type="audio/mpeg">
         </audio>
         <div class="simple-podcast-controls">
-          <button class="podcast-play-btn" type="button" data-player-id="podcast-player-{{ ep.id }}" aria-label="Reproducir">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <button class="podcast-play-btn" type="button" data-player-id="podcast-player-{{ ep.id }}" aria-label="Reproducir" data-playing="false">
+            <svg class="icon-play" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <polygon points="6 3 20 12 6 21 6 3"/>
+            </svg>
+            <svg class="icon-pause" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
             </svg>
           </button>
           <div class="podcast-progress">

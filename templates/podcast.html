@@ -1,34 +1,105 @@
 {% extends "base.html" %}
-{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}<link rel="stylesheet" href="/static/css/podcast.css">{% endblock %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}<link rel="stylesheet" href="/static/css/podcast.css">{% if episode.audio_url %}<script src="/static/js/player.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <article class="episode-detail podcast-single">
-  {# Paridad atareao.es: h1 + imagen destacada (cuando exista el backfill de #}
-  {# featured_media_id) + línea podcast-meta. La fecha ISO cruda y el enlace #}
-  {# a serie ya no se muestran (la referencia no los lleva).               #}
-  <header class="podcast-single-header">
-    <h1 class="podcast-single-title">{{ episode.title }}</h1>
-    {% if episode.image_url %}
-    <figure class="podcast-single-thumb"><img src="{{ episode.image_url }}" alt="" loading="lazy"></figure>
-    {% endif %}
-    <p class="podcast-meta">Temporada {{ episode.season }} · Episodio {{ episode.number }}{% if episode.duration_display %} · Duración: {{ episode.duration_display }}{% endif %}</p>
+  {# Paridad atareao.es (Fase 3): entry-title + entry-meta real (fecha día- #}
+  {# semana con cero inicial, autor plano, duración HH:MM:SS, count de     #}
+  {# comentarios), player custom, post-thumbnail, contenido, post-         #}
+  {# navigation por número y comentarios con fecha ES + honeypot.          #}
+  <header class="entry-header">
+    <h1 class="entry-title">{{ episode.title }}</h1>
+    <div class="entry-meta">
+      {% if episode.published_at %}
+      <span class="posted-on"><time class="entry-date published updated" datetime="{{ episode.published_at }}">{{ episode.published_at_meta }}</time></span>
+      {% endif %}
+      <span class="author vcard">{{ author }}</span>
+      {% if episode.duration_display %}
+      <span class="duration"><strong>Duración:</strong> {{ episode.duration_display }}</span>
+      {% endif %}
+      {% if comments_enabled %}
+      <span class="entry-comments"><a href="#comments" class="entry-comments-inner"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="entry-comments-count">{% if comment_count == 1 %}1 comentario{% else %}{{ comment_count }} comentarios{% endif %}</span></a></span>
+      {% endif %}
+    </div>
   </header>
+
+  {% if episode.audio_url %}
+  {# Player custom del real (plugin atareao-functionality): markup portado #}
+  {# de /tmp/real-detail.html; los dashicons se sustituyen por SVG inline. #}
+  <div class="atareao-podcast-player" data-player-id="podcast-player-{{ episode.id }}">
+    <div class="podcast-player-custom">
+      <audio id="podcast-player-{{ episode.id }}" preload="metadata" class="podcast-audio-element">
+        <source src="{{ episode.audio_url }}" type="audio/mpeg">
+      </audio>
+      <div class="podcast-controls">
+        <div class="podcast-controls-left">
+          <div class="podcast-controls-all">
+            <select class="podcast-speed" aria-label="Velocidad de reproducción">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+            <button class="podcast-btn podcast-skip podcast-backward" type="button" aria-label="Retroceder 30 segundos" title="Retroceder 30s"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"/></svg><span class="podcast-skip-label">30</span></button>
+            <button class="podcast-btn podcast-play-pause" type="button" aria-label="Reproducir/Pausar" data-playing="false"><svg class="icon-play" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><svg class="icon-pause" xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
+            <button class="podcast-btn podcast-skip podcast-forward" type="button" aria-label="Avanzar 30 segundos" title="Avanzar 30s"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"/></svg><span class="podcast-skip-label">30</span></button>
+            <div class="podcast-volume-control">
+              <button class="podcast-btn podcast-mute" type="button" aria-label="Volumen" aria-pressed="false" data-muted="false"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>
+              <input type="range" class="podcast-volume" min="0" max="100" value="100" aria-label="Volumen">
+            </div>
+          </div>
+        </div>
+        <div class="podcast-controls-center">
+          <div class="podcast-progress-container">
+            <div class="podcast-progress-bar"><div class="podcast-progress-filled" style="width: 0%;"></div></div>
+          </div>
+        </div>
+        <div class="podcast-controls-right">
+          <div class="podcast-controls-time">
+            <span class="podcast-time podcast-current-time">0:00</span>
+            <span class="podcast-time-separator">/</span>
+            <span class="podcast-time podcast-duration">0:00</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if episode.image_url %}
+  <div class="post-thumbnail"><img src="{{ episode.image_url }}" alt="{{ episode.title }}" loading="lazy" decoding="async"></div>
+  {% endif %}
 
   <section class="episode-content">
     {{ episode.content_html | safe }}
   </section>
 
   {% if prev_episode or next_episode %}
-  <nav class="podcast-navigation" aria-label="Navegación de episodios">
-    <div class="podcast-navigation-link-previous">
+  <nav class="post-navigation" aria-label="Navegación entre episodios">
+    <div class="nav-links">
       {% if prev_episode %}
-      <span class="podcast-navigation-link__label">Episodio anterior</span>
-      <a href="{{ prev_episode.url }}" rel="prev">{{ prev_episode.title }}</a>
+      <div class="nav-previous">
+        <a href="{{ prev_episode.url }}" rel="prev">
+          <span class="nav-arrow" aria-hidden="true">&lt;</span>
+          <span class="nav-content">
+            <span class="nav-subtitle">Anterior</span>
+            <span class="nav-title"><span class="chapter-number-badge">{{ prev_episode.number }}</span> {{ prev_episode.title }}</span>
+            {% if prev_episode.excerpt %}<span class="nav-desc">{{ prev_episode.excerpt }}</span>{% endif %}
+          </span>
+        </a>
+      </div>
       {% endif %}
-    </div>
-    <div class="podcast-navigation-link-next">
       {% if next_episode %}
-      <span class="podcast-navigation-link__label">Episodio siguiente</span>
-      <a href="{{ next_episode.url }}" rel="next">{{ next_episode.title }}</a>
+      <div class="nav-next">
+        <a href="{{ next_episode.url }}" rel="next">
+          <span class="nav-content">
+            <span class="nav-subtitle">Siguiente</span>
+            <span class="nav-title"><span class="chapter-number-badge">{{ next_episode.number }}</span> {{ next_episode.title }}</span>
+            {% if next_episode.excerpt %}<span class="nav-desc">{{ next_episode.excerpt }}</span>{% endif %}
+          </span>
+        </a>
+      </div>
       {% endif %}
     </div>
   </nav>
@@ -45,7 +116,7 @@
           {% if c.author_url %}<a href="{{ c.author_url }}" rel="nofollow ugc noopener">{{ c.author_name }}</a>{% else %}{{ c.author_name }}{% endif %}
           {% if c.is_federated %}<span class="comment-fed" style="font-size:.8rem; color:#6b7280; font-weight:400;"> · fediverse</span>{% endif %}
         </span>
-        <time class="comment-date" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
+        <time class="comment-date" datetime="{{ c.created_at_iso }}" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
         {% if comments_enabled %}
         <button type="button" class="comment-reply-btn" data-reply-to="{{ c.id }}" data-reply-name="{{ c.author_name }}" style="margin-left:auto; font-size:.85rem; background:none; border:1px solid #d1d5db; border-radius:.4rem; padding:.15rem .5rem; cursor:pointer;">Responder</button>
         {% endif %}
@@ -77,6 +148,8 @@
     <form class="comment-form" action="{{ comment_action }}" method="post" aria-label="Formulario de comentarios" style="margin-top:1rem; display:grid; gap:.6rem; max-width:42rem;">
       <p class="comment-form-note" id="comment-form-note" style="margin:0; color:#374151;">Deja un comentario. Se publicará tras revisión.</p>
       <input type="hidden" name="parent_id" id="comment-parent-id" value="">
+      {# Honeypot anti-spam: oculto a humanos, los bots lo rellenan. #}
+      <span style="position:absolute;left:-9999px;top:-9999px;" aria-hidden="true"><label for="comment-website">Website</label><input id="comment-website" name="website" type="text" tabindex="-1" autocomplete="off" value=""></span>
 
       <label for="comment-name">Nombre</label>
       <input id="comment-name" name="author_name" type="text" autocomplete="name" required>
