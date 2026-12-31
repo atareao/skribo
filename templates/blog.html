@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}<link rel="stylesheet" href="/static/css/podcast.css">{% endblock %}
+{% block content %}
+{# Archive /blog/ (D1=1b): TODOS los posts publicados cross-serie (podcasts +
+   artículos + software + shows), orden desc por fecha, 6/página. Paridad con
+   el /blog/ real (atareao-theme v1.30.0): cabecera page-header «Blog — N
+   entradas», grid posts-grid de cards article.podcast-card SIN player ni
+   overlay de nº (thumb 120 + título + fecha con día de semana + descripción),
+   paginación numerada estilo WordPress. Markup y CSS portados de
+   /tmp/real-blog.html y /tmp/real-blog200.html. #}
+<header class="page-header">
+  <div class="archive-intro">
+    <h1 class="page-title">Blog</h1> — {{ blog_total }} entradas
+  </div>
+</header>
+{% if blog_cards and blog_cards|length > 0 %}
+<div class="posts-grid posts-grid-podcast">
+  {% for card in blog_cards %}
+  <article id="post-{{ card.id }}" class="podcast-card post-{{ card.id }} type-{{ card.series_type }} status-publish{% if card.thumb_url %} has-post-thumbnail{% endif %} hentry" data-url="{{ card.url }}">
+    <div class="podcast-archive-layout">
+      {% if card.thumb_url %}
+      <div class="podcast-thumbnail">
+        <a href="{{ card.url }}">
+          <img width="120" height="120" src="{{ card.thumb_url }}" class="attachment-thumbnail size-thumbnail wp-post-image" alt="{{ card.title }}" decoding="async" loading="lazy">
+        </a>
+      </div>
+      {% endif %}
+      <div class="podcast-info">
+        <header class="entry-header">
+          <div class="podcast-header-row">
+            <div class="podcast-left-col">
+              <div class="podcast-title-row">
+                <h2 class="entry-title"><a href="{{ card.url }}" rel="bookmark">{{ card.title }}</a></h2>
+              </div>
+              <div class="podcast-date">{{ card.published_at_display }}</div>
+              <div class="entry-meta"></div>
+            </div>
+          </div>
+        </header>
+      </div>
+    </div>
+    {% if card.summary %}
+    <div class="podcast-description"><p>{{ card.summary }}</p></div>
+    {% endif %}
+    <div class="podcast-meta"></div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="podcast-empty">Todavía no hay entradas publicadas.</p>
+{% endif %}
+{% if total_pages > 1 %}
+<nav class="navigation pagination" aria-label="Paginación de entradas">
+  <h2 class="screen-reader-text">Paginación de entradas</h2>
+  <div class="nav-links">
+    {% if has_prev %}<a class="prev page-numbers" href="{{ prev_url }}">&lt;</a>{% endif %}
+    {% for item in page_numbers %}
+      {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
+      {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
+      {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
+    {% endfor %}
+    {% if has_next %}<a class="next page-numbers" href="{{ next_url }}">&gt;</a>{% endif %}
+  </div>
+</nav>
+{% endif %}
+{% endblock %}

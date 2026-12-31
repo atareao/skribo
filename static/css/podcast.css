@@ -169,8 +169,9 @@
 .posts-grid{display:grid;grid-template-columns:1fr;gap:calc(var(--spacing-unit) * 2);margin-top:calc(var(--spacing-unit) * 1.5)}
 .posts-grid-podcast{margin-left:auto;margin-right:auto}
 
-/* Cabecera del archivo (real: .post-type-archive-podcast .page-header). */
-.post-type-archive-podcast .page-header{border-bottom:none;padding-bottom:0;margin-bottom:0}
+/* Cabecera del archivo (real: .post-type-archive-podcast .page-header). El
+   archive /blog/ (.post-type-archive-blog) reutiliza el mismo reset. */
+.post-type-archive-podcast .page-header,.post-type-archive-blog .page-header{border-bottom:none;padding-bottom:0;margin-bottom:0}
 .page-title{font-size:2rem;margin:0}
 .archive-intro{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--border-radius);padding:calc(var(--spacing-unit) * .75) calc(var(--spacing-unit) * 1.5);margin-bottom:calc(var(--spacing-unit) * 1);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5)}
 .archive-intro p{margin:0;font-size:1rem;line-height:1.7;color:var(--color-text-muted,var(--color-text))}
@@ -218,11 +219,12 @@
 .podcast-time-display{flex-shrink:0;font-size:.8125rem;color:var(--color-text-light);font-variant-numeric:tabular-nums;min-width:85px}
 
 /* Paginación plana (nav.navigation.pagination): el theme real la estiliza
-   con la clase genérica .pagination (prefijada para ganar a main.css). */
-.post-type-archive-podcast .pagination{display:flex;justify-content:center;gap:.5rem;margin-top:calc(var(--spacing-unit) * 2);flex-wrap:wrap}
-.post-type-archive-podcast .pagination a,.post-type-archive-podcast .pagination span{display:inline-block;padding:.5rem 1rem;background-color:var(--color-surface);color:var(--color-text);text-decoration:none;border-radius:var(--border-radius);border:1px solid var(--color-border);transition:all var(--transition)}
-.post-type-archive-podcast .pagination a:hover,.post-type-archive-podcast .pagination .current{background-color:var(--color-primary);color:#fff;border-color:var(--color-primary)}
-.post-type-archive-podcast .pagination .dots{padding:.5rem .25rem;background:none;border-color:transparent}
+   con la clase genérica .pagination (prefijada para ganar a main.css). El
+   archive /blog/ (.post-type-archive-blog) reutiliza el mismo estilo. */
+.post-type-archive-podcast .pagination,.post-type-archive-blog .pagination{display:flex;justify-content:center;gap:.5rem;margin-top:calc(var(--spacing-unit) * 2);flex-wrap:wrap}
+.post-type-archive-podcast .pagination a,.post-type-archive-podcast .pagination span,.post-type-archive-blog .pagination a,.post-type-archive-blog .pagination span{display:inline-block;padding:.5rem 1rem;background-color:var(--color-surface);color:var(--color-text);text-decoration:none;border-radius:var(--border-radius);border:1px solid var(--color-border);transition:all var(--transition)}
+.post-type-archive-podcast .pagination a:hover,.post-type-archive-podcast .pagination .current,.post-type-archive-blog .pagination a:hover,.post-type-archive-blog .pagination .current{background-color:var(--color-primary);color:#fff;border-color:var(--color-primary)}
+.post-type-archive-podcast .pagination .dots,.post-type-archive-blog .pagination .dots{padding:.5rem .25rem;background:none;border-color:transparent}
 
 /* Nav de temporadas: prev / dropdown + recuento / next. */
 .page-navigation{max-width:100%;margin:calc(var(--spacing-unit) * 1) auto;padding:calc(var(--spacing-unit) * .75);background:var(--color-surface);border-radius:var(--border-radius);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5)}
@@ -287,6 +289,6 @@
    prefers-color-scheme, sino el tema explícito del toggle). Variables
    --color-* definidas en site.css (paleta del theme real); el detalle
    (Fase 3) usa solo variables, así que se adapta solo. */
-[data-theme="dark"] .post-type-archive-podcast .pagination a,[data-theme="dark"] .post-type-archive-podcast .pagination span{background-color:var(--color-surface);color:var(--color-text);border-color:var(--color-border)}
-[data-theme="dark"] .post-type-archive-podcast .pagination a:hover,[data-theme="dark"] .post-type-archive-podcast .pagination .current{background-color:var(--color-primary);border-color:var(--color-primary);color:#fff}
-[data-theme="dark"] .post-type-archive-podcast .pagination .dots{background:none;border-color:transparent}
+[data-theme="dark"] .post-type-archive-podcast .pagination a,[data-theme="dark"] .post-type-archive-podcast .pagination span,[data-theme="dark"] .post-type-archive-blog .pagination a,[data-theme="dark"] .post-type-archive-blog .pagination span{background-color:var(--color-surface);color:var(--color-text);border-color:var(--color-border)}
+[data-theme="dark"] .post-type-archive-podcast .pagination a:hover,[data-theme="dark"] .post-type-archive-podcast .pagination .current,[data-theme="dark"] .post-type-archive-blog .pagination a:hover,[data-theme="dark"] .post-type-archive-blog .pagination .current{background-color:var(--color-primary);border-color:var(--color-primary);color:#fff}
+[data-theme="dark"] .post-type-archive-podcast .pagination .dots,[data-theme="dark"] .post-type-archive-blog .pagination .dots{background:none;border-color:transparent}
