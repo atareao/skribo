@@ -4,10 +4,13 @@
 //! - GET /contactar/ → renderiza el formulario real (Nombre o Email + Contenido +
 //!   honeypot `atareao_website` + captcha aritmética firmada con HMAC)
 //! - POST /contactar/ → honeypot → captcha → valida → rate-limita (5/hr por IP
-//!   hash) → envía (webhook > SMTP > 500)
+//!   hash) → envía una notificación vía Valet (`POST /api/notifications`)
 //! - GET/POST /contacto/ → 301 permanente a /contactar/ (ruta legacy preservada)
 //! - Honeypot lleno → éxito silencioso (303), sin rate-limit, sin envío
 //! - ?sent=1 → feedback de éxito; ?error=captcha|validation → feedback de error
+//!
+//! El envío reutiliza la integración Valet ya existente en settings
+//! (`valet.endpoint` + `valet.api_key`); no hay settings propios de contacto ni SMTP.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -27,16 +30,12 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
-use url::Url;
 use validator::Validate;
 
-use crate::config::settings::ContactSettings;
+use crate::config::settings::ValetSettings;
 use crate::public::templates::render_template;
 use crate::web::AppState;
 use serde_json::json;
-
-/// Puerto SMTP por defecto (STARTTLS estándar).
-const DEFAULT_SMTP_PORT: u16 = 587;
 
 /// Formulario de contacto recibido del usuario (paridad con el form real de
 /// atareao.es: campo combinado "Nombre o Email" + "Contenido" + honeypot
@@ -87,25 +86,23 @@ struct ContactErrorResponse {
 /// Trait para enviar notificaciones de contacto (testable, swappable)
 #[async_trait::async_trait]
 pub trait ContactSender: Send + Sync + 'static {
-    /// Envía el formulario de contacto. Devuelve Ok(()) si se envió (o se intentó),
-    /// Err si la configuración no está disponible.
+    /// Envía el formulario de contacto. Devuelve Ok(()) si se envió, Err si
+    /// Valet no está configurado o el envío falla.
     async fn send(
         &self,
         form: &ContactForm,
         ip_hash: &str,
-        config: &ContactSettings,
+        config: &ValetSettings,
     ) -> Result<(), ContactSendError>;
 }
 
 /// Errores al enviar contacto
 #[derive(Debug, thiserror::Error)]
 pub enum ContactSendError {
-    #[error("No hay configuración de contacto (ni webhook ni SMTP)")]
+    #[error("Valet no configurado (activa Valet en ajustes y define endpoint y API key)")]
     NotConfigured,
-    #[error("Error enviando por webhook: {0}")]
-    Webhook(String),
-    #[error("Error enviando por SMTP: {0}")]
-    Smtp(String),
+    #[error("Error enviando a Valet: {0}")]
+    Valet(String),
 }
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -292,239 +289,99 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Implementación: Webhook sender
-pub struct WebhookSender {
+/// Implementación: envío vía Valet (`POST /api/notifications` con Bearer ingest
+/// token). Reutiliza la integración Valet existente (`valet.endpoint` +
+/// `valet.api_key`); no hay settings propios de contacto.
+pub struct ValetSender {
     client: reqwest::Client,
 }
 
-impl WebhookSender {
+impl ValetSender {
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::new(),
         }
     }
+
+    /// Límite de Valet para `message` en bytes (tras trim); ver
+    /// valet/docs/api-notifications.md. Más largo → Valet responde 400.
+    const MESSAGE_MAX_BYTES: usize = 4096;
+
+    /// URL de notificaciones desde el endpoint base de Valet. Si el endpoint ya
+    /// trae la ruta `/api/notifications`, no la duplica.
+    fn notifications_url(endpoint: &str) -> String {
+        let base = endpoint.trim_end_matches('/');
+        if base.ends_with("/api/notifications") {
+            base.to_string()
+        } else {
+            format!("{base}/api/notifications")
+        }
+    }
+
+    /// Recorta a máx. `max_bytes` bytes sin partir caracteres UTF-8. Valet
+    /// cuenta bytes y el formulario cuenta caracteres; esto garantiza que Valet
+    /// acepte el mensaje aunque el contenido sea multibyte.
+    fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
+        if s.len() <= max_bytes {
+            return s;
+        }
+        let mut end = max_bytes;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        &s[..end]
+    }
 }
 
-impl Default for WebhookSender {
+impl Default for ValetSender {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Valida URL de webhook en runtime (defensa en profundidad): solo HTTPS, host público.
-pub fn validate_webhook_url_runtime(url: &str) -> Result<(), ContactSendError> {
-    let parsed = Url::parse(url)
-        .map_err(|_| ContactSendError::Webhook("URL de webhook inválida".to_string()))?;
-
-    if parsed.scheme() != "https" {
-        return Err(ContactSendError::Webhook(
-            "Webhook debe usar HTTPS".to_string(),
-        ));
-    }
-
-    if let Some(raw_host) = parsed.host_str() {
-        // host_str() puede devolver IPv6 entre corchetes ("[::1]"): normalizar.
-        let host = raw_host.trim_start_matches('[').trim_end_matches(']');
-        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-            match ip {
-                std::net::IpAddr::V4(ipv4) => {
-                    if ipv4.is_loopback()
-                        || ipv4.is_private()
-                        || ipv4.is_link_local()
-                        || ipv4.is_unspecified()
-                        || ipv4.is_broadcast()
-                    {
-                        return Err(ContactSendError::Webhook(
-                            "Host IP no permitido (loopback/privada/link-local)".to_string(),
-                        ));
-                    }
-                }
-                std::net::IpAddr::V6(ipv6) => {
-                    let o = ipv6.octets();
-                    // fe80::/10 link-local y fc00::/7 ULA (equivalente IPv6 a "privada")
-                    let is_link_local_v6 = o[0] == 0xfe && o[1] & 0xc0 == 0x80;
-                    let is_ula_v6 = o[0] & 0xfe == 0xfc;
-                    if ipv6.is_loopback() || is_link_local_v6 || is_ula_v6 || ipv6.is_unspecified()
-                    {
-                        return Err(ContactSendError::Webhook(
-                            "Host IP no permitido (loopback/link-local)".to_string(),
-                        ));
-                    }
-                }
-            }
-        } else if host.eq_ignore_ascii_case("localhost") {
-            return Err(ContactSendError::Webhook(
-                "Host 'localhost' no permitido".to_string(),
-            ));
-        }
-    } else {
-        return Err(ContactSendError::Webhook("Host requerido".to_string()));
-    }
-
-    Ok(())
-}
-
 #[async_trait::async_trait]
-impl ContactSender for WebhookSender {
+impl ContactSender for ValetSender {
     async fn send(
         &self,
         form: &ContactForm,
         ip_hash: &str,
-        config: &ContactSettings,
+        config: &ValetSettings,
     ) -> Result<(), ContactSendError> {
-        let webhook_url = config
-            .webhook_url
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
+        if !config.enabled || config.endpoint.trim().is_empty() || config.api_key.trim().is_empty()
+        {
+            return Err(ContactSendError::NotConfigured);
+        }
 
-        // Defensa en profundidad: re-validar antes del POST
-        validate_webhook_url_runtime(webhook_url)?;
-
-        let payload = serde_json::json!({
-            "name_email": form.contact_name_email,
-            "content": form.contact_content,
-            "ip_hash": ip_hash,
+        let url = Self::notifications_url(config.endpoint.trim());
+        let payload = json!({
+            "title": format!("Contacto: {}", form.contact_name_email),
+            "message": Self::truncate_bytes(form.contact_content.trim(), Self::MESSAGE_MAX_BYTES),
+            "origin": "skribo",
+            "author": "skribo",
+            "level": "info",
+            "metadata": {
+                "name_email": form.contact_name_email,
+                "ip_hash": ip_hash,
+            },
         });
 
         let resp = self
             .client
-            .post(webhook_url)
+            .post(&url)
+            .bearer_auth(config.api_key.trim())
             .json(&payload)
             .send()
             .await
-            .map_err(|e| ContactSendError::Webhook(e.to_string()))?;
+            .map_err(|e| ContactSendError::Valet(e.to_string()))?;
 
         if !resp.status().is_success() {
-            return Err(ContactSendError::Webhook(format!("HTTP {}", resp.status())));
+            return Err(ContactSendError::Valet(format!(
+                "Valet respondió HTTP {}",
+                resp.status()
+            )));
         }
 
         Ok(())
-    }
-}
-
-/// Implementación: SMTP sender (usa lettre)
-pub struct SmtpSender;
-
-impl SmtpSender {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl Default for SmtpSender {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait::async_trait]
-impl ContactSender for SmtpSender {
-    async fn send(
-        &self,
-        form: &ContactForm,
-        _ip_hash: &str,
-        config: &ContactSettings,
-    ) -> Result<(), ContactSendError> {
-        let host = config
-            .smtp_host
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
-        let port = config.smtp_port.unwrap_or(DEFAULT_SMTP_PORT);
-        let user = config
-            .smtp_user
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
-        let pass = config
-            .smtp_pass
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
-        let from = config
-            .smtp_from
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
-        let to = config
-            .email_to
-            .as_deref()
-            .ok_or(ContactSendError::NotConfigured)?;
-
-        use lettre::{
-            message::{header::ContentType, Mailbox, Message},
-            transport::smtp::authentication::Credentials,
-            AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
-        };
-
-        let email: Mailbox = from
-            .parse()
-            .map_err(|e| ContactSendError::Smtp(format!("from_email inválido: {}", e)))?;
-        let to_mailbox: Mailbox = to
-            .parse()
-            .map_err(|e| ContactSendError::Smtp(format!("to_email inválido: {}", e)))?;
-
-        let mut builder = Message::builder()
-            .from(email)
-            .to(to_mailbox)
-            .subject("[Contacto] Mensaje web")
-            .header(ContentType::TEXT_PLAIN);
-        // Si el campo "Nombre o Email" es un email válido, habilita Reply-To
-        // para poder responder directamente al remitente.
-        if let Ok(reply) = form.contact_name_email.parse::<Mailbox>() {
-            builder = builder.reply_to(reply);
-        }
-        let message = builder
-            .body(format!(
-                "De: {}\n\n{}",
-                form.contact_name_email, form.contact_content
-            ))
-            .map_err(|e| ContactSendError::Smtp(format!("Error construyendo email: {}", e)))?;
-
-        let creds = Credentials::new(user.to_string(), pass.to_string());
-
-        let mailer: AsyncSmtpTransport<Tokio1Executor> =
-            AsyncSmtpTransport::<Tokio1Executor>::relay(host)
-                .map_err(|e| ContactSendError::Smtp(format!("Error conectando SMTP: {}", e)))?
-                .port(port)
-                .credentials(creds)
-                .build();
-
-        mailer
-            .send(message)
-            .await
-            .map_err(|e| ContactSendError::Smtp(format!("Error enviando email: {}", e)))?;
-
-        Ok(())
-    }
-}
-
-/// Fábrica que elige el sender según configuración (webhook > SMTP > error)
-fn build_sender(config: &ContactSettings) -> Arc<dyn ContactSender> {
-    if config.webhook_url.is_some() {
-        Arc::new(WebhookSender::new())
-    } else if config.smtp_host.is_some() {
-        Arc::new(SmtpSender::new())
-    } else {
-        // No configurado: se manejará en el handler devolviendo 500
-        Arc::new(NoSender)
-    }
-}
-
-/// Sender nulo para cuando no hay config (devuelve error NotConfigured)
-struct NoSender;
-
-impl Default for NoSender {
-    fn default() -> Self {
-        Self
-    }
-}
-
-#[async_trait::async_trait]
-impl ContactSender for NoSender {
-    async fn send(
-        &self,
-        _form: &ContactForm,
-        _ip_hash: &str,
-        _config: &ContactSettings,
-    ) -> Result<(), ContactSendError> {
-        Err(ContactSendError::NotConfigured)
     }
 }
 
@@ -581,7 +438,6 @@ pub async fn contact_post(
     Form(form): Form<ContactForm>,
 ) -> Response {
     let config = state.settings.get();
-    let contact_cfg = &config.contact;
 
     let trust_proxy = state.config.trust_proxy;
     let ip = client_ip(&headers, connect_addr, trust_proxy);
@@ -642,34 +498,18 @@ pub async fn contact_post(
             .into_response();
     }
 
-    // 5. Enviar (webhook > SMTP > 500)
+    // 5. Enviar vía Valet (500 si Valet no está configurado o el envío falla)
     let sender = state
         .contact_sender_override
         .clone()
-        .unwrap_or_else(|| build_sender(contact_cfg));
-    match sender.send(&form, &ip_hash_str, contact_cfg).await {
+        .unwrap_or_else(|| Arc::new(ValetSender::new()));
+    match sender.send(&form, &ip_hash_str, &config.valet).await {
         Ok(()) => {
-            info!(ip_hash = %ip_hash_str, "Contacto enviado correctamente");
+            info!(ip_hash = %ip_hash_str, "Contacto enviado a Valet");
             Redirect::to("/contactar/?sent=1").into_response()
         }
-        Err(ContactSendError::NotConfigured) => {
-            error!("Contacto: no hay configuración (ni webhook ni SMTP)");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Servicio no disponible temporalmente",
-            )
-                .into_response()
-        }
-        Err(ContactSendError::Webhook(e)) => {
-            error!(error = %e, "Error enviando contacto por webhook");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Servicio no disponible temporalmente",
-            )
-                .into_response()
-        }
-        Err(ContactSendError::Smtp(e)) => {
-            error!(error = %e, "Error enviando contacto por SMTP");
+        Err(e) => {
+            error!(error = %e, "Error enviando contacto vía Valet");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Servicio no disponible temporalmente",

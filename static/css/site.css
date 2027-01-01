@@ -212,6 +212,11 @@ details.toc .toc-level-6{margin-left:4rem}
    Port del bloque "Contact Page Styles" del theme real (style.css v1.30.0).
    Light = paleta real literal; dark adapta los colores fijos a la paleta del
    tema (mismo patrón [data-theme="dark"] que el resto de este fichero). */
+/* El <article> de contacto va en una card — misma apariencia que el article
+   real y que .podcast-card (scoped a .contact-page para no card-izar otros
+   articles del sitio). */
+.contact-page{background:var(--color-surface);border-radius:var(--border-radius);padding:calc(var(--spacing-unit) * 1.5);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5);transition:transform var(--transition),box-shadow var(--transition)}
+.contact-page:hover{transform:translateY(-3px);box-shadow:0 1px 0 rgba(255,255,255,.08) inset,0 10px 28px rgba(0,0,0,.7)}
 .atareao-contact-wrapper{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1.5rem;min-height:60vh;background:transparent}
 .atareao-contact-form{color:#222;padding:0;width:80%;border-radius:16px;background:transparent;border:none}
 .atareao-contact-form label{font-weight:600;display:block;margin-bottom:.5rem;color:#0073aa;letter-spacing:.5px}

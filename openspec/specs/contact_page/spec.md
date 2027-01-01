@@ -1,7 +1,7 @@
 # contact_page Specification
 
 ## Purpose
-Definir la lógica de negocio, las rutas y los contratos de datos para la página de contacto pública (`/contactar/`, paridad con atareao.es), asegurando la validación de entrada, la captcha aritmética firmada, la gestión de la tasa de peticiones por IP y la precedencia de métodos de envío (webhook > SMTP).
+Definir la lógica de negocio, las rutas y los contratos de datos para la página de contacto pública (`/contactar/`, paridad con atareao.es), asegurando la validación de entrada, la captcha aritmética firmada, la gestión de la tasa de peticiones por IP y el envío de los mensajes vía Valet (notificaciones).
 
 ## Requirements
 
@@ -40,37 +40,27 @@ El sistema SHALL proteger el formulario con una captcha aritmética stateless: d
 - **GIVEN** se realiza POST `/contactar/` con una firma válida pero `atareao_captcha_answer != a + b`
 - **WHEN** se procesa el envío
 - **THEN** se devuelve 303 Redirigir a `/contactar/?error=captcha`
-- **AND** NO se llama al webhook/SMTP
+- **AND** NO se llama a Valet
 
 #### Scenario: Firma adulterada
 - **GIVEN** se realiza POST `/contactar/` con `atareao_captcha_sig` que no coincide con la HMAC esperada
 - **WHEN** se procesa el envío
 - **THEN** se devuelve 303 Redirigir a `/contactar/?error=captcha`
-- **AND** NO se llama al webhook/SMTP
+- **AND** NO se llama a Valet
 
-### Requirement: Precedencia de Envío de Contacto
-El sistema SHALL priorizar los métodos de envío en el siguiente orden: 1) Webhook (si `webhook_url` está configurado), 2) SMTP (si `smtp_host` y credenciales completas están configuradas), 3) Error 500 si no hay configuración.
+### Requirement: Envío de Contacto vía Valet
+El sistema SHALL enviar los mensajes del formulario de contacto a través de **Valet** (`POST {valet.endpoint}/api/notifications` con `Authorization: Bearer {valet.api_key}`), reutilizando la configuración de Valet (`valet.enabled`, `valet.endpoint`, `valet.api_key`). El payload incluye `title` ("Contacto: {contact_name_email}"), `message` (contenido, truncado defensivamente a 4096 bytes en un límite de carácter UTF-8), `origin`/`author` ("skribo"), `level` ("info") y `metadata` (`name_email`, `ip_hash`). Skribo NO persiste los mensajes: quedan en el inbox de Valet.
 
-#### Scenario: Envío exitoso vía Webhook
-- **GIVEN** `settings.contact_webhook_url` está configurado
+#### Scenario: Envío exitoso vía Valet
+- **GIVEN** `valet.enabled` es true y `valet.endpoint` + `valet.api_key` están configurados
 - **AND** se realiza POST `/contactar/` con captcha válida, formulario válido y `atareao_website=""`
-- **THEN** el webhook recibe un POST JSON con `name_email`, `content` e `ip_hash`
+- **THEN** Valet recibe un POST a `/api/notifications` con el payload y el header `Authorization: Bearer {api_key}`
 - **AND** la respuesta es 303 Redirigir a `/contactar/?sent=1`
 
-#### Scenario: Envío exitoso vía SMTP
-- **GIVEN** `settings.smtp_host` y credenciales SMTP completas están configuradas
-- **AND** NO está configurado `contact_webhook_url`
-- **WHEN** se realiza POST `/contactar/` con captcha válida y formulario válido
-- **THEN** se envía un correo vía `lettre` a `contact_email_to`
-- **AND** el asunto es `[Contacto] Mensaje web`
-- **AND** el cuerpo incluye `De: {contact_name_email}` seguido del `contact_content`
-- **AND** si `contact_name_email` es un email válido, se establece `Reply-To` con ese email
-- **AND** la respuesta es 303 Redirigir a `/contactar/?sent=1`
-
-#### Scenario: Error de configuración
-- **GIVEN** NO está configurado `contact_webhook_url` Y NO hay configuración SMTP
+#### Scenario: Valet no configurado
+- **GIVEN** `valet.enabled` es false o faltan `valet.endpoint`/`valet.api_key`
 - **WHEN** se realiza POST `/contactar/`
-- **THEN** se devuelve 500 Internal Server Error (log: "Contacto: no hay configuración")
+- **THEN** se devuelve 500 Internal Server Error (log: "Contacto: Valet no configurado")
 - **AND** el usuario ve el error genérico: "Servicio no disponible temporalmente"
 
 ### Requirement: Seguridad y Validación de Entrada
@@ -79,7 +69,7 @@ El sistema SHALL aplicar, en este orden: (1) honeypot `atareao_website`, (2) cap
 #### Scenario: Rechazo silencioso por Honeypot
 - **WHEN** se realiza POST `/contactar/` con `atareao_website="http://spam.com"`
 - **THEN** se devuelve **303 Redirigir a `/contactar/?sent=1`** (éxito silencioso)
-- **AND** NO se llama al webhook/SMTP
+- **AND** NO se llama a Valet
 - **AND** NO se incrementa el contador de limitación de tasa
 
 #### Scenario: Limitación de tasa por IP
@@ -87,7 +77,7 @@ El sistema SHALL aplicar, en este orden: (1) honeypot `atareao_website`, (2) cap
 - **WHEN** se realiza el 6º POST desde la misma IP
 - **THEN** se devuelve 429 Too Many Requests
 - **AND** el cuerpo de la respuesta (texto): "Demasiados intentos. Inténtalo de nuevo más tarde."
-- **AND** NO se llama al webhook/SMTP
+- **AND** NO se llama a Valet
 
 #### Scenario: Errores de validación
 - **WHEN** se realiza POST con captcha válida pero `contact_content` incompleto (< 10 caracteres)
@@ -96,15 +86,9 @@ El sistema SHALL aplicar, en este orden: (1) honeypot `atareao_website`, (2) cap
     - **Fetch (Accept: application/json)**: 400 JSON `{ "ok": false, "errors": { "contact_content": "El contenido debe tener entre 10 y 5000 caracteres" } }`
 
 ### Requirement: Contratos de Datos y Configuración
-El sistema SHALL utilizar `RuntimeConfig` para la configuración de contacto (SMTP, webhook) y el secreto de la captcha (`auth.session_secret`), y el `ContactForm` debe incluir el `ip_hash` derivado de la IP resuelta (usando `client_ip` y respetando `TRUST_PROXY`).
+El sistema SHALL utilizar `RuntimeConfig.valet` (endpoint + api_key) para el envío y `RuntimeConfig.auth.session_secret` como secreto de la firma de la captcha. El `ContactForm` debe incluir el `ip_hash` derivado de la IP resuelta (usando `client_ip` y respetando `TRUST_PROXY`). NO existe configuración dedicada de contacto (ni SMTP ni webhook): el envío usa exclusivamente la configuración de Valet.
 
-#### Scenario: Validación de configuración de seguridad
-- **GIVEN** la configuración de contacto
-- **WHEN** se intenta guardar la configuración
-- **THEN** el validador rechaza esquemas no-HTTPS, `localhost` e IPs privadas/link-local/ULA
-- **AND** la validación se realiza tanto en el validador de settings como en `WebhookSender`
-
-#### Scenario: Payload JSON de Webhook
-- **GIVEN** un formulario válido con captcha correcta
-- **WHEN** se envía vía webhook
-- **THEN** el payload JSON incluye: `name_email`, `content` e `ip_hash` (hash SHA256 de 64 caracteres)
+#### Scenario: Payload de notificación Valet
+- **GIVEN** un formulario válido con captcha correcta y Valet configurado
+- **WHEN** se envía la notificación
+- **THEN** el payload JSON incluye `title`, `message`, `origin`, `author`, `level` y `metadata` (con `name_email` e `ip_hash`, hash SHA256 de 64 caracteres)
