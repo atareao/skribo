@@ -48,11 +48,20 @@
     </article>
     {% endfor %}
   </div>
-  <nav class="pagination" aria-label="Paginación">
-    {% if has_prev %}<a href="{{ prev_url | safe }}" rel="prev">Anterior</a>{% endif %}
-    <span class="pagination-current">Página {{ page }}{% if total_pages %} de {{ total_pages }}{% endif %}</span>
-    {% if has_next %}<a href="{{ next_url | safe }}" rel="next">Siguiente</a>{% endif %}
+  {% if total_pages > 1 %}
+  <nav class="navigation pagination" aria-label="Paginación de resultados">
+    <h2 class="screen-reader-text">Paginación de resultados</h2>
+    <div class="nav-links">
+      {% if has_prev %}<a class="prev page-numbers" href="{{ prev_url }}">&lt;</a>{% endif %}
+      {% for item in page_numbers %}
+        {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
+        {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
+        {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
+      {% endfor %}
+      {% if has_next %}<a class="next page-numbers" href="{{ next_url }}">&gt;</a>{% endif %}
+    </div>
   </nav>
+  {% endif %}
   {% else %}
   <p class="podcast-empty">Sin resultados para «{{ query }}».</p>
   {% endif %}
