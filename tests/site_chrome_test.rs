@@ -349,3 +349,27 @@ async fn chrome_css_y_toggle_js_sirven() {
         "public.js debe traer la lógica del toggle de tema"
     );
 }
+
+/// Paridad atareao.es /quien-soy: site.css debe traer el card de las páginas
+/// de contenido (.page-detail, mismo tratamiento que .podcast-single) + el
+/// intro de /quien-soy con la primera imagen (foto de Lorenzo) 400x400
+/// flotada a la izquierda y el texto a su derecha (.page-quien-soy).
+#[tokio::test]
+async fn site_css_trae_card_de_paginas_e_intro_quien_soy() {
+    let (server, _dir, _db) = create_test_server().await;
+    let res_css = server.get("/static/css/site.css").await;
+    res_css.assert_status_ok();
+    let css = res_css.text();
+    assert!(
+        css.contains(".page-detail"),
+        "site.css debe definir el card de .page-detail"
+    );
+    assert!(
+        css.contains(".page-quien-soy"),
+        "site.css debe acotar el intro flotado a .page-quien-soy"
+    );
+    assert!(
+        css.contains("400px"),
+        "site.css debe fijar la 1ª imagen de /quien-soy a 400px"
+    );
+}
