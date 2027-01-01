@@ -206,25 +206,12 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
         };
 
     let canonical = seo::canonical_for(&cfg.general.site_url, "/");
+    // Las 2 recientes reutilizan la card real de /blog/ (markup
+    // podcast-archive-layout) para que la portada cuadre con el real.
     let cards: Vec<Value> = recent
         .items
         .iter()
-        .map(|h| {
-            json!({
-                "series_title": h.series_title,
-                "title": h.episode.title,
-                "number": h.episode.number,
-                "published_at": h.episode.published_at,
-                "published_at_display": format_date_weekday(h.episode.published_at),
-                "image_url": h.episode.featured_image_url,
-                "excerpt": h.episode.excerpt,
-                "url": crate::public::urls::episode_public_url(
-                    &h.series_slug,
-                    &h.episode.slug,
-                    h.episode.number,
-                ),
-            })
-        })
+        .map(|e| blog_card(e, &state.config.media_dir))
         .collect();
 
     let seo_ctx = seo_context(&cfg, "");

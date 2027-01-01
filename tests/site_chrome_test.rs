@@ -304,6 +304,28 @@ async fn home_hero_ctas_y_lo_ultimo_sin_fechas_iso() {
         body.contains("podcast-card"),
         "Lo último usa tarjetas podcast-card"
     );
+    // Markup real podcast-archive-layout (paridad con /blog/ y el real), no el
+    // markup propio podcast-card-thumb/podcast-card-body.
+    assert!(
+        body.contains("podcast-archive-layout"),
+        "Lo último usa el layout real podcast-archive-layout"
+    );
+    assert!(
+        body.contains("entry-title"),
+        "el título de la card es entry-title (h2 real)"
+    );
+    assert!(
+        body.contains("podcast-date"),
+        "la fecha de la card es podcast-date (real)"
+    );
+    assert!(
+        !body.contains("podcast-card-thumb"),
+        "sin el markup propio podcast-card-thumb"
+    );
+    assert!(
+        !body.contains("podcast-card-body"),
+        "sin el markup propio podcast-card-body"
+    );
     // Fecha formateada en español (no ISO visible).
     assert!(
         body.contains("de diciembre de 2026"),
