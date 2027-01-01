@@ -534,6 +534,13 @@ pub async fn search_page(
     } else {
         None
     };
+    let page_numbers = pagination_items_with(page_num, total_pages, |p| {
+        if p <= 1 {
+            format!("/search/?q={qenc}")
+        } else {
+            format!("/search/?q={qenc}&page={p}")
+        }
+    });
 
     let ctx = json!({
         "site_name": cfg.general.site_title,
@@ -561,6 +568,8 @@ pub async fn search_page(
         "has_next": has_next,
         "prev_url": prev_url,
         "next_url": next_url,
+        "page_numbers": page_numbers,
+        "main_class": "post-type-archive-search",
     });
     match render_template(&state.templates.get(), "search.html", &ctx) {
         Ok(body) => html_response(body, StatusCode::OK),
@@ -675,14 +684,25 @@ fn page_url_season(base: &str, p: i64, season: i16) -> String {
 /// puntos cuando hay hueco. Cada ítem: {num, url, current?} o {dots: true}.
 /// `season` Some → URLs con `?season` (podcast); None → URLs planas.
 fn pagination_items(page: i64, total_pages: i64, path: &str, season: Option<i16>) -> Vec<Value> {
-    let mut out = Vec::new();
-    if total_pages <= 1 {
-        return out;
-    }
     let url = |p: i64| match season {
         Some(s) => page_url_season(path, p, s),
         None => page_url(path, p),
     };
+    pagination_items_with(page, total_pages, url)
+}
+
+/// Ventana de paginación numerada (1 … [page-2..page+2] … total) con la URL
+/// de cada página construida por `url`. `pagination_items` la usa con URLs de
+/// ruta (`/page/N/`); la búsqueda la reutiliza con URLs de query
+/// (`/search/?q=…&page=N`).
+fn pagination_items_with<F>(page: i64, total_pages: i64, url: F) -> Vec<Value>
+where
+    F: Fn(i64) -> String,
+{
+    let mut out = Vec::new();
+    if total_pages <= 1 {
+        return out;
+    }
     let start = (page - 2).max(1);
     let end = (page + 2).min(total_pages);
     if start > 1 {

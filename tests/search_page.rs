@@ -188,20 +188,39 @@ async fn search_page_paginates_results() {
     let res1 = server.get("/search/?q=rust").await;
     assert_eq!(res1.status_code(), 200, "body: {}", res1.text());
     let body1 = res1.text();
-    // Page 1 should have 10 results and a next link
-    assert!(body1.contains("Siguiente"), "next link: {body1}");
-    assert!(!body1.contains("Anterior"), "no prev on page 1: {body1}");
-    assert!(body1.contains("Página 1"), "page indicator: {body1}");
+    // Paginación numerada (mismo aspecto que /blog/): nav-links + páginas.
+    assert!(body1.contains("nav-links"), "pagination nav-links: {body1}");
+    assert!(body1.contains("page-numbers"), "numbered pages: {body1}");
+    assert!(
+        body1.contains("aria-current=\"page\""),
+        "current page marker: {body1}"
+    );
+    // Página 1 de 2: flecha next sí, prev no.
+    assert!(
+        body1.contains("class=\"next page-numbers\""),
+        "next arrow on page 1: {body1}"
+    );
+    assert!(
+        !body1.contains("class=\"prev page-numbers\""),
+        "no prev arrow on page 1: {body1}"
+    );
 
     let res2 = server.get("/search/?q=rust&page=2").await;
     assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
     let body2 = res2.text();
-    assert!(body2.contains("Anterior"), "prev link on page 2: {body2}");
+    // Página 2 (última): flecha prev sí, next no.
     assert!(
-        !body2.contains("Siguiente"),
-        "no next on last page: {body2}"
+        body2.contains("class=\"prev page-numbers\""),
+        "prev arrow on page 2: {body2}"
     );
-    assert!(body2.contains("Página 2"), "page 2 indicator: {body2}");
+    assert!(
+        !body2.contains("class=\"next page-numbers\""),
+        "no next arrow on page 2: {body2}"
+    );
+    assert!(
+        body2.contains("aria-current=\"page\""),
+        "current page marker p2: {body2}"
+    );
 
     let count1 = body1.matches("class=\"podcast-card").count();
     let count2 = body2.matches("class=\"podcast-card").count();
