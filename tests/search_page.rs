@@ -203,8 +203,8 @@ async fn search_page_paginates_results() {
     );
     assert!(body2.contains("Página 2"), "page 2 indicator: {body2}");
 
-    let count1 = body1.matches("class=\"search-result\"").count();
-    let count2 = body2.matches("class=\"search-result\"").count();
+    let count1 = body1.matches("class=\"podcast-card").count();
+    let count2 = body2.matches("class=\"podcast-card").count();
     assert_eq!(count1, 10, "page 1 has 10 results: {body1}");
     assert_eq!(count2, 2, "page 2 has remaining 2 results: {body2}");
 }
@@ -220,5 +220,53 @@ async fn search_page_empty_query_shows_form() {
     assert!(
         !body.contains("Sin resultados"),
         "no empty-result message: {body}"
+    );
+}
+
+/// Paridad atareao.es /search/: los resultados se renderizan como cards
+/// `podcast-card` dentro de un grid `posts-grid` (mismo markup que /blog/ y
+/// /podcast/), con thumbnail cuando el episodio trae featured_image_url, y la
+/// caja de búsqueda sigue el estilo del formulario de contactar
+/// (.search-box card + .search-form input/botón). El snippet va resaltado.
+#[tokio::test]
+async fn search_page_renderiza_resultados_como_cards_con_thumbnail_y_caja_estilizada() {
+    let (server, _dir, db) = create_test_server().await;
+    let series_id = ensure_series(&db, "search-cards", "podcast", "Podcast Search").await;
+    // Episodio publicado con imagen destacada + contenido que matchea "rust".
+    sqlx::query(
+        "INSERT INTO episodes (series_id, number, season, slug, title, content_md, content_html, excerpt, status, published_at, featured_image_url) \
+         VALUES (?, 1, 1, 'rust-ep-thumb', 'Rust Episodio Thumb', '# rust', '<p>Rust Episodio Thumb</p>', 'Excerpt rust', 'published', NULL, '/wp-content/uploads/2025/12/rust-thumb.jpg')",
+    )
+    .bind(series_id)
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    let res = server.get("/search/?q=rust").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+
+    // Resultados como cards podcast-card en grid (A1).
+    assert!(body.contains("posts-grid"), "grid posts-grid: {body}");
+    assert!(
+        body.contains("class=\"podcast-card"),
+        "card podcast-card: {body}"
+    );
+    // Thumbnail: el episodio trae featured_image_url → la card lo renderiza.
+    assert!(body.contains("podcast-thumbnail"), "thumbnail: {body}");
+    assert!(
+        body.contains("/wp-content/uploads/2025/12/rust-thumb.jpg")
+            || body.contains("&#x2f;wp-content&#x2f;uploads&#x2f;2025&#x2f;12&#x2f;rust-thumb.jpg"),
+        "thumb img src: {body}"
+    );
+    // Caja de búsqueda con el estilo de contactar (C2).
+    assert!(body.contains("search-box"), "search box card: {body}");
+    assert!(body.contains("search-form"), "search form: {body}");
+    // Snippet con la query resaltada (B2).
+    assert!(body.contains("<mark>"), "highlight mark: {body}");
+    // podcast.css cargado para que las cards estén estilizadas.
+    assert!(
+        body.contains("/static/css/podcast.css"),
+        "podcast.css link: {body}"
     );
 }

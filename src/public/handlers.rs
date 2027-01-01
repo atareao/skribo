@@ -489,6 +489,7 @@ pub async fn search_page(
     let total_pages = ((total + per_page - 1) / per_page).max(1);
     let page_num = page_num.min(total_pages);
     let offset = (page_num - 1) * per_page;
+    let media_dir = &state.config.media_dir;
     let page_items: Vec<Value> = published
         .into_iter()
         .skip(offset as usize)
@@ -507,12 +508,15 @@ pub async fn search_page(
                 .unwrap_or_else(|| h.episode.content_md.clone());
             let snippet = highlight_snippet(&source, &qtrim, 160);
             json!({
+                "id": h.episode.id,
                 "title": h.episode.title,
                 "url": url,
                 "snippet": snippet,
                 "series_title": h.series_title,
                 "series_slug": h.series_slug,
-                "type": h.r#type,
+                "series_type": h.r#type,
+                "published_at_display": format_date_weekday(h.episode.published_at),
+                "thumb_url": thumb_sized(h.episode.featured_image_url.as_deref(), media_dir, 120),
             })
         })
         .collect();

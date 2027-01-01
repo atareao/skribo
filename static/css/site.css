@@ -255,6 +255,21 @@ details.toc .toc-level-6{margin-left:4rem}
 .page-quien-soy .page-content > p:first-of-type img{width:100%;max-width:400px;height:auto}
 }
 
+/* ── Caja de búsqueda (paridad atareao.es — mismo estilo que el form de
+   contactar) ───────────────────────────────────────────────────────────────
+   /search/: la caja de búsqueda sigue el estilo de .atareao-contact-form
+   (input borde #c3cfe2 + radius 8px + focus azul, botón var(--color-primary))
+   dentro de una card con el tratamiento .contact-page (estática, sin hover:
+   no es una card-enlace). */
+.search-box{background:var(--color-surface);border-radius:var(--border-radius);padding:calc(var(--spacing-unit) * 1.5);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5);margin-bottom:calc(var(--spacing-unit) * 1.5)}
+.search-form{display:flex;gap:calc(var(--spacing-unit) * .75);align-items:stretch}
+.search-form input[type="search"]{flex:1;padding:.85rem;border:1.5px solid #c3cfe2;border-radius:8px;font-size:1rem;background:#f7fafd;color:#222;transition:border-color .2s,box-shadow .2s;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.search-form input[type="search"]:focus{border-color:#0073aa;outline:none;box-shadow:0 0 0 2px #c3e6ff}
+.search-form button[type="submit"]{background:var(--color-primary);color:#fff;border:none;border-radius:8px;padding:.85rem 2.2rem;font-size:1.1rem;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(37,99,235,.08);transition:background .2s,box-shadow .2s}
+.search-form button[type="submit"]:hover{background:var(--color-primary-700);box-shadow:0 4px 16px var(--focus-ring)}
+[data-theme="dark"] .search-form input[type="search"]{background:#151617;border-color:#2a2a2a;color:#e6e6e6}
+[data-theme="dark"] .search-form input[type="search"]:focus{border-color:var(--color-primary);box-shadow:0 0 0 2px var(--focus-ring)}
+
 /* ── Responsive ── */
 @media (max-width:767px){
 .footer-flex{display:block}
