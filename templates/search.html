@@ -1,29 +1,60 @@
 {% extends "base.html" %}
+{# Las cards de resultado reutilizan el markup podcast-card (podcast.css),
+   igual que /blog/ y /podcast/ — atareao.es renderiza la búsqueda con cards. #}
+{% block head %}<link rel="stylesheet" href="/static/css/podcast.css">{% endblock %}
 {% block content %}
 <h1>Buscar</h1>
-<form method="get" action="/search/">
-  <input type="search" name="q" value="{{ query }}" placeholder="Buscar…" aria-label="Buscar">
-  <button type="submit">Buscar</button>
-</form>
+{# Caja de búsqueda con el mismo estilo que el formulario de contactar. #}
+<div class="search-box">
+  <form method="get" action="/search/" class="search-form" role="search">
+    <input type="search" name="q" value="{{ query }}" placeholder="Buscar…" aria-label="Buscar">
+    <button type="submit">Buscar</button>
+  </form>
+</div>
 {% if query %}
   {% if results %}
-  <p>{{ total }} resultado{% if total != 1 %}s{% endif %} para «{{ query }}»</p>
-  <ul class="post-list search-results">
+  <p class="search-count">{{ total }} resultado{% if total != 1 %}s{% endif %} para «{{ query }}»</p>
+  <div class="posts-grid posts-grid-podcast">
     {% for result in results %}
-    <li class="search-result">
-      <a href="{{ result.url }}">{{ result.title }}</a>
-      {% if result.series_title %}<small class="search-result-series">{{ result.series_title }}</small>{% endif %}
-      {% if result.snippet %}<p class="search-result-snippet">{{ result.snippet | safe }}</p>{% endif %}
-    </li>
+    <article id="post-{{ result.id }}" class="podcast-card post-{{ result.id }} type-{{ result.series_type }} status-publish{% if result.thumb_url %} has-post-thumbnail{% endif %} hentry" data-url="{{ result.url }}">
+      <div class="podcast-archive-layout">
+        {% if result.thumb_url %}
+        <div class="podcast-thumbnail">
+          <a href="{{ result.url }}">
+            <img width="120" height="120" src="{{ result.thumb_url }}" class="attachment-thumbnail size-thumbnail wp-post-image" alt="{{ result.title }}" decoding="async" loading="lazy">
+          </a>
+        </div>
+        {% endif %}
+        <div class="podcast-info">
+          <header class="entry-header">
+            <div class="podcast-header-row">
+              <div class="podcast-left-col">
+                <div class="podcast-title-row">
+                  <h2 class="entry-title"><a href="{{ result.url }}" rel="bookmark">{{ result.title }}</a></h2>
+                </div>
+                {% if result.published_at_display %}
+                <div class="podcast-date">{{ result.published_at_display }}</div>
+                {% endif %}
+                <div class="entry-meta"></div>
+              </div>
+            </div>
+          </header>
+        </div>
+      </div>
+      {% if result.snippet %}
+      <div class="podcast-description"><p>{{ result.snippet | safe }}</p></div>
+      {% endif %}
+      <div class="podcast-meta"></div>
+    </article>
     {% endfor %}
-  </ul>
+  </div>
   <nav class="pagination" aria-label="Paginación">
     {% if has_prev %}<a href="{{ prev_url | safe }}" rel="prev">Anterior</a>{% endif %}
     <span class="pagination-current">Página {{ page }}{% if total_pages %} de {{ total_pages }}{% endif %}</span>
     {% if has_next %}<a href="{{ next_url | safe }}" rel="next">Siguiente</a>{% endif %}
   </nav>
   {% else %}
-  <p>Sin resultados para «{{ query }}».</p>
+  <p class="podcast-empty">Sin resultados para «{{ query }}».</p>
   {% endif %}
 {% endif %}
 {% endblock %}
