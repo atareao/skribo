@@ -230,10 +230,12 @@ details.toc .toc-level-6{margin-left:4rem}
 .atareao-contact-form textarea{min-height:120px;resize:vertical}
 .atareao-contact-form input[type="text"],.atareao-contact-form input[type="number"]{letter-spacing:.2px}
 .atareao-contact-form input[type="number"]::-webkit-inner-spin-button,.atareao-contact-form input[type="number"]::-webkit-outer-spin-button{opacity:.5}
-/* Dark: adapta los colores fijos del form real a la paleta del tema */
+/* Dark: las cajas del form replican los valores exactos del real (#151617, más
+   oscuras que la card → hundidas con relieve, como en atareao.es); el resto se
+   adapta a la paleta del tema */
 [data-theme="dark"] .atareao-contact-form{color:var(--color-text)}
 [data-theme="dark"] .atareao-contact-form label{color:var(--color-primary)}
-[data-theme="dark"] .atareao-contact-form input,[data-theme="dark"] .atareao-contact-form textarea{background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}
+[data-theme="dark"] .atareao-contact-form input,[data-theme="dark"] .atareao-contact-form textarea{background:#151617;border-color:#2a2a2a;color:#e6e6e6}
 [data-theme="dark"] .atareao-contact-form input:focus,[data-theme="dark"] .atareao-contact-form textarea:focus{border-color:var(--color-primary);box-shadow:0 0 0 2px var(--focus-ring)}
 [data-theme="dark"] .atareao-feedback-success{background:rgba(26,127,55,.15);color:#4ade80;border-color:rgba(74,222,128,.3)}
 [data-theme="dark"] .atareao-feedback-error{background:rgba(179,0,0,.15);color:#f87171;border-color:rgba(248,113,113,.3)}
