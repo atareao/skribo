@@ -145,17 +145,8 @@ main{max-width:var(--max-width);width:100%;margin:0 auto;padding:var(--spacing-u
 .init-more-btn{display:inline-block;padding:0.45rem 1rem;background:var(--color-primary);color:#fff;border-radius:8px;text-decoration:none;font-weight:700}
 .init-more-btn:hover{background:var(--color-primary-700)}
 .latest-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.5rem;width:100%}
-/* Tarjetas de «Lo último» (fase 1: estilo mínimo; la fase 2 unifica el
-   markup podcast-card completo con el listado) */
-.latest-grid .podcast-card{display:flex;gap:0.75rem;align-items:flex-start;background:var(--color-surface);border:1px solid var(--color-border);padding:0.75rem;border-radius:var(--border-radius);min-width:0}
-.latest-grid .podcast-card-thumb{margin:0;flex:0 0 80px}
-.latest-grid .podcast-card-thumb img{width:80px;height:80px;object-fit:cover;border-radius:6px;display:block}
-.latest-grid .podcast-card-title{font-size:1rem;margin:0 0 0.25rem;word-break:break-word}
-.latest-grid .podcast-card-title a{color:var(--color-text);text-decoration:none}
-.latest-grid .podcast-card-title a:hover{color:var(--color-primary)}
-.latest-grid .podcast-card-date{font-size:0.8125rem;color:var(--color-text-light);margin-bottom:0.25rem}
-.latest-grid .podcast-card-excerpt{font-size:0.875rem;color:var(--color-text-light)}
-.latest-grid .podcast-card-excerpt p{margin:0}
+/* Las tarjetas de «Lo último» reutilizan el markup podcast-card real
+   (podcast.css: podcast-archive-layout), igual que /blog/ y /search/. */
 
 /* ── Back-to-top (botón flotante, paridad real atareao.es) ───────────────
    Oculto por defecto (opacity/visibility + translateY(20px)); public.js
