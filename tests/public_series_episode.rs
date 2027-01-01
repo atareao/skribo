@@ -464,6 +464,30 @@ async fn page_detail_pagina_contacto_prueba_returns_200() {
     );
 }
 
+/// Paridad atareao.es /quien-soy: el <article> de una página lleva además la
+/// clase page-<slug> (page-detail page-quien-soy), que permite acotar estilos
+/// (card en .page-detail + intro con la 1ª imagen 400x400 flotada) a una
+/// página concreta sin afectar a las demás que comparten page.html.
+#[tokio::test]
+async fn page_detail_article_lleva_clase_page_slug() {
+    let (server, _dir, db) = create_test_server().await;
+    sqlx::query(
+        "INSERT INTO pages (slug, title, content_md, content_html, status, template) \
+         VALUES ('quien-soy', '¿Quien soy?', 'md', '<p>Contenido</p>', 'published', 'page.html.j2')",
+    )
+    .execute(&db.write_pool)
+    .await
+    .unwrap();
+
+    let res = server.get("/quien-soy/").await;
+    assert_eq!(res.status_code(), 200, "body: {}", res.text());
+    let body = res.text();
+    assert!(
+        body.contains(r#"class="page-detail page-quien-soy""#),
+        "el article debe llevar la clase page-<slug>: {body}"
+    );
+}
+
 /// Regresión: aunque exista una page importada con slug "contactar" en la BD
 /// (como en la BD real de atareao.es), GET /contactar/ devuelve el handler
 /// nativo de contacto (200 + form de paridad), NO la page. El handler

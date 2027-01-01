@@ -240,6 +240,21 @@ details.toc .toc-level-6{margin-left:4rem}
 [data-theme="dark"] .atareao-feedback-success{background:rgba(26,127,55,.15);color:#4ade80;border-color:rgba(74,222,128,.3)}
 [data-theme="dark"] .atareao-feedback-error{background:rgba(179,0,0,.15);color:#f87171;border-color:rgba(248,113,113,.3)}
 
+/* ── Páginas de contenido (paridad atareao.es — /quien-soy/) ──────────────
+   El <article> de una página (page.html → .page-detail page-<slug>) va en una
+   card con el mismo tratamiento que .podcast-single / .contact-page. La clase
+   page-<slug> que añade page.html permite acotar reglas a una página concreta. */
+.page-detail{background:var(--color-surface);border-radius:var(--border-radius);padding:calc(var(--spacing-unit) * 1.5);border:1px solid var(--color-border);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 4px 12px rgba(0,0,0,.5)}
+/* Intro de /quien-soy: la primera imagen (foto de Lorenzo — el primer <p> con
+   imagen tras el TOC) flota a la izquierda a 400x400 y el texto fluye a su
+   derecha; en móvil se apila (mismo patrón que el thumbnail .podcast-single). */
+.page-quien-soy .page-content > p:first-of-type{float:left;margin:0 calc(var(--spacing-unit) * 1) calc(var(--spacing-unit) * .75) 0}
+.page-quien-soy .page-content > p:first-of-type img{width:400px;height:400px;object-fit:cover;border-radius:var(--border-radius);display:block}
+@media (max-width:767px){
+.page-quien-soy .page-content > p:first-of-type{float:none;margin:0 0 var(--spacing-unit) 0}
+.page-quien-soy .page-content > p:first-of-type img{width:100%;max-width:400px;height:auto}
+}
+
 /* ── Responsive ── */
 @media (max-width:767px){
 .footer-flex{display:block}
