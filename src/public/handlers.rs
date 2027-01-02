@@ -244,8 +244,10 @@ pub async fn home(State(state): State<Arc<AppState>>) -> Response {
 }
 
 /// Reserved single-segment slugs that must never be resolved as series/page via the generic handler.
-/// These are handled by specific routes (/post/{slug}/, /page/{slug}/, /search/, etc.)
-/// or the admin SPA / 404.
+/// These are handled by specific routes (/post/{slug}/, /page/{slug}/, /search/, etc.),
+/// the admin SPA, or are WordPress-import artifacts (wp_global_styles / wp_navigation)
+/// that must 404. `software` is intentionally NOT reserved: /software/ is a real card
+/// archive (parity with atareao.es).
 fn is_reserved_slug(slug: &str) -> bool {
     matches!(
         slug,
@@ -253,7 +255,6 @@ fn is_reserved_slug(slug: &str) -> bool {
             | "post"
             | "note"
             | "tutorial"
-            | "software"
             | "category"
             | "tag"
             | "series"
@@ -270,6 +271,8 @@ fn is_reserved_slug(slug: &str) -> bool {
             | "robots.txt"
             | "feed.xml"
             | "atom.xml"
+            | "wp_global_styles"
+            | "wp_navigation"
     )
 }
 
@@ -1199,8 +1202,9 @@ async fn render_series_landing(
         return render_podcast_landing(state, series, &cfg, path, page, season_q).await;
     }
 
-    // Resto de series: 20 por página, orden editorial (sort_order ASC).
-    let per_page: i64 = 20;
+    // Resto de series: card archive (paridad /aplicaciones/ real) — 6 por página,
+    // plano (sin agrupar por temporada).
+    let per_page: i64 = 6;
 
     let episodes = match crate::content::episode_repo::list_by_series(
         &state.db.read_pool,
@@ -1252,6 +1256,21 @@ async fn render_series_landing(
     let flat_episodes: Vec<Value> = page_items
         .iter()
         .map(|ep| episode_card(&series.slug, ep))
+        .collect();
+
+    // Cards del archive (markup real podcast-archive-layout, thumb 120), como
+    // /blog/ y el /aplicaciones/ real. blog_card toma EpisodeWithSeries.
+    let cards: Vec<Value> = page_items
+        .iter()
+        .map(|ep| {
+            let ews = crate::content::episode_repo::EpisodeWithSeries {
+                episode: ep.clone(),
+                series_title: series.title.clone(),
+                series_slug: series.slug.clone(),
+                r#type: series_type.clone(),
+            };
+            blog_card(&ews, &state.config.media_dir)
+        })
         .collect();
 
     let page_title = series
@@ -1335,6 +1354,7 @@ async fn render_series_landing(
         },
         "episodes": flat_episodes,
         "seasons": seasons,
+        "cards": cards,
         "page": page,
         "total_pages": total_pages,
         "total": total,

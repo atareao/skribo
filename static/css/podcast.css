@@ -236,6 +236,12 @@
 .page-col-next{justify-content:flex-end}
 .page-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;background:var(--color-primary);color:#fff;text-decoration:none;border-radius:50%;font-size:1.25rem;font-weight:700;line-height:1;flex-shrink:0;transition:background var(--transition),transform var(--transition)}
 .page-btn.disabled{background:var(--color-border);color:var(--color-text-light);cursor:not-allowed;pointer-events:none}
+/* Paginación numerada (page-btn page-num): cuadrado redondeado 36px sobre el
+   círculo .page-btn; current en primary-700; dots sin fondo. Portado del real
+   (atareao-theme style.css .page-num / .page-num.current / .page-num.dots). */
+.page-num{width:36px;height:36px;font-size:.875rem;border-radius:var(--border-radius);text-decoration:none}
+.page-num.current{background:var(--color-primary-700);cursor:default;pointer-events:none}
+.page-num.dots{background:transparent;color:var(--color-text-light);cursor:default;pointer-events:none;font-weight:400}
 .season-dropdown{padding:.5rem 1rem;border:2px solid var(--color-primary);border-radius:var(--border-radius);background:var(--color-background);color:var(--color-primary);font-size:1rem;font-weight:700;cursor:pointer;transition:border-color var(--transition),background var(--transition)}
 .season-dropdown:hover,.season-dropdown:focus{background:var(--color-primary);color:#fff;outline:none}
 .season-info{margin-top:.4rem;margin-bottom:0;font-size:.8125rem;color:var(--color-text-light);font-style:italic;text-align:center}
