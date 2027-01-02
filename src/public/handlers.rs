@@ -1363,7 +1363,9 @@ async fn render_series_landing(
         "prev_url": if has_prev { page_url(pag_base, page - 1) } else { String::new() },
         "next_url": if has_next { page_url(pag_base, page + 1) } else { String::new() },
         "page_numbers": pagination_items(page, total_pages, pag_base, None),
-        "main_class": "",
+        // Clase archive para que el CSS de paginación scopeado (podcast.css)
+        // aplique también a las series no-podcast (paridad con blog/search).
+        "main_class": "post-type-archive-series",
         "comments": series_comments,
         "comments_enabled": series_comments_enabled,
         "comment_action": series_comment_action,

@@ -234,6 +234,12 @@ async fn series_detail_non_podcast_paginates_six_per_page() {
         .replace("&#x2f;", "/");
     let cards = body.matches("podcast-archive-layout").count();
     assert_eq!(cards, 6, "page 1 must show exactly 6 cards: {body}");
+    // El <main> lleva clase archive para que aplique el CSS de paginación
+    // scopeado (igual que blog/search: .post-type-archive-{blog,search} .pagination).
+    assert!(
+        body.contains(r#"<main class="post-type-archive-series""#),
+        "series landing must carry the archive main_class for the pagination CSS: {body}"
+    );
     // Paginación system 1 (la misma que el blog: navigation pagination + page-numbers).
     assert!(
         body.contains("navigation pagination"),
