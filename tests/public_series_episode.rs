@@ -234,14 +234,14 @@ async fn series_detail_non_podcast_paginates_six_per_page() {
         .replace("&#x2f;", "/");
     let cards = body.matches("podcast-archive-layout").count();
     assert_eq!(cards, 6, "page 1 must show exactly 6 cards: {body}");
-    // Paginación numerada system 2 (page-navigation + page-btn page-num).
+    // Paginación system 1 (la misma que el blog: navigation pagination + page-numbers).
     assert!(
-        body.contains("page-navigation"),
-        "system-2 pagination must be present: {body}"
+        body.contains("navigation pagination"),
+        "blog-style pagination must be present: {body}"
     );
     assert!(
-        body.contains("page-btn page-num"),
-        "numbered page buttons must be present: {body}"
+        body.contains("page-numbers"),
+        "numbered page links must be present: {body}"
     );
     assert!(
         body.contains("/pag-serie/page/2/"),
@@ -257,7 +257,7 @@ async fn series_detail_non_podcast_paginates_six_per_page() {
     let cards2 = body2.matches("podcast-archive-layout").count();
     assert_eq!(cards2, 2, "page 2 must show the 2 remaining cards: {body2}");
     assert!(
-        body2.contains(r#"page-num current" aria-current="page">2"#),
+        body2.contains(r#"page-numbers current">2"#),
         "page 2 must mark itself current: {body2}"
     );
 }
