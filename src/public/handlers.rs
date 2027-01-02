@@ -2143,15 +2143,37 @@ async fn render_static_page_detail(
 }
 // ── Estáticos ───────────────────────────────────────────────────────────────
 
-pub async fn serve_static(Path(path): Path<String>) -> Response {
+pub async fn serve_static(headers: HeaderMap, Path(path): Path<String>) -> Response {
     match PublicAssets::get(&path) {
         Some(content) => {
             let ct = mime_guess::from_path(&path)
                 .first_or_text_plain()
                 .to_string();
+            // ETag determinista sobre el contenido embebido (rust-embed no
+            // expone mtime). Cache-Control: no-cache fuerza a revalidar con
+            // If-None-Match; tras un deploy el contenido cambia → ETag nuevo →
+            // 200 con el asset fresco (sin hard refresh). Issue #166.
+            let etag = format!("\"{}\"", crate::media::sha256_hex(&content.data));
+            if let Some(inm) = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+            {
+                if inm.trim() == etag {
+                    return Response::builder()
+                        .status(StatusCode::NOT_MODIFIED)
+                        .header(header::ETAG, &etag)
+                        .header(header::CACHE_CONTROL, "no-cache")
+                        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                        .body(axum::body::Body::empty())
+                        .unwrap();
+                }
+            }
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, ct)
+                .header(header::CACHE_CONTROL, "no-cache")
+                .header(header::ETAG, &etag)
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(axum::body::Body::from(content.data.to_vec()))
                 .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
         }
