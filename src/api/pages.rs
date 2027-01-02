@@ -14,6 +14,7 @@ use crate::web::AppState;
 #[derive(Debug, Deserialize, Default)]
 pub struct ListPagesParams {
     pub status: Option<String>,
+    pub q: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -36,8 +37,14 @@ pub async fn list_pages(
     // default 20, tope 100, offset >= 0.
     let limit = params.limit.filter(|l| *l > 0).unwrap_or(20).min(100);
     let offset = params.offset.filter(|o| *o > 0).unwrap_or(0);
-    let (items, total) =
-        page_repo::list_paginated(&state.db.read_pool, status, limit, offset).await?;
+    let (items, total) = page_repo::list_paginated(
+        &state.db.read_pool,
+        status,
+        params.q.as_deref(),
+        limit,
+        offset,
+    )
+    .await?;
     Ok(Json(serde_json::json!({
         "items": items,
         "total": total,

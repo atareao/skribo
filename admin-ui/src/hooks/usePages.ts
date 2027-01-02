@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listPages, getPage, createPage, updatePage, deletePage } from '../api/pages';
 import type { NewPagePayload, ListPagesResponse, Page } from '../types/content';
 
-export function usePages(params: { limit?: number; offset?: number; status?: string } = {}) {
+export function usePages(params: { limit?: number; offset?: number; status?: string; q?: string } = {}) {
   return useQuery<ListPagesResponse>({
     queryKey: ['pages', params],
     queryFn: () => listPages(params),

@@ -143,4 +143,65 @@ describe('PagesList: listado de páginas', () => {
     });
     expect(await screen.findByText('Página eliminada')).toBeInTheDocument();
   });
+
+  it('la caja de búsqueda por título envía q= al backend', async () => {
+    const user = setupUser();
+    const { calls } = setupFetch();
+    renderList();
+
+    await screen.findByText('Sobre nosotros');
+    const search = await screen.findByPlaceholderText('Filtrar por título');
+    await user.type(search, 'sobre');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'GET' &&
+            /\/api\/admin\/pages\?/.test(c.url) &&
+            c.url.includes('q=sobre'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('muestra la fecha (updated_at) y la acción Mostrar en las publicadas', async () => {
+    setupUser();
+    setupFetch();
+    renderList();
+
+    await screen.findByText('Sobre nosotros');
+    // updated_at '2026-01-01 00:00:00' → 01/01/2026 (es-ES).
+    expect(screen.getByText('01/01/2026')).toBeInTheDocument();
+    // Acción Mostrar (published) → enlace a la URL pública.
+    const mostrar = screen.getByRole('link', { name: 'Mostrar Sobre nosotros' });
+    const expected = import.meta.env.DEV
+      ? 'http://127.0.0.1:8080/sobre-nosotros/'
+      : '/sobre-nosotros/';
+    expect(mostrar).toHaveAttribute('href', expected);
+    expect(mostrar).toHaveAttribute('target', '_blank');
+  });
+
+  it('una página no publicada no ofrece la acción Mostrar', async () => {
+    setupUser();
+    setupFetch({ pages: [makePage({ status: 'draft' })] });
+    renderList();
+
+    await screen.findByText('Sobre nosotros');
+    expect(
+      screen.queryByRole('link', { name: 'Mostrar Sobre nosotros' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('ya no muestra la descripción «Gestiona las páginas estáticas del sitio»', async () => {
+    setupUser();
+    setupFetch();
+    renderList();
+
+    await screen.findByText('Sobre nosotros');
+    expect(
+      screen.queryByText('Gestiona las páginas estáticas del sitio'),
+    ).not.toBeInTheDocument();
+  });
 });
