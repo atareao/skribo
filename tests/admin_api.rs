@@ -1260,6 +1260,74 @@ async fn admin_api_pages_crud() {
     );
 }
 
+/// Paginación real en backend para /api/admin/pages: limit/offset aplicados
+/// y total real (mismo patrón que series #117). Bug reportado: el backend
+/// devolvía TODAS las páginas ignorando limit/offset (total = items.len()),
+/// así que la UI mostraba >10 filas y «saltar de página» no cambiaba nada.
+#[tokio::test]
+async fn admin_api_pages_list_pagination() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    // Limpiar páginas sembradas por la migración para partir de cero.
+    sqlx::query("DELETE FROM pages")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    // 12 páginas: 4 published + 8 draft.
+    for i in 0..12 {
+        let status = if i < 4 { "published" } else { "draft" };
+        let res = server
+            .post("/api/admin/pages")
+            .json(&json!({
+                "slug": format!("pg-{i}"),
+                "title": format!("Página {i}"),
+                "content_md": "# Hola",
+                "template": "page.html",
+                "status": status,
+            }))
+            .await;
+        assert_eq!(res.status_code(), 201, "create pg-{i}: {}", res.text());
+    }
+
+    // Página 1: limit=10 → 10 items, total 12.
+    let res = server.get("/api/admin/pages?limit=10&offset=0").await;
+    assert_eq!(res.status_code(), 200, "list p1: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        10,
+        "página 1: 10 items (el backend debe aplicar LIMIT)"
+    );
+    assert_eq!(body["total"], 12, "total real = 12");
+
+    // Página 2: offset=10 → 2 items, total 12.
+    let res = server.get("/api/admin/pages?limit=10&offset=10").await;
+    assert_eq!(res.status_code(), 200, "list p2: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        2,
+        "página 2: 2 items (el backend debe aplicar OFFSET)"
+    );
+    assert_eq!(body["total"], 12);
+
+    // Filtro por status: el COUNT también debe respetar el filtro.
+    let res = server
+        .get("/api/admin/pages?status=published&limit=10&offset=0")
+        .await;
+    assert_eq!(res.status_code(), 200, "list published: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"].as_array().unwrap().len(), 4);
+    assert_eq!(body["total"], 4, "total con status=published = 4");
+    assert!(body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["status"] == "published"));
+}
+
 /// Página: GET inexistente devuelve 404 (ruta debe existir)
 #[tokio::test]
 async fn admin_api_pages_get_not_found() {

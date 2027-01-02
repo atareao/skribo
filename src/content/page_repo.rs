@@ -181,6 +181,48 @@ pub async fn list(pool: &SqlitePool, status: Option<PageStatus>) -> AppResult<Ve
     Ok(rows.iter().map(row_to_page).collect())
 }
 
+/// Lista páginas con filtro de status opcional y paginación (limit/offset).
+/// Devuelve `(items, total)`: `total` es el número TOTAL de páginas que
+/// matchean el filtro (sin paginar), para que el frontend calibre la
+/// paginación. Mismo patrón que `episode_repo::list_by_series`.
+pub async fn list_paginated(
+    pool: &SqlitePool,
+    status: Option<PageStatus>,
+    limit: i64,
+    offset: i64,
+) -> AppResult<(Vec<Page>, i64)> {
+    let mut where_clauses: Vec<&str> = Vec::new();
+    if status.is_some() {
+        where_clauses.push("status = ?");
+    }
+    let where_sql = if where_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_clauses.join(" AND "))
+    };
+
+    // Total real con los mismos filtros (sin paginar).
+    let count_sql = format!("SELECT COUNT(*) as cnt FROM pages{where_sql}");
+    let mut cq = sqlx::query(&count_sql);
+    if let Some(s) = status {
+        cq = cq.bind(page_status_to_str(s));
+    }
+    let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
+    let total: i64 = count_row.try_get("cnt").unwrap_or(0);
+
+    // Página solicitada.
+    let sql = format!(
+        "SELECT {PAGE_COLUMNS} FROM pages{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    );
+    let mut q = sqlx::query(&sql);
+    if let Some(s) = status {
+        q = q.bind(page_status_to_str(s));
+    }
+    q = q.bind(limit).bind(offset);
+    let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
+    Ok((rows.iter().map(row_to_page).collect(), total))
+}
+
 /// Actualiza una página.
 pub async fn update(pool: &SqlitePool, id: &str, input: &NewPage) -> AppResult<Page> {
     let _existing = get_by_id(pool, id).await?;

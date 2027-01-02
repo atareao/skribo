@@ -32,13 +32,17 @@ pub async fn list_pages(
         }),
         None => None,
     };
-    let items = page_repo::list(&state.db.read_pool, status).await?;
-    let total = items.len() as i64;
+    // Normalización de paginación (precedente api::episodes/redirects):
+    // default 20, tope 100, offset >= 0.
+    let limit = params.limit.filter(|l| *l > 0).unwrap_or(20).min(100);
+    let offset = params.offset.filter(|o| *o > 0).unwrap_or(0);
+    let (items, total) =
+        page_repo::list_paginated(&state.db.read_pool, status, limit, offset).await?;
     Ok(Json(serde_json::json!({
         "items": items,
         "total": total,
-        "limit": params.limit.unwrap_or(20),
-        "offset": params.offset.unwrap_or(0).max(0),
+        "limit": limit,
+        "offset": offset,
     })))
 }
 
