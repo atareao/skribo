@@ -126,8 +126,9 @@
 {# Card archive (paridad /aplicaciones/ y /software/ real): cabecera page-header
    + archive-intro (description), grid posts-grid de cards article.podcast-card
    (thumb 120 + título + fecha con día de semana + descripción, SIN player ni
-   overlay) y paginación numerada system 2 (page-navigation / page-btn page-num).
-   Markup portado de /tmp/real-aplicaciones.html; 6/página plano (sin temporadas). #}
+   overlay) y paginación numerada system 1 (la misma que el blog: navigation
+   pagination / page-numbers). Markup portado de /tmp/real-aplicaciones.html;
+   6/página plano (sin temporadas). #}
 <header class="page-header">
   <h1 class="page-title">{{ series.title }}</h1>
   {% if series.description %}
@@ -171,33 +172,16 @@
 <p class="podcast-empty">Todavía no hay entradas publicadas.</p>
 {% endif %}
 {% if total_pages > 1 %}
-<nav class="page-navigation" aria-label="Paginación">
-  <div class="page-controls">
-    <div class="page-col page-col-prev">
-      {% if has_prev %}
-      <a href="{{ prev_url }}" class="page-btn page-prev" aria-label="Página anterior">&lt;</a>
-      {% else %}
-      <span class="page-btn page-prev disabled" aria-disabled="true">&lt;</span>
-      {% endif %}
-    </div>
-    <div class="page-col page-col-center page-links">
-      {% for item in page_numbers %}
-        {% if item.dots %}
-        <span class="page-btn page-num dots" aria-hidden="true">&hellip;</span>
-        {% elif item.current %}
-        <span class="page-btn page-num current" aria-current="page">{{ item.num }}</span>
-        {% else %}
-        <a href="{{ item.url }}" class="page-btn page-num">{{ item.num }}</a>
-        {% endif %}
-      {% endfor %}
-    </div>
-    <div class="page-col page-col-next">
-      {% if has_next %}
-      <a href="{{ next_url }}" class="page-btn page-next" aria-label="Página siguiente">&gt;</a>
-      {% else %}
-      <span class="page-btn page-next disabled" aria-disabled="true">&gt;</span>
-      {% endif %}
-    </div>
+<nav class="navigation pagination" aria-label="Paginación de entradas">
+  <h2 class="screen-reader-text">Paginación de entradas</h2>
+  <div class="nav-links">
+    {% if has_prev %}<a class="prev page-numbers" href="{{ prev_url }}">&lt;</a>{% endif %}
+    {% for item in page_numbers %}
+      {% if item.dots %}<span class="page-numbers dots">&hellip;</span>
+      {% elif item.current %}<span aria-current="page" class="page-numbers current">{{ item.num }}</span>
+      {% else %}<a class="page-numbers" href="{{ item.url }}">{{ item.num }}</a>{% endif %}
+    {% endfor %}
+    {% if has_next %}<a class="next page-numbers" href="{{ next_url }}">&gt;</a>{% endif %}
   </div>
 </nav>
 {% endif %}
