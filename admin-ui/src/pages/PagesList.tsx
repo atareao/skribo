@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Button,
+  Input,
   Pagination,
   Popconfirm,
   Select,
@@ -33,11 +34,26 @@ const STATUS_META: Record<PageStatus, { color: string; label: string }> = {
   archived: { color: 'orange', label: 'Archivado' },
 };
 
+/** URL pública de una página; en dev Vite apunta al backend (patrón SeriesList). */
+function publicPageUrl(slug: string): string {
+  const path = `/${slug}/`;
+  return import.meta.env.DEV ? `http://127.0.0.1:8080${path}` : path;
+}
+
+/** Fecha de la página en es-ES (dd/mm/aaaa); `—` si no hay. */
+function formatPageDate(value?: string | null): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString('es-ES', { year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+
 export function PagesList() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
 
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [titleQ, setTitleQ] = useState<string>('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -46,6 +62,7 @@ export function PagesList() {
     limit: pageSize,
     offset,
     status: statusFilter || undefined,
+    q: titleQ || undefined,
   });
   const deletePage = useDeletePage();
 
@@ -111,9 +128,16 @@ export function PagesList() {
         },
       },
       {
+        title: 'Fecha',
+        dataIndex: 'updated_at',
+        key: 'updated_at',
+        width: 130,
+        render: (value: string | null | undefined) => formatPageDate(value),
+      },
+      {
         title: 'Acciones',
         key: 'actions',
-        width: 180,
+        width: 250,
         render: (_: unknown, record: Page) => (
           <Space size="small" wrap>
             <Button
@@ -123,6 +147,17 @@ export function PagesList() {
             >
               Editar
             </Button>
+            {record.status === 'published' ? (
+              <Button
+                size="small"
+                href={publicPageUrl(record.slug)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Mostrar ${record.title}`}
+              >
+                Mostrar
+              </Button>
+            ) : null}
             <Popconfirm
               title="¿Borrar esta página?"
               description="Esta acción no se puede deshacer."
@@ -149,15 +184,7 @@ export function PagesList() {
 
   return (
     <div>
-      <PageHeader
-        title="Páginas"
-        description="Gestiona las páginas estáticas del sitio."
-        extra={
-          <Button type="primary" onClick={() => navigate('/admin/pages/new')}>
-            Nueva página
-          </Button>
-        }
-      />
+      <PageHeader title="Páginas" />
 
       {error ? (
         <Alert
@@ -169,7 +196,17 @@ export function PagesList() {
         />
       ) : null}
 
-      <Space wrap style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16, alignItems: 'center' }}>
+        <Input.Search
+          placeholder="Filtrar por título"
+          aria-label="Filtrar por título"
+          allowClear
+          style={{ width: isMobile ? '100%' : 220 }}
+          onSearch={(value: string) => {
+            setTitleQ(value.trim());
+            setPage(1);
+          }}
+        />
         <Select
           aria-label="Filtrar por estado"
           style={{ width: isMobile ? '100%' : 200 }}
@@ -180,7 +217,14 @@ export function PagesList() {
             setPage(1);
           }}
         />
-      </Space>
+        <Button
+          type="primary"
+          onClick={() => navigate('/admin/pages/new')}
+          style={isMobile ? { width: '100%' } : { marginLeft: 'auto' }}
+        >
+          Nueva página
+        </Button>
+      </div>
 
       <div style={{ width: '100%', overflowX: isMobile ? 'auto' : undefined }}>
         <Table<Page>

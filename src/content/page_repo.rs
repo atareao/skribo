@@ -181,20 +181,30 @@ pub async fn list(pool: &SqlitePool, status: Option<PageStatus>) -> AppResult<Ve
     Ok(rows.iter().map(row_to_page).collect())
 }
 
-/// Lista páginas con filtro de status opcional y paginación (limit/offset).
-/// Devuelve `(items, total)`: `total` es el número TOTAL de páginas que
-/// matchean el filtro (sin paginar), para que el frontend calibre la
-/// paginación. Mismo patrón que `episode_repo::list_by_series`.
+/// Lista páginas con filtro de status opcional, búsqueda por título (`q`,
+/// LIKE) y paginación (limit/offset). Devuelve `(items, total)`: `total` es
+/// el número TOTAL de páginas que matchean el filtro (sin paginar), para que
+/// el frontend calibre la paginación. Mismo patrón que
+/// `episode_repo::list_by_series`.
 pub async fn list_paginated(
     pool: &SqlitePool,
     status: Option<PageStatus>,
+    q: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> AppResult<(Vec<Page>, i64)> {
-    let mut where_clauses: Vec<&str> = Vec::new();
-    if status.is_some() {
-        where_clauses.push("status = ?");
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+
+    if let Some(s) = status {
+        where_clauses.push("status = ?".to_string());
+        binds.push(page_status_to_str(s).to_string());
     }
+    if let Some(q) = q.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        where_clauses.push("title LIKE '%' || ? || '%'".to_string());
+        binds.push(q.to_string());
+    }
+
     let where_sql = if where_clauses.is_empty() {
         String::new()
     } else {
@@ -204,8 +214,8 @@ pub async fn list_paginated(
     // Total real con los mismos filtros (sin paginar).
     let count_sql = format!("SELECT COUNT(*) as cnt FROM pages{where_sql}");
     let mut cq = sqlx::query(&count_sql);
-    if let Some(s) = status {
-        cq = cq.bind(page_status_to_str(s));
+    for b in &binds {
+        cq = cq.bind(b);
     }
     let count_row = cq.fetch_one(pool).await.map_err(AppError::Database)?;
     let total: i64 = count_row.try_get("cnt").unwrap_or(0);
@@ -214,12 +224,12 @@ pub async fn list_paginated(
     let sql = format!(
         "SELECT {PAGE_COLUMNS} FROM pages{where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?"
     );
-    let mut q = sqlx::query(&sql);
-    if let Some(s) = status {
-        q = q.bind(page_status_to_str(s));
+    let mut query = sqlx::query(&sql);
+    for b in &binds {
+        query = query.bind(b);
     }
-    q = q.bind(limit).bind(offset);
-    let rows = q.fetch_all(pool).await.map_err(AppError::Database)?;
+    query = query.bind(limit).bind(offset);
+    let rows = query.fetch_all(pool).await.map_err(AppError::Database)?;
     Ok((rows.iter().map(row_to_page).collect(), total))
 }
 

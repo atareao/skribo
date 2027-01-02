@@ -1,10 +1,11 @@
 import type { Page, ListPagesResponse } from '../types/content';
 
-export async function listPages(params: { limit?: number; offset?: number; status?: string } = {}): Promise<ListPagesResponse> {
+export async function listPages(params: { limit?: number; offset?: number; status?: string; q?: string } = {}): Promise<ListPagesResponse> {
   const search = new URLSearchParams();
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
   if (params.status !== undefined) search.set('status', params.status);
+  if (params.q !== undefined && params.q !== '') search.set('q', params.q);
   const qs = search.toString();
   const url = `/api/admin/pages${qs ? `?${qs}` : ''}`;
 

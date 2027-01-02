@@ -1328,6 +1328,66 @@ async fn admin_api_pages_list_pagination() {
         .all(|p| p["status"] == "published"));
 }
 
+/// Filtro por título (`q`) en /api/admin/pages: LIKE (case-insensitive en
+/// ASCII) sobre el título; el `total` respeta el filtro y se combina con la
+/// paginación. La caja «Filtrar por título» del frontend manda `q`.
+#[tokio::test]
+async fn admin_api_pages_list_title_filter() {
+    let (mut server, _dir, db, settings) = create_test_server().await;
+    auth_cookie(&mut server, &settings);
+
+    sqlx::query("DELETE FROM pages")
+        .execute(&db.write_pool)
+        .await
+        .unwrap();
+
+    for (slug, title) in [
+        ("p-ubuntu", "Ubuntu tutorial"),
+        ("p-fedora", "Fedora guide"),
+        ("p-ubuntu-server", "Ubuntu Server install"),
+        ("p-arch", "Arch install"),
+    ] {
+        let res = server
+            .post("/api/admin/pages")
+            .json(&json!({
+                "slug": slug,
+                "title": title,
+                "content_md": "# x",
+                "template": "page.html",
+                "status": "draft",
+            }))
+            .await;
+        assert_eq!(res.status_code(), 201, "create {slug}: {}", res.text());
+    }
+
+    // q=ubuntu → 2 coincidencias (case-insensitive: "Ubuntu …").
+    let res = server
+        .get("/api/admin/pages?q=ubuntu&limit=10&offset=0")
+        .await;
+    assert_eq!(res.status_code(), 200, "list q=ubuntu: {}", res.text());
+    let body: serde_json::Value = res.json();
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        2,
+        "q=ubuntu → 2 items"
+    );
+    assert_eq!(body["total"], 2, "total con q=ubuntu = 2");
+    assert!(body["items"].as_array().unwrap().iter().all(|p| p["title"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .contains("ubuntu")));
+
+    // q inexistente → 0 items, total 0.
+    let res = server
+        .get("/api/admin/pages?q=zzznope&limit=10&offset=0")
+        .await;
+    assert_eq!(res.status_code(), 200);
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["items"].as_array().unwrap().len(), 0);
+    assert_eq!(body["total"], 0);
+}
+
 /// Página: GET inexistente devuelve 404 (ruta debe existir)
 #[tokio::test]
 async fn admin_api_pages_get_not_found() {
