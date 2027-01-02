@@ -132,10 +132,12 @@ async fn seed_episode_raw_season(
 
 // ── series_detail (/<serie>/) ───────────────────────────────────────────────
 
+// ── series_detail (/<serie>/) — card archive (paridad /aplicaciones/ real) ──
+
 #[tokio::test]
-async fn series_detail_returns_200_with_intro_and_paginated_episodes() {
+async fn series_detail_non_podcast_renders_card_archive() {
     let (server, _dir, db) = create_test_server().await;
-    // Slug no especial: /blog/ es ahora el archive de todos los posts
+    // Slug no especial: /blog/ es el archive de todos los posts
     // (blog_archive_test.rs), así que el landing de serie se prueba con otra
     // serie que no colisione con las rutas estáticas.
     let series_id = ensure_series(&db, "intro-serie", "post", "Blog Test").await;
@@ -153,7 +155,9 @@ async fn series_detail_returns_200_with_intro_and_paginated_episodes() {
         .await;
     }
 
-    sqlx::query("UPDATE series SET intro_content_md = 'Introducción del blog', intro_content_html = '<p>Introducción del blog</p>' WHERE id = ?")
+    // El card archive renderiza la description de la serie en archive-intro
+    // (paridad con el archive-intro del /aplicaciones/ real).
+    sqlx::query("UPDATE series SET description = 'Descripción de la serie' WHERE id = ?")
         .bind(series_id)
         .execute(&db.write_pool)
         .await
@@ -161,17 +165,137 @@ async fn series_detail_returns_200_with_intro_and_paginated_episodes() {
 
     let res = server.get("/intro-serie/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
-    let body = res.text();
+    let body = res.text().replace("&#x2f;", "/");
+
+    // Card archive: grid + tarjetas article.podcast-card (podcast-archive-layout).
     assert!(
-        body.contains("Introducción del blog"),
-        "series intro must be present: {body}"
+        body.contains("posts-grid posts-grid-podcast"),
+        "card grid must be present: {body}"
     );
-    assert!(body.contains("Episodio 1"), "episode 1 must appear: {body}");
-    assert!(body.contains("Episodio 5"), "episode 5 must appear: {body}");
-    // Episode links use the canonical helper: /<series>/<slug>/ when slug exists.
     assert!(
-        body.contains("/intro-serie/ep-1/") || body.contains("&#x2f;intro-serie&#x2f;ep-1&#x2f;"),
+        body.contains("podcast-archive-layout"),
+        "card archive layout must be present: {body}"
+    );
+    assert!(
+        body.contains(r#"class="page-title">Blog Test"#),
+        "page-title must be the series title: {body}"
+    );
+    assert!(
+        body.contains("Descripción de la serie"),
+        "archive-intro must render the series description: {body}"
+    );
+    // Los episodes aparecen como cards (título + enlace canónico /<serie>/<slug>/).
+    assert!(
+        body.contains("Episodio 1"),
+        "episode 1 card must appear: {body}"
+    );
+    assert!(
+        body.contains("Episodio 5"),
+        "episode 5 card must appear: {body}"
+    );
+    assert!(
+        body.contains("/intro-serie/ep-1/"),
         "episode link must use /<serie>/<slug>/ form: {body}"
+    );
+    // El render viejo (series-detail + episode-list + season-group) desaparece.
+    assert!(
+        !body.contains("episode-list"),
+        "old episode-list must be gone: {body}"
+    );
+    assert!(
+        !body.contains("season-group"),
+        "season grouping must be gone (flat archive): {body}"
+    );
+}
+
+#[tokio::test]
+async fn series_detail_non_podcast_paginates_six_per_page() {
+    let (server, _dir, db) = create_test_server().await;
+    let series_id = ensure_series(&db, "pag-serie", "show", "Pag Test").await;
+
+    // 8 episodes publicados → 2 páginas de 6 (paridad /aplicaciones/ real: 6/pág).
+    for i in 1..=8 {
+        seed_episode_raw(
+            &db,
+            series_id,
+            i,
+            &format!("ep-{i}"),
+            &format!("Episodio {i}"),
+            &format!("# Contenido {i}"),
+            "published",
+        )
+        .await;
+    }
+
+    let body = server
+        .get("/pag-serie/")
+        .await
+        .text()
+        .replace("&#x2f;", "/");
+    let cards = body.matches("podcast-archive-layout").count();
+    assert_eq!(cards, 6, "page 1 must show exactly 6 cards: {body}");
+    // Paginación numerada system 2 (page-navigation + page-btn page-num).
+    assert!(
+        body.contains("page-navigation"),
+        "system-2 pagination must be present: {body}"
+    );
+    assert!(
+        body.contains("page-btn page-num"),
+        "numbered page buttons must be present: {body}"
+    );
+    assert!(
+        body.contains("/pag-serie/page/2/"),
+        "pagination must link to /<serie>/page/2/: {body}"
+    );
+
+    // Página 2 → las 2 cards restantes, current=2.
+    let body2 = server
+        .get("/pag-serie/page/2/")
+        .await
+        .text()
+        .replace("&#x2f;", "/");
+    let cards2 = body2.matches("podcast-archive-layout").count();
+    assert_eq!(cards2, 2, "page 2 must show the 2 remaining cards: {body2}");
+    assert!(
+        body2.contains(r#"page-num current" aria-current="page">2"#),
+        "page 2 must mark itself current: {body2}"
+    );
+}
+
+#[tokio::test]
+async fn series_detail_software_slug_resolves_and_wp_junk_is_hidden() {
+    let (server, _dir, db) = create_test_server().await;
+
+    // /software/ deja de estar reservado → resuelve como card archive.
+    let sw = ensure_series(&db, "software", "show", "Software").await;
+    seed_episode_raw(&db, sw, 1, "app-uno", "App Uno", "# App Uno", "published").await;
+    let res = server.get("/software/").await;
+    assert_eq!(
+        res.status_code(),
+        200,
+        "/software/ must resolve: {}",
+        res.text()
+    );
+    assert!(
+        res.text().contains("podcast-archive-layout"),
+        "/software/ must render the card archive: {}",
+        res.text()
+    );
+
+    // wp_global_styles / wp_navigation son basura de WordPress → ocultas (404).
+    let wpg = ensure_series(&db, "wp_global_styles", "post", "Global Styles").await;
+    seed_episode_raw(&db, wpg, 1, "junk", "Junk", "# Junk", "published").await;
+    assert_eq!(
+        server.get("/wp_global_styles/").await.status_code(),
+        404,
+        "wp_global_styles must be hidden"
+    );
+    let wpn = ensure_series(&db, "wp_navigation", "post", "Navigation").await;
+    seed_episode_raw(&db, wpn, 1, "junk2", "Junk2", "# Junk2", "published").await;
+    assert_eq!(
+        server.get("/wp_navigation/").await.status_code(),
+        404,
+        "wp_navigation must be hidden"
     );
 }
 
@@ -249,7 +373,7 @@ async fn series_detail_podcast_lists_latest_season_with_real_cards() {
 }
 
 #[tokio::test]
-async fn series_detail_paginates_20_per_page() {
+async fn series_detail_paginates_six_per_page_deep() {
     let (server, _dir, db) = create_test_server().await;
     let series_id = ensure_series(&db, "muchos", "post", "Muchos Episodios").await;
 
@@ -266,6 +390,7 @@ async fn series_detail_paginates_20_per_page() {
         .await;
     }
 
+    // 6 por página (paridad real /aplicaciones/): pág. 1 = eps 1-6; el 25º cae en la pág. 5.
     let res1 = server.get("/muchos/").await;
     assert_eq!(res1.status_code(), 200, "body: {}", res1.text());
     let body1 = res1.text();
@@ -274,16 +399,16 @@ async fn series_detail_paginates_20_per_page() {
         "page 1 has first: {body1}"
     );
     assert!(
-        !body1.contains("Episodio Paginado 25"),
-        "page 1 must not have 25th: {body1}"
+        !body1.contains("Episodio Paginado 7"),
+        "page 1 must stop at episode 6 (6/página): {body1}"
     );
 
-    let res2 = server.get("/muchos/page/2/").await;
-    assert_eq!(res2.status_code(), 200, "body: {}", res2.text());
-    let body2 = res2.text();
+    let res5 = server.get("/muchos/page/5/").await;
+    assert_eq!(res5.status_code(), 200, "body: {}", res5.text());
+    let body5 = res5.text();
     assert!(
-        body2.contains("Episodio Paginado 25"),
-        "page 2 has 25th: {body2}"
+        body5.contains("Episodio Paginado 25"),
+        "last page (5) holds episode 25: {body5}"
     );
 }
 
@@ -639,11 +764,6 @@ async fn collision_series_wins_over_page_with_same_slug() {
     // Same slug "sobre-mi" exists as both a series and a page.
     let series_id = ensure_series(&db, "sobre-mi", "post", "Serie Sobre Mi").await;
     seed_episode_raw(&db, series_id, 1, "hola", "Ep Hola", "# hola", "published").await;
-    sqlx::query("UPDATE series SET intro_content_md = 'INTRO SERIE', intro_content_html = '<p>INTRO SERIE</p>' WHERE id = ?")
-        .bind(series_id)
-        .execute(&db.write_pool)
-        .await
-        .unwrap();
 
     sqlx::query(
         "INSERT INTO pages (slug, title, content_md, content_html, status, template) \
@@ -656,10 +776,16 @@ async fn collision_series_wins_over_page_with_same_slug() {
     let res = server.get("/sobre-mi/").await;
     assert_eq!(res.status_code(), 200, "body: {}", res.text());
     let body = res.text();
-    // Series wins: intro of the series must be present, page content must NOT be the primary render.
+    // Series wins: the series card archive renders (page-title + episode card);
+    // the page content must NOT be served. (El card archive ya no renderiza
+    // intro_content_html, así que el marcador de la serie es su título + card.)
     assert!(
-        body.contains("INTRO SERIE"),
+        body.contains("Serie Sobre Mi"),
         "series must win over page when slugs collide: {body}"
+    );
+    assert!(
+        body.contains("Ep Hola"),
+        "series episode card must render: {body}"
     );
     assert!(
         !body.contains("CONTENIDO PAGINA"),

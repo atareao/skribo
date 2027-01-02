@@ -655,10 +655,10 @@ async fn page_ruta_serie_desconocida_o_numero_invalido_da_404() {
     res_b.assert_status(axum::http::StatusCode::NOT_FOUND);
 }
 
-// ── El resto de series no cambia ────────────────────────────────────────────
+// ── Las series no-podcast (show) también son card archive ──────────────────
 
 #[tokio::test]
-async fn series_show_conserva_su_marcaje_actual() {
+async fn series_show_renders_card_archive() {
     let (server, _dir, db) = create_test_server().await;
     let sid = ensure_series(&db, "programas", "show", "Programas").await;
     seed_episode(
@@ -688,10 +688,14 @@ async fn series_show_conserva_su_marcaje_actual() {
 
     let body = server.get("/programas/").await.assert_status_ok().text();
     assert!(
-        body.contains("episode-list"),
-        "las series show siguen con la lista por temporadas"
+        body.contains("posts-grid-podcast"),
+        "show series must render the card archive grid: {body}"
     );
-    assert!(!body.contains("posts-grid-podcast"));
+    assert!(
+        body.contains("podcast-archive-layout"),
+        "show series cards must use podcast-archive-layout: {body}"
+    );
+    assert!(!body.contains("episode-list"));
 
     let det = server
         .get("/programas/cap-uno/")

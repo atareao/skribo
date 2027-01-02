@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}{% if series.type == 'podcast' %}<link rel="stylesheet" href="/static/css/podcast.css"><script src="/static/js/player.js" defer></script>{% endif %}{% endblock %}
+{% block head %}{% if json_ld %}<script type="application/ld+json">{{ json_ld | safe }}</script>{% endif %}<link rel="stylesheet" href="/static/css/podcast.css">{% if series.type == 'podcast' %}<script src="/static/js/player.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 {% if series.type == 'podcast' %}
 {# Paridad con el real de atareao.es (atareao-theme v1.30.0): cabecera
@@ -123,119 +123,83 @@
   </div>
 </nav>
 {% else %}
-<section class="series-detail">
-  <header class="series-header">
-    <h1>{{ series.title }}</h1>
-    {% if series.description %}<p class="series-description">{{ series.description }}</p>{% endif %}
-  </header>
-
-  {% if series.intro_content_html %}
-  <div class="series-intro">
-    {{ series.intro_content_html | safe }}
-  </div>
+{# Card archive (paridad /aplicaciones/ y /software/ real): cabecera page-header
+   + archive-intro (description), grid posts-grid de cards article.podcast-card
+   (thumb 120 + título + fecha con día de semana + descripción, SIN player ni
+   overlay) y paginación numerada system 2 (page-navigation / page-btn page-num).
+   Markup portado de /tmp/real-aplicaciones.html; 6/página plano (sin temporadas). #}
+<header class="page-header">
+  <h1 class="page-title">{{ series.title }}</h1>
+  {% if series.description %}
+  <div class="archive-intro"><p>{{ series.description }}</p></div>
   {% endif %}
-
-  {% if comments_enabled %}
-  <section class="series-comments" id="comments">
-    <h2>Comentarios</h2>
-
-    {% macro render_comment(c, depth=0) %}
-    <article class="comment depth-{{ depth }}" id="comment-{{ c.id }}" style="margin-left: {{ depth * 1.2 }}rem; padding: .75rem 0; border-top: 1px solid #e5e7eb;">
-      <header class="comment-meta" style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap;">
-        <span class="comment-avatar" aria-hidden="true" style="display:inline-flex; width:2rem; height:2rem; border-radius:999px; background:#dbeafe; color:#1e3a8a; align-items:center; justify-content:center; font-weight:700; font-size:.9rem; flex:0 0 auto;">{{ c.initial }}</span>
-        <span class="comment-author" style="font-weight:600;">
-          {% if c.author_url %}<a href="{{ c.author_url }}" rel="nofollow ugc noopener">{{ c.author_name }}</a>{% else %}{{ c.author_name }}{% endif %}
-          {% if c.is_federated %}<span class="comment-fed" style="font-size:.8rem; color:#6b7280; font-weight:400;"> · fediverse</span>{% endif %}
-        </span>
-        <time class="comment-date" style="font-size:.85rem; color:#6b7280;">{{ c.created_at }}</time>
-      </header>
-      <div class="comment-body" style="margin-top:.5rem;">
-        {{ c.content_html | safe }}
-      </div>
-      {% if c.children and c.children|length > 0 %}
-      <div class="comment-children">
-        {% for child in c.children %}
-          {{ render_comment(child, depth + 1) }}
-        {% endfor %}
+</header>
+{% if cards and cards|length > 0 %}
+<div class="posts-grid posts-grid-podcast">
+  {% for card in cards %}
+  <article id="post-{{ card.id }}" class="podcast-card post-{{ card.id }} type-{{ card.series_type }} status-publish{% if card.thumb_url %} has-post-thumbnail{% endif %} hentry" data-url="{{ card.url }}">
+    <div class="podcast-archive-layout">
+      {% if card.thumb_url %}
+      <div class="podcast-thumbnail">
+        <a href="{{ card.url }}">
+          <img width="120" height="120" src="{{ card.thumb_url }}" class="attachment-thumbnail size-thumbnail wp-post-image" alt="{{ card.title }}" decoding="async" loading="lazy">
+        </a>
       </div>
       {% endif %}
-    </article>
-    {% endmacro %}
-
-    {% if comments and comments|length > 0 %}
-      <div class="comment-list">
-        {% for c in comments %}
-          {{ render_comment(c, 0) }}
-        {% endfor %}
+      <div class="podcast-info">
+        <header class="entry-header">
+          <div class="podcast-header-row">
+            <div class="podcast-left-col">
+              <div class="podcast-title-row">
+                <h2 class="entry-title"><a href="{{ card.url }}" rel="bookmark">{{ card.title }}</a></h2>
+              </div>
+              <div class="podcast-date">{{ card.published_at_display }}</div>
+              <div class="entry-meta"></div>
+            </div>
+          </div>
+        </header>
       </div>
-    {% else %}
-      <p class="comments-empty">Todavía no hay comentarios aprobados.</p>
+    </div>
+    {% if card.summary %}
+    <div class="podcast-description"><p>{{ card.summary }}</p></div>
     {% endif %}
-
-    {% if comment_action %}
-    <form class="comment-form" action="{{ comment_action }}" method="post" aria-label="Formulario de comentarios" style="margin-top:1rem; display:grid; gap:.6rem; max-width:42rem;">
-      <p class="comment-form-note" style="margin:0; color:#374151;">Deja un comentario. Se publicará tras revisión.</p>
-      <label for="comment-name">Nombre</label>
-      <input id="comment-name" name="author_name" type="text" autocomplete="name" required>
-      <label for="comment-email">Email (opcional, no se publica)</label>
-      <input id="comment-email" name="author_email" type="email" autocomplete="email">
-      <label for="comment-url">Web (opcional)</label>
-      <input id="comment-url" name="author_url" type="url" autocomplete="url">
-      <label for="comment-body">Comentario</label>
-      <textarea id="comment-body" name="content_md" rows="4" required></textarea>
-      <button type="submit">Enviar comentario</button>
-    </form>
-    {% else %}
-    <p class="comments-disabled" style="color:#6b7280; margin-top:1rem;">El formulario de comentarios de la intro estará disponible próximamente.</p>
-    {% endif %}
-  </section>
-  {% endif %}
-
-  <section class="series-episodes">
-    <h2>Episodios</h2>
-    {% if seasons and seasons|length > 0 %}
-      {% for group in seasons %}
-      <section class="season-group">
-        <h3>Temporada {{ group.number }}</h3>
-        <ul class="episode-list">
-          {% for ep in group.episodes %}
-          <li class="episode-item">
-            <a class="episode-link" href="{{ ep.url }}">
-              <span class="episode-number">#{{ ep.number }}</span>
-              <span class="episode-title">{{ ep.title }}</span>
-            </a>
-            {% if ep.published_at %}<time class="episode-date" datetime="{{ ep.published_at }}">{{ ep.published_at }}</time>{% endif %}
-            {% if ep.summary %}<p class="episode-excerpt">{{ ep.summary }}</p>{% endif %}
-          </li>
-          {% endfor %}
-        </ul>
-      </section>
+    <div class="podcast-meta"></div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<p class="podcast-empty">Todavía no hay entradas publicadas.</p>
+{% endif %}
+{% if total_pages > 1 %}
+<nav class="page-navigation" aria-label="Paginación">
+  <div class="page-controls">
+    <div class="page-col page-col-prev">
+      {% if has_prev %}
+      <a href="{{ prev_url }}" class="page-btn page-prev" aria-label="Página anterior">&lt;</a>
+      {% else %}
+      <span class="page-btn page-prev disabled" aria-disabled="true">&lt;</span>
+      {% endif %}
+    </div>
+    <div class="page-col page-col-center page-links">
+      {% for item in page_numbers %}
+        {% if item.dots %}
+        <span class="page-btn page-num dots" aria-hidden="true">&hellip;</span>
+        {% elif item.current %}
+        <span class="page-btn page-num current" aria-current="page">{{ item.num }}</span>
+        {% else %}
+        <a href="{{ item.url }}" class="page-btn page-num">{{ item.num }}</a>
+        {% endif %}
       {% endfor %}
-    {% elif episodes and episodes|length > 0 %}
-      <ul class="episode-list">
-        {% for ep in episodes %}
-        <li class="episode-item">
-          <a class="episode-link" href="{{ ep.url }}">
-            <span class="episode-number">#{{ ep.number }}</span>
-            <span class="episode-title">{{ ep.title }}</span>
-          </a>
-          {% if ep.published_at %}<time class="episode-date" datetime="{{ ep.published_at }}">{{ ep.published_at }}</time>{% endif %}
-          {% if ep.summary %}<p class="episode-excerpt">{{ ep.summary }}</p>{% endif %}
-        </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <p>No hay episodios publicados todavía.</p>
-    {% endif %}
-  </section>
-
-  {% if total_pages > 1 %}
-  <nav class="pagination" aria-label="Paginación">
-    {% if has_prev %}<a class="pagination-prev" href="{{ prev_url }}">Anterior</a>{% endif %}
-    <span class="pagination-current">Página {{ page }} de {{ total_pages }}</span>
-    {% if has_next %}<a class="pagination-next" href="{{ next_url }}">Siguiente</a>{% endif %}
-  </nav>
-  {% endif %}
-</section>
+    </div>
+    <div class="page-col page-col-next">
+      {% if has_next %}
+      <a href="{{ next_url }}" class="page-btn page-next" aria-label="Página siguiente">&gt;</a>
+      {% else %}
+      <span class="page-btn page-next disabled" aria-disabled="true">&gt;</span>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+{% endif %}
 {% endif %}
 {% endblock %}
