@@ -395,3 +395,45 @@ async fn site_css_trae_card_de_paginas_e_intro_quien_soy() {
         "site.css debe fijar la 1ª imagen de /quien-soy a 400px"
     );
 }
+
+/// #166: los assets estáticos (/static/*) deben llevar cabeceras de caché
+/// revalidable (ETag + Cache-Control: no-cache) para que el navegador no
+/// retenga CSS/JS rancio tras un deploy; If-None-Match → 304.
+#[tokio::test]
+async fn static_assets_llevan_cache_revalidable_y_304() {
+    let (server, _dir, _db) = create_test_server().await;
+
+    let res = server.get("/static/css/site.css").await;
+    res.assert_status_ok();
+    let headers = res.headers();
+    let cc = headers
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        cc.contains("no-cache"),
+        "static debe revalidar (Cache-Control: no-cache): {cc:?}"
+    );
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+        "nosniff"
+    );
+    let etag = headers
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(!etag.is_empty(), "static debe llevar ETag");
+
+    // If-None-Match con el ETag → 304 (cuerpo vacío).
+    let res2 = server
+        .get("/static/css/site.css")
+        .add_header("If-None-Match", etag.as_str())
+        .await;
+    assert_eq!(res2.status_code(), 304, "If-None-Match → 304");
+    assert!(res2.text().is_empty(), "304 sin cuerpo");
+}
